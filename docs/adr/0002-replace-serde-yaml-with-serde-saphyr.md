@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-17
-- Related: RUSTSEC-2024-0449（unsafe-libyaml unmaintained）
+- Related: #587、RUSTSEC-2024-0449（unsafe-libyaml unmaintained）
 
 ## Context
 
