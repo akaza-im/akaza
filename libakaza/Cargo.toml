@@ -22,7 +22,6 @@ serde_yaml = "0.9"
 rustc-hash = "2"
 aes = "0.9"
 cbc = { version = "0.2", features = ["alloc"] }
-bincode = "1"
 rand = "0.10"
 
 [target.'cfg(unix)'.dependencies]

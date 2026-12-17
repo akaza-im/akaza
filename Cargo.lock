@@ -210,15 +210,6 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "bincode"
-version = "1.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1f45e9417d87227c7a56d22e471c6206462cba514c7590c09aff4cf6d1ddcad"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "bincode"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740"
@@ -1209,7 +1200,6 @@ version = "2026.602.0"
 dependencies = [
  "aes",
  "anyhow",
- "bincode 1.3.3",
  "cbc",
  "cedarwood",
  "dirs",
@@ -1626,7 +1616,7 @@ dependencies = [
  "argmin",
  "argmin-math",
  "argmin-observer-slog",
- "bincode 2.0.1",
+ "bincode",
  "crossbeam-channel",
  "hashbrown 0.15.5",
 ]
@@ -2097,7 +2087,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e8e7b0a9a369af359863bfff0e77b1cd2ef057c7c3ac2db09edb28e3bf0c1f2"
 dependencies = [
- "bincode 2.0.1",
+ "bincode",
  "crawdad",
  "csv-core",
  "hashbrown 0.12.3",

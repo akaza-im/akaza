@@ -7,6 +7,8 @@ use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
+use super::v2_codec;
+
 type Aes256CbcEnc = cbc::Encryptor<aes::Aes256>;
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
 
@@ -55,11 +57,11 @@ pub(crate) fn write_user_stats_file(path: &str, word_count: &FxHashMap<String, u
 }
 
 /// Read v2 encrypted binary file.
-/// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted bincode(Vec<(String, u32)>)]
+/// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted v2_codec(Vec<(String, u32)>)]
 pub(crate) fn read_user_stats_file_v2(path: &str, key: &[u8]) -> Result<Vec<(String, u32)>> {
     let decrypted = read_v2_decrypted(path, key)?;
-    let result: Vec<(String, u32)> =
-        bincode::deserialize(&decrypted).context("Failed to deserialize v2 user stats")?;
+    let result =
+        v2_codec::decode_stats(&decrypted).context("Failed to deserialize v2 user stats")?;
     Ok(result)
 }
 
@@ -87,7 +89,7 @@ fn read_v2_decrypted(path: &str, key: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Write v2 encrypted binary file.
-/// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted bincode(Vec<(String, u32)>)]
+/// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted v2_codec(Vec<(String, u32)>)]
 pub(crate) fn write_user_stats_file_v2(
     path: &str,
     key: &[u8],
@@ -97,13 +99,13 @@ pub(crate) fn write_user_stats_file_v2(
         bail!("encryption key must be 32 bytes, got {} bytes", key.len());
     }
     let entries: Vec<(String, u32)> = word_count.iter().map(|(k, v)| (k.clone(), *v)).collect();
-    let plaintext = bincode::serialize(&entries)?;
+    let plaintext = v2_codec::encode_stats(&entries);
 
     write_v2_encrypted(path, key, &plaintext)
 }
 
 /// Write v2 encrypted binary file for dict data.
-/// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted bincode(Vec<(String, Vec<String>)>)]
+/// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted v2_codec(Vec<(String, Vec<String>)>)]
 pub(crate) fn write_user_dict_v2(
     path: &str,
     key: &[u8],
@@ -114,17 +116,17 @@ pub(crate) fn write_user_dict_v2(
     }
     let entries: Vec<(String, Vec<String>)> =
         dict.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    let plaintext = bincode::serialize(&entries)?;
+    let plaintext = v2_codec::encode_dict(&entries);
 
     write_v2_encrypted(path, key, &plaintext)
 }
 
 /// Read v2 encrypted binary file for dict data.
-/// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted bincode(Vec<(String, Vec<String>)>)]
+/// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted v2_codec(Vec<(String, Vec<String>)>)]
 pub(crate) fn read_user_dict_v2(path: &str, key: &[u8]) -> Result<FxHashMap<String, Vec<String>>> {
     let decrypted = read_v2_decrypted(path, key)?;
-    let entries: Vec<(String, Vec<String>)> =
-        bincode::deserialize(&decrypted).context("Failed to deserialize v2 user dict")?;
+    let entries =
+        v2_codec::decode_dict(&decrypted).context("Failed to deserialize v2 user dict")?;
     Ok(entries.into_iter().collect())
 }
 
@@ -162,7 +164,7 @@ mod tests {
     /// ciphertext は openssl で独立に生成したもの:
     ///   openssl enc -aes-256-cbc -K 000102..1f -iv 101112..1f -in plaintext.bin
     /// (plaintext は bincode 1.x で vec![("渡し", 3u32)] をシリアライズしたもの)
-    /// aes / cbc / bincode を更新しても既存ユーザーのファイルが読めることを保証する。
+    /// aes / cbc / v2_codec を変更しても既存ユーザーのファイルが読めることを保証する。
     #[test]
     fn test_read_v2_golden_file() {
         let key: Vec<u8> = (0u8..32).collect();
@@ -182,7 +184,7 @@ mod tests {
         // 同じ key/iv で暗号化すると同じ ciphertext になること
         let enc = Aes256CbcEnc::new_from_slices(&key, &iv)
             .unwrap()
-            .encrypt_padded_vec::<Pkcs7>(&bincode::serialize(&got).unwrap());
+            .encrypt_padded_vec::<Pkcs7>(&v2_codec::encode_stats(&got));
         assert_eq!(enc, ciphertext);
     }
 
