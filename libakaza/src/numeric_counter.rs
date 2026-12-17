@@ -642,6 +642,26 @@ pub fn normalize_counter_key_for_lm(key: &str) -> Option<String> {
     Some(format!("<NUM>{surface_suffix}/<NUM>{canonical_yomi}"))
 }
 
+/// ユーザー学習（unigram/bigram/skip-bigram）用の助数詞キー正規化。
+///
+/// 読みの数字部分が数字（半角/全角）で入力されている場合のみ `<NUM>` 正規化する。
+/// 読みがかな数詞（例: "せんだい", "ごかい"）の場合は正規化せず、リテラルのキーで扱う。
+///
+/// ユーザー統計のコストはシステム LM のコストを上書きするうえ、ユーザーコーパスは
+/// 小さいので値が非常に小さく（強く）なる。かな数詞まで `<NUM>` で汎化すると、
+/// 「2台/にだい」を一度確定しただけで「せんだい→1000台」「ごかい→5回」のように、
+/// 同音の一般語（仙台・誤解）を押しのけて全ての数詞候補が最上位に来てしまう。
+/// 数字で入力された読みは数値表記を明示的に望んでいるので、汎化しても競合が起きない。
+pub fn normalize_counter_key_for_user_stats(key: &str) -> Option<String> {
+    let slash_pos = key.find('/')?;
+    let reading = &key[slash_pos + 1..];
+    let first = reading.chars().next()?;
+    if !(first.is_ascii_digit() || ('０'..='９').contains(&first)) {
+        return None;
+    }
+    normalize_counter_key_for_lm(key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,6 +683,29 @@ mod tests {
                 ascii_digits: "516".to_string(),
                 consumed_len: "五百十六".len()
             })
+        );
+    }
+
+    #[test]
+    fn test_normalize_counter_key_for_user_stats() {
+        assert_eq!(
+            normalize_counter_key_for_user_stats("3週間/3しゅうかん"),
+            Some("<NUM>週間/<NUM>しゅうかん".to_string())
+        );
+        assert_eq!(
+            normalize_counter_key_for_user_stats("３台/３だい"),
+            Some("<NUM>台/<NUM>だい".to_string())
+        );
+        // かな数詞の読みは正規化しない
+        assert_eq!(
+            normalize_counter_key_for_user_stats("1000台/せんだい"),
+            None
+        );
+        assert_eq!(normalize_counter_key_for_user_stats("5回/ごかい"), None);
+        // LM 用の正規化はかな数詞も対象のまま
+        assert_eq!(
+            normalize_counter_key_for_lm("1000台/せんだい"),
+            Some("<NUM>台/<NUM>だい".to_string())
         );
     }
 

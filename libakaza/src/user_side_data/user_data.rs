@@ -508,6 +508,47 @@ mod tests {
         assert!(generalized.is_some());
     }
 
+    /// かな数詞の読みで確定した助数詞は <NUM> 汎化しない。
+    /// 「2台/にだい」を一度学習しただけで「せんだい→1000台」が「仙台」を押しのける退行を防ぐ。
+    #[test]
+    fn test_kana_counter_learning_does_not_generalize() {
+        let mut user_data = UserData::default();
+        user_data.record_entries(&[Candidate::new("にだい", "2台", 0.0)]);
+
+        // 学習したリテラルそのものは効く
+        let learned = user_data.get_unigram_cost(&WordNode::new(0, "2台", "にだい", None, false));
+        assert!(learned.is_some());
+
+        // 別のかな数詞には波及しない
+        let other =
+            user_data.get_unigram_cost(&WordNode::new(0, "1000台", "せんだい", None, false));
+        assert!(other.is_none());
+        let other_bigram = user_data.get_bigram_cost(
+            &WordNode::create_bos(),
+            &WordNode::new(0, "1000台", "せんだい", None, false),
+        );
+        assert!(other_bigram.is_none());
+
+        // 数字入力の読みにも波及しない（汎化キーは数字入力時のみ記録される）
+        let digits = user_data.get_unigram_cost(&WordNode::new(0, "5台", "5だい", None, false));
+        assert!(digits.is_none());
+    }
+
+    /// 数字入力の読みで確定した助数詞は、数字入力の他の数値には汎化するが、
+    /// かな数詞の読みには波及しない。
+    #[test]
+    fn test_digit_counter_learning_does_not_affect_kana_reading() {
+        let mut user_data = UserData::default();
+        user_data.record_entries(&[Candidate::new("2だい", "2台", 0.0)]);
+
+        let generalized =
+            user_data.get_unigram_cost(&WordNode::new(0, "5台", "5だい", None, false));
+        assert!(generalized.is_some());
+
+        let kana = user_data.get_unigram_cost(&WordNode::new(0, "1000台", "せんだい", None, false));
+        assert!(kana.is_none());
+    }
+
     #[test]
     fn test_v1_to_v2_migration() {
         use crate::user_side_data::user_stats_utils::write_user_stats_file;
