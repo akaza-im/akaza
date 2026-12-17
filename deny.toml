@@ -21,4 +21,5 @@ ignore = [
     "RUSTSEC-2024-0384", # instant: unmaintained, used by vibrato->rucrf->argmin
     "RUSTSEC-2024-0436", # paste: unmaintained, used by vibrato->rucrf->argmin
     "RUSTSEC-2024-0370", # proc-macro-error: unmaintained, used by gtk4 dependencies
+    "RUSTSEC-2026-0543", # chrono: unmaintained, no safe upgrade. used directly (timestamps) and by vibrato->rucrf->slog-term
 ]
