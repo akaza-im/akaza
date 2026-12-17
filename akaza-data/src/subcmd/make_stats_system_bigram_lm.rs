@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
-use chrono::Local;
 use log::info;
 use redb::{Database, ReadableTable, TableDefinition};
 use rustc_hash::FxHashMap;
@@ -148,7 +147,7 @@ pub fn make_stats_system_bigram_lm(
     // dump bigram text file.
     let dumpfname = format!(
         "work/dump/bigram-{}.txt",
-        Local::now().format("%Y%m%d-%H%M%S")
+        jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S")
     );
     println!("Dump to text file: {dumpfname}");
     let mut dump_file = File::create(&dumpfname)?;

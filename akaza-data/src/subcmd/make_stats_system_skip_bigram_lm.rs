@@ -3,7 +3,6 @@ use std::io::{BufReader, prelude::*};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use chrono::Local;
 use log::info;
 use redb::{Database, ReadableTable, TableDefinition};
 use rustc_hash::FxHashMap;
@@ -128,7 +127,7 @@ pub fn make_stats_system_skip_bigram_lm(
     // dump skip-bigram text file
     let dumpfname = format!(
         "work/dump/skip-bigram-{}.txt",
-        Local::now().format("%Y%m%d-%H%M%S")
+        jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S")
     );
     println!("Dump to text file: {dumpfname}");
     let mut dump_file = File::create(&dumpfname)?;

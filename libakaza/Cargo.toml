@@ -8,7 +8,7 @@ license = "MIT"
 
 [dependencies]
 rsmarisa = "0.4.2"
-chrono = "0.4"
+jiff = "1"
 regex = "1"
 log = "0.4"
 anyhow = "1.0"
