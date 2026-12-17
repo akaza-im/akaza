@@ -5,8 +5,8 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-gtk4 = "0.10.3"
-xdg = "2.5"
+gtk4 = "0.11"
+xdg = "3"
 log = "0.4"
 env_logger = "0.11"
 libakaza = { path = "../libakaza" }

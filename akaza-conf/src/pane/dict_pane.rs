@@ -285,7 +285,7 @@ fn build_add_user_dict_btn(dict_list_grid: Grid, config: Arc<Mutex<Config>>) -> 
 }
 
 fn create_user_dict(name: &str) -> anyhow::Result<PathBuf> {
-    let base = xdg::BaseDirectories::with_prefix("akaza")?;
+    let base = xdg::BaseDirectories::with_prefix("akaza");
 
     let userdictdir = base.create_data_directory("userdict")?;
     let path = userdictdir.join(name);

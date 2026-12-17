@@ -123,9 +123,7 @@ pub(crate) fn get_list<P>(path: &str, filter: P) -> Vec<PathConfItem>
 where
     P: FnMut(&&PathBuf) -> bool,
 {
-    let p = xdg::BaseDirectories::with_prefix("akaza")
-        .unwrap()
-        .list_data_files(path);
+    let p = xdg::BaseDirectories::with_prefix("akaza").list_data_files(path);
 
     p.iter()
         .filter(filter)

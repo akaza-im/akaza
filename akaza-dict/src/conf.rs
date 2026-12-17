@@ -110,7 +110,7 @@ fn connect_activate(
         let save_btn = Button::with_label("保存");
         let user_dict_path = user_dict_path.to_string();
         save_btn.connect_clicked(move |_| {
-            let Some(iter) = list_store.iter_first() else {
+            let Some(mut iter) = list_store.iter_first() else {
                 return;
             };
 
@@ -123,7 +123,7 @@ fn connect_activate(
 
                 dict.entry(yomi).or_default().push(surface);
 
-                if !list_store.iter_next(&iter) {
+                if !list_store.iter_next(&mut iter) {
                     break;
                 }
             }

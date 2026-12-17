@@ -20,15 +20,15 @@ log = "0.4"
 libakaza = { path = "../libakaza" }
 ibus-sys = { path = "../ibus-sys" }
 clap = { version = "4.5", features = ["derive"] }
-clap-verbosity-flag = "2.2"
+clap-verbosity-flag = "3"
 kelp = "0.6"
 regex = "1"
-fern = "0.6"
+fern = "0.7"
 chrono = "0.4"
-xdg = "2.5"
+xdg = "3"
 
 [build-dependencies]
 cc = "1.0"
 
 [dev-dependencies]
-serial_test = "3.0"
+serial_test = "4"
