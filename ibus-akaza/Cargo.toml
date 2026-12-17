@@ -31,4 +31,4 @@ xdg = "2.5"
 cc = "1.0"
 
 [dev-dependencies]
-serial_test = "3.0"
+serial_test = "4.0"
