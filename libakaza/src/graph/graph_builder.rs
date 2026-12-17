@@ -68,6 +68,16 @@ fn normalize_surface_for_lm(key: &str) -> Option<String> {
     }
 }
 
+/// かな数詞の読み（"せんかい" 等）で `<NUM>` 正規化キーの LM スコアを使うときのペナルティ。
+///
+/// `<NUM>回/<NUM>かい` は全ての数値の出現回数を集約したものなので、
+/// 特定の数値（1000回）の確率としては高すぎる。数字で入力された読みは数値表記が
+/// 確定しているので問題ないが、かな数詞の読みでは「旋回」「仙台」「選曲」等の
+/// 同音語と競合するため、P(数値 | <NUM>) に相当する分だけコストを上乗せする。
+/// LM にリテラルのエントリ（"七回/ななかい" 等）がある場合はそちらが使われる。
+/// 値は anthy コーパスの evaluate で決定（4〜8 で効果が飽和し、6 で最良）。
+const KANA_NUMERAL_GENERALIZATION_PENALTY: f32 = 6.0;
+
 pub struct GraphBuilder<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> {
     system_kana_kanji_dict: KD,
     system_single_term_dict: KD,
@@ -228,6 +238,10 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     // 数字+かな複合セグメント（例: "90ぎょう", "５１６しゅうかん", "ぜろひき"）
                     if numeric.consumed_len < segmented_yomi.len() {
                         let kana_part = &segmented_yomi[numeric.consumed_len..];
+                        // 読みの数値部分がかな数詞（"せん", "なな" 等）か
+                        let is_kana_numeral = !segmented_yomi.starts_with(|c: char| {
+                            c.is_ascii_digit() || ('０'..='９').contains(&c)
+                        });
                         let mut kanjis: Vec<String> = Vec::new();
                         let mut lm_kana_part = kana_part;
 
@@ -262,7 +276,14 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             let word_id_and_score = {
                                 let direct = self.system_unigram_lm.find(&key_buf);
                                 let normalized = normalize_surface_for_lm(&key_buf)
-                                    .and_then(|nk| self.system_unigram_lm.find(&nk));
+                                    .and_then(|nk| self.system_unigram_lm.find(&nk))
+                                    .map(|(id, score)| {
+                                        if is_kana_numeral {
+                                            (id, score + KANA_NUMERAL_GENERALIZATION_PENALTY)
+                                        } else {
+                                            (id, score)
+                                        }
+                                    });
                                 match (direct, normalized) {
                                     (Some(d), Some(n)) => Some(if d.1 <= n.1 { d } else { n }),
                                     (d @ Some(_), None) => d,
@@ -606,6 +627,48 @@ mod tests {
             (score - 2.123_f32).abs() < 0.001,
             "Expected normalized score 2.123, got {}",
             score
+        );
+        Ok(())
+    }
+
+    /// かな数詞の読みで <NUM> 正規化版のスコアを使う場合はペナルティが乗り、
+    /// 数字入力の読みでは乗らないことを確認する。
+    #[test]
+    fn test_kana_numeral_normalized_score_has_penalty() -> anyhow::Result<()> {
+        let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
+        unigram_builder.set_unique_words(100);
+        unigram_builder.set_total_words(1000);
+        unigram_builder.add("<NUM>回/<NUM>かい", 3.0);
+
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(UserData::default())),
+            Rc::new(unigram_builder.build()?),
+            Rc::new(
+                MarisaSystemBigramLMBuilder::default()
+                    .set_default_edge_cost(20_f32)
+                    .build()?,
+            ),
+        );
+
+        let score_of = |yomi: &str, surface: &str| -> f32 {
+            let got = graph_builder.construct(
+                yomi,
+                &SegmentationResult::new(BTreeMap::from([(yomi.len(), vec![yomi.to_string()])])),
+            );
+            let nodes = got.node_list(yomi.len() as i32).unwrap();
+            let node = nodes.iter().find(|n| n.surface == surface).unwrap();
+            node.word_id_and_score.unwrap().1
+        };
+
+        let digit = score_of("1000かい", "1000回");
+        assert!((digit - 3.0).abs() < 0.001, "got {digit}");
+
+        let kana = score_of("せんかい", "1000回");
+        assert!(
+            (kana - (3.0 + KANA_NUMERAL_GENERALIZATION_PENALTY)).abs() < 0.001,
+            "got {kana}"
         );
         Ok(())
     }
