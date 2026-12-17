@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 use crate::cost::calc_cost;
 use crate::graph::candidate::Candidate;
 use crate::graph::word_node::BOS_TOKEN_KEY;
-use crate::numeric_counter::normalize_counter_key_for_lm;
+use crate::numeric_counter::normalize_counter_key_for_user_stats;
 
 #[derive(Default)]
 pub(crate) struct SkipBigramUserStats {
@@ -44,8 +44,8 @@ impl SkipBigramUserStats {
             return Some(calc_cost(*count, self.unique_words, self.total_words));
         }
 
-        let norm1 = normalize_counter_key_for_lm(key1).unwrap_or_else(|| key1.to_string());
-        let norm2 = normalize_counter_key_for_lm(key2).unwrap_or_else(|| key2.to_string());
+        let norm1 = normalize_counter_key_for_user_stats(key1).unwrap_or_else(|| key1.to_string());
+        let norm2 = normalize_counter_key_for_user_stats(key2).unwrap_or_else(|| key2.to_string());
         if norm1 == key1 && norm2 == key2 {
             return None;
         }
@@ -74,17 +74,17 @@ impl SkipBigramUserStats {
     pub(crate) fn record_entries(&mut self, candidates: &[Candidate]) {
         // BOS → candidates[1] (BOS が位置 -1、candidates[0] が位置 0、candidates[1] が位置 1)
         if candidates.len() >= 2 {
-            let key2 =
-                normalize_counter_key_for_lm(&candidates[1].key()).unwrap_or(candidates[1].key());
+            let key2 = normalize_counter_key_for_user_stats(&candidates[1].key())
+                .unwrap_or(candidates[1].key());
             self.record_pair(BOS_TOKEN_KEY, &key2);
         }
 
         // 通常の skip-bigram (i-2, i)
         for i in 2..candidates.len() {
-            let key1 = normalize_counter_key_for_lm(&candidates[i - 2].key())
+            let key1 = normalize_counter_key_for_user_stats(&candidates[i - 2].key())
                 .unwrap_or(candidates[i - 2].key());
-            let key2 =
-                normalize_counter_key_for_lm(&candidates[i].key()).unwrap_or(candidates[i].key());
+            let key2 = normalize_counter_key_for_user_stats(&candidates[i].key())
+                .unwrap_or(candidates[i].key());
             self.record_pair(&key1, &key2);
         }
     }

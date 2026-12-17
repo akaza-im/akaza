@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 use crate::cost::calc_cost;
 use crate::graph::candidate::Candidate;
 use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY};
-use crate::numeric_counter::normalize_counter_key_for_lm;
+use crate::numeric_counter::normalize_counter_key_for_user_stats;
 
 #[derive(Default)]
 pub(crate) struct BiGramUserStats {
@@ -49,8 +49,8 @@ impl BiGramUserStats {
             return Some(calc_cost(*count, self.unique_words, self.total_words));
         }
 
-        let norm1 = normalize_counter_key_for_lm(key1).unwrap_or_else(|| key1.to_string());
-        let norm2 = normalize_counter_key_for_lm(key2).unwrap_or_else(|| key2.to_string());
+        let norm1 = normalize_counter_key_for_user_stats(key1).unwrap_or_else(|| key1.to_string());
+        let norm2 = normalize_counter_key_for_user_stats(key2).unwrap_or_else(|| key2.to_string());
         if norm1 == key1 && norm2 == key2 {
             return None;
         }
@@ -80,21 +80,21 @@ impl BiGramUserStats {
         }
 
         // BOS → 先頭候補
-        let first_key =
-            normalize_counter_key_for_lm(&candidates[0].key()).unwrap_or(candidates[0].key());
+        let first_key = normalize_counter_key_for_user_stats(&candidates[0].key())
+            .unwrap_or(candidates[0].key());
         self.record_pair(BOS_TOKEN_KEY, &first_key);
 
         // 隣接 bigram
         for i in 1..candidates.len() {
-            let key1 = normalize_counter_key_for_lm(&candidates[i - 1].key())
+            let key1 = normalize_counter_key_for_user_stats(&candidates[i - 1].key())
                 .unwrap_or(candidates[i - 1].key());
-            let key2 =
-                normalize_counter_key_for_lm(&candidates[i].key()).unwrap_or(candidates[i].key());
+            let key2 = normalize_counter_key_for_user_stats(&candidates[i].key())
+                .unwrap_or(candidates[i].key());
             self.record_pair(&key1, &key2);
         }
 
         // 末尾候補 → EOS
-        let last_key = normalize_counter_key_for_lm(&candidates.last().unwrap().key())
+        let last_key = normalize_counter_key_for_user_stats(&candidates.last().unwrap().key())
             .unwrap_or(candidates.last().unwrap().key());
         self.record_pair(&last_key, EOS_TOKEN_KEY);
     }
