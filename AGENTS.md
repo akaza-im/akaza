@@ -154,7 +154,7 @@ cargo clippy --all-targets --all-features
 
 ### 依存関係の更新
 
-- renovate が自動的に依存関係を更新
+- Dependabot（`.github/dependabot.yml`）が毎週土曜に依存関係の更新 PR を作成する（minor/patch はグループ化）
 - 重要な更新は手動で確認
 
 ### ドキュメント
