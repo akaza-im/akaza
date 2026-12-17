@@ -1,6 +1,5 @@
-use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
+use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use anyhow::{Context, Result, bail};
-use rand::RngCore;
 use rustc_hash::FxHashMap;
 use std::fs;
 use std::fs::{File, OpenOptions};
@@ -81,7 +80,7 @@ fn read_v2_decrypted(path: &str, key: &[u8]) -> Result<Vec<u8>> {
 
     let decrypted = Aes256CbcDec::new_from_slices(key, iv)
         .map_err(|e| anyhow::anyhow!("AES init error: {}", e))?
-        .decrypt_padded_vec_mut::<Pkcs7>(ciphertext)
+        .decrypt_padded_vec::<Pkcs7>(ciphertext)
         .map_err(|e| anyhow::anyhow!("AES decrypt error: {}", e))?;
 
     Ok(decrypted)
@@ -132,11 +131,11 @@ pub(crate) fn read_user_dict_v2(path: &str, key: &[u8]) -> Result<FxHashMap<Stri
 /// Common v2 encrypted write logic.
 fn write_v2_encrypted(path: &str, key: &[u8], plaintext: &[u8]) -> Result<()> {
     let mut iv = [0u8; IV_LEN];
-    rand::thread_rng().fill_bytes(&mut iv);
+    rand::fill(&mut iv);
 
     let ciphertext = Aes256CbcEnc::new_from_slices(key, &iv)
         .map_err(|e| anyhow::anyhow!("AES init error: {}", e))?
-        .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
+        .encrypt_padded_vec::<Pkcs7>(plaintext);
 
     let tmp_path = path.to_owned() + ".tmp";
     let mut opts = OpenOptions::new();
@@ -158,6 +157,41 @@ mod tests {
     use super::*;
     use std::io::Read;
     use tempfile::NamedTempFile;
+
+    /// 暗号化ファイル形式の互換性テスト。
+    /// ciphertext は openssl で独立に生成したもの:
+    ///   openssl enc -aes-256-cbc -K 000102..1f -iv 101112..1f -in plaintext.bin
+    /// (plaintext は bincode 1.x で vec![("渡し", 3u32)] をシリアライズしたもの)
+    /// aes / cbc / bincode を更新しても既存ユーザーのファイルが読めることを保証する。
+    #[test]
+    fn test_read_v2_golden_file() {
+        let key: Vec<u8> = (0u8..32).collect();
+        let iv: Vec<u8> = (16u8..32).collect();
+        let ciphertext =
+            hex_decode("530d5dd2edab269f0ec23ce97d082377055519b5e024b294e7d9e13881d1703e");
+        let mut data = Vec::new();
+        data.extend_from_slice(V2_MAGIC);
+        data.extend_from_slice(&iv);
+        data.extend_from_slice(&ciphertext);
+
+        let tmpfile = NamedTempFile::new().unwrap();
+        fs::write(tmpfile.path(), &data).unwrap();
+        let got = read_user_stats_file_v2(tmpfile.path().to_str().unwrap(), &key).unwrap();
+        assert_eq!(got, vec![("渡し".to_string(), 3_u32)]);
+
+        // 同じ key/iv で暗号化すると同じ ciphertext になること
+        let enc = Aes256CbcEnc::new_from_slices(&key, &iv)
+            .unwrap()
+            .encrypt_padded_vec::<Pkcs7>(&bincode::serialize(&got).unwrap());
+        assert_eq!(enc, ciphertext);
+    }
+
+    fn hex_decode(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
 
     #[test]
     fn test_write() {

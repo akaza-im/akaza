@@ -3,7 +3,6 @@ use std::path::Path;
 
 use anyhow::Result;
 use log::{info, warn};
-use rand::RngCore;
 
 const KEY_LEN: usize = 32;
 
@@ -24,7 +23,7 @@ pub fn load_or_create_encryption_key(key_path: &Path) -> Result<Vec<u8>> {
     }
 
     let mut key = vec![0u8; KEY_LEN];
-    rand::thread_rng().fill_bytes(&mut key);
+    rand::fill(&mut key);
 
     // 親ディレクトリがなければ作成
     if let Some(parent) = key_path.parent() {
