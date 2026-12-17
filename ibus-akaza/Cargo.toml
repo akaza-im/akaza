@@ -1,6 +1,6 @@
 [package]
 name = "ibus-akaza"
-version = "2026.602.0"
+version = "2026.1217.0"
 edition = "2024"
 license = "MIT"
 

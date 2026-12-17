@@ -1,5 +1,21 @@
 # Changelog
 
+## [v2026.1217.0](https://github.com/akaza-im/akaza/compare/v2026.602.0...v2026.1217.0) - 2026-12-17
+
+- fix: 変換ごとに呼ばれる info ログを debug レベルに変更 by @tokuhirom in https://github.com/akaza-im/akaza/pull/563
+- cargo-deny の新規 advisory に対応（依存更新） by @tokuhirom in https://github.com/akaza-im/akaza/pull/568
+- かな数詞の読みではユーザー学習を <NUM> 汎化しない（せんだい→1000台 対策） by @tokuhirom in https://github.com/akaza-im/akaza/pull/566
+- かな数詞の読みで <NUM> 集約スコアにペナルティを加える（せんかい→1000回 対策） by @tokuhirom in https://github.com/akaza-im/akaza/pull/567
+- Dependabot で依存更新 PR を作るようにする（Renovate が停止していたため） by @tokuhirom in https://github.com/akaza-im/akaza/pull/570
+- Rust 1.100.1 / edition 2024 移行と GitHub Actions・依存の更新 by @tokuhirom in https://github.com/akaza-im/akaza/pull/582
+- chore(deps): bump clap-verbosity-flag from 2.2.3 to 3.0.4 by @dependabot[bot] in https://github.com/akaza-im/akaza/pull/581
+- GitHub Actions をコミット SHA で固定する（main 向け） by @tokuhirom in https://github.com/akaza-im/akaza/pull/586
+- Cargo 依存の major 更新（gtk4, xdg, redb, rand, aes/cbc, cedarwood ほか） by @tokuhirom in https://github.com/akaza-im/akaza/pull/583
+- chrono を jiff に置き換え、ADR の運用を始める by @tokuhirom in https://github.com/akaza-im/akaza/pull/584
+- rsmarisa を 0.4.3 に更新 by @tokuhirom in https://github.com/akaza-im/akaza/pull/588
+- ユーザーデータのシリアライズを bincode から手書きコーデックに置き換える by @tokuhirom in https://github.com/akaza-im/akaza/pull/589
+- serde_yaml を serde-saphyr に移行する by @tokuhirom in https://github.com/akaza-im/akaza/pull/587
+
 ## [v2026.602.0](https://github.com/akaza-im/akaza/compare/v2026.530.0...v2026.602.0) - 2026-06-02
 - エンジン起動時間を 7s → 200ms に短縮 by @tokuhirom in https://github.com/akaza-im/akaza/pull/561
 
