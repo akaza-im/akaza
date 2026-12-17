@@ -11,11 +11,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         submodules: true
     - name: Cache apt packages
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       id: apt-cache
       with:
         path: ~/apt-cache
@@ -29,7 +29,7 @@ jobs:
         sudo apt-get install -y ibus libgirepository1.0-dev libmarisa-dev clang libibus-1.0-dev unzip libgtk-4-dev
         mkdir -p ~/apt-cache
         cp /var/cache/apt/archives/*.deb ~/apt-cache/ 2>/dev/null || true
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         submodules: true
     - uses: EmbarkStudios/cargo-deny-action@v2
@@ -67,11 +67,11 @@ jobs:
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/dbus-test-session"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         submodules: true
     - name: Cache apt packages
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       id: apt-cache
       with:
         path: ~/apt-cache
@@ -88,7 +88,7 @@ jobs:
           libgirepository1.0-dev libmarisa-dev clang unzip zstd
         mkdir -p ~/apt-cache
         cp /var/cache/apt/archives/*.deb ~/apt-cache/ 2>/dev/null || true
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
