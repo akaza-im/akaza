@@ -163,6 +163,22 @@ cargo clippy --all-targets --all-features
 - コード内のコメントは日本語で記述可能
 - 複雑なロジックには説明コメントを追加
 
+### 設計判断の記録（ADR）
+
+設計上の判断は `docs/adr/` に ADR (Architecture Decision Record) として残すこと。書き方とテンプレートは `docs/adr/README.md` と `docs/adr/template.md` を参照。
+
+ADR を書くべきもの:
+- 依存クレートの採用・置き換え・据え置き（例: chrono → jiff、bincode 1.x の据え置き）
+- ユーザーデータや設定ファイル、モデルのフォーマットに関わる判断
+- 複数の選択肢を比較して選んだアーキテクチャ上の判断
+- cargo-deny の advisory を ignore する判断（deny.toml のコメントからも ADR を参照する）
+
+運用ルール:
+- ファイル名は `NNNN-短い説明.md`（連番 4 桁）。追加したら `docs/adr/README.md` の一覧も更新する
+- Accepted になった ADR は書き換えない。方針を変えるときは新しい ADR を書き、古い方の Status を `Superseded by NNNN` にする
+- 判断を伴う PR では、同じ PR に ADR を含める
+- 作業前に関連する ADR がないか `docs/adr/` を確認し、過去の判断と矛盾する変更をする場合は理由を新しい ADR に書く
+
 ---
 
 ## default-model/ — デフォルト言語モデル生成
