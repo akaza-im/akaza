@@ -18,7 +18,7 @@ pub type IBusAttrUnderline = ::std::os::raw::c_uint;
 #[doc = " IBusAttribute:\n @type: IBusAttributeType\n @value: Value for the type.\n @start_index: The starting index, inclusive.\n @end_index: The ending index, exclusive.\n\n Signify the type, value and scope of the attribute.\n The scope starts from @start_index till the @end_index-1."]
 pub type IBusAttribute = [u64; 8usize];
 
-extern "C" {
+unsafe extern "C" {
     // attribute
     #[doc = " ibus_attribute_new:\n @type: Type of the attribute.\n @value: Value of the attribute.\n @start_index: Where attribute starts.\n @end_index: Where attribute ends.\n\n Creates a new IBusAttribute.\n\n Returns: (transfer none): A newly allocated IBusAttribute."]
     pub fn ibus_attribute_new(

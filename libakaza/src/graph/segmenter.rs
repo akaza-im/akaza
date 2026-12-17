@@ -59,18 +59,18 @@ impl Segmenter {
     // シフトを押して → を押したときのような処理の場合、
     // このメソッドに入ってくる前に別に処理する前提。
     pub fn build(&self, yomi: &str, force_ranges: Option<&[Range<usize>]>) -> SegmentationResult {
-        if let Some(force_ranges) = force_ranges {
-            if !force_ranges.is_empty() {
-                for force_range in force_ranges {
-                    if let Some(selected) = yomi.get(force_range.start..force_range.end) {
-                        trace!("force_range detected: {}", selected);
-                    } else {
-                        warn!(
-                            "Invalid force_range: {:?} for yomi(len={})",
-                            force_range,
-                            yomi.len()
-                        );
-                    }
+        if let Some(force_ranges) = force_ranges
+            && !force_ranges.is_empty()
+        {
+            for force_range in force_ranges {
+                if let Some(selected) = yomi.get(force_range.start..force_range.end) {
+                    trace!("force_range detected: {}", selected);
+                } else {
+                    warn!(
+                        "Invalid force_range: {:?} for yomi(len={})",
+                        force_range,
+                        yomi.len()
+                    );
                 }
             }
         }
@@ -299,11 +299,13 @@ mod tests {
         let segmenter = Segmenter::new(vec![Arc::new(Mutex::new(kana_trie))]);
         let graph = segmenter.build("５１６しゅうかん", None);
         assert!(graph.base.get(&9).unwrap().contains(&"５１６".to_string()));
-        assert!(graph
-            .base
-            .get(&24)
-            .unwrap()
-            .contains(&"５１６しゅうかん".to_string()));
+        assert!(
+            graph
+                .base
+                .get(&24)
+                .unwrap()
+                .contains(&"５１６しゅうかん".to_string())
+        );
     }
 
     #[test]
@@ -312,11 +314,13 @@ mod tests {
         let segmenter = Segmenter::new(vec![Arc::new(Mutex::new(kana_trie))]);
         let graph = segmenter.build("ぜろひき", None);
         assert!(graph.base.get(&6).unwrap().contains(&"ぜろ".to_string()));
-        assert!(graph
-            .base
-            .get(&12)
-            .unwrap()
-            .contains(&"ぜろひき".to_string()));
+        assert!(
+            graph
+                .base
+                .get(&12)
+                .unwrap()
+                .contains(&"ぜろひき".to_string())
+        );
     }
 
     #[test]
@@ -325,11 +329,13 @@ mod tests {
         let segmenter = Segmenter::new(vec![Arc::new(Mutex::new(kana_trie))]);
         let graph = segmenter.build("じゅっぷん", None);
         assert!(graph.base.get(&9).unwrap().contains(&"じゅっ".to_string()));
-        assert!(graph
-            .base
-            .get(&15)
-            .unwrap()
-            .contains(&"じゅっぷん".to_string()));
+        assert!(
+            graph
+                .base
+                .get(&15)
+                .unwrap()
+                .contains(&"じゅっぷん".to_string())
+        );
     }
 
     #[test]

@@ -264,7 +264,7 @@ LLM（ChatGPT、Claude 等）による日本語文の生成を活用し、口語
 
 ### Build time dependencies
 
-* Rust 1.92.0+ (stable toolchain)
+* Rust 1.100.1+ (stable toolchain)
 * Cargo
 * pkg-config
 * clang

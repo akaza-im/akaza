@@ -1,5 +1,5 @@
 use crate::core::IBusSerializable;
-use crate::glib::{g_object_ref_sink, gboolean, gint, gpointer, guint, GArray};
+use crate::glib::{GArray, g_object_ref_sink, gboolean, gint, gpointer, guint};
 use crate::text::IBusText;
 
 #[repr(C)]
@@ -78,7 +78,7 @@ impl IBusLookupTable {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     // lookup
     #[doc = " ibus_lookup_table_new:\n @page_size: number of candidate shown per page, the max value is 16.\n @cursor_pos: position index of cursor.\n @cursor_visible: whether the cursor is visible.\n @round: TRUE for lookup table wrap around.\n\n Craetes a new #IBusLookupTable.\n\n Returns: A newly allocated #IBusLookupTable."]
     pub fn ibus_lookup_table_new(

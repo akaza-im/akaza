@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use crate::wordcnt::wordcnt_bigram::WordcntBigram;
 use crate::wordcnt::wordcnt_skip_bigram::WordcntSkipBigram;
 use crate::wordcnt::wordcnt_unigram::WordcntUnigram;
-use libakaza::corpus::{read_corpus_file, FullAnnotationCorpus};
+use libakaza::corpus::{FullAnnotationCorpus, read_corpus_file};
 use libakaza::dict::skk::read::read_skkdict;
 use libakaza::graph::graph_builder::GraphBuilder;
 use libakaza::graph::graph_resolver::GraphResolver;
@@ -186,8 +186,8 @@ impl LearningService {
         if result != surface {
             // learn unigram
             if !teacher.nodes.is_empty() {
-                for i in 0..teacher.nodes.len() {
-                    let key = teacher.nodes[i].key();
+                for node in &teacher.nodes {
+                    let key = node.key();
                     let (_, cost) = self.system_unigram_lm.find_cnt(key).unwrap_or((-1, 0_u32));
                     self.system_unigram_lm.update(key, cost - delta);
                 }
@@ -217,26 +217,26 @@ impl LearningService {
             }
 
             // learn skip-bigram
-            if let Some(skip_bigram_lm) = &self.system_skip_bigram_lm {
-                if teacher.nodes.len() > 2 {
-                    for i in 2..teacher.nodes.len() {
-                        let key1 = teacher.nodes[i - 2].key();
-                        let key2 = teacher.nodes[i].key();
-                        let Some((word_id1, _)) = self.system_unigram_lm.find(key1) else {
-                            continue;
-                        };
-                        let Some((word_id2, _)) = self.system_unigram_lm.find(key2) else {
-                            continue;
-                        };
-                        let v = skip_bigram_lm
-                            .get_skip_cnt(word_id1, word_id2)
-                            .unwrap_or(0_u32);
-                        info!(
-                            "Update skip-bigram cost: {}={},{}={}, v={}",
-                            key1, word_id1, key2, word_id2, v
-                        );
-                        skip_bigram_lm.update(word_id1, word_id2, v - delta);
-                    }
+            if let Some(skip_bigram_lm) = &self.system_skip_bigram_lm
+                && teacher.nodes.len() > 2
+            {
+                for i in 2..teacher.nodes.len() {
+                    let key1 = teacher.nodes[i - 2].key();
+                    let key2 = teacher.nodes[i].key();
+                    let Some((word_id1, _)) = self.system_unigram_lm.find(key1) else {
+                        continue;
+                    };
+                    let Some((word_id2, _)) = self.system_unigram_lm.find(key2) else {
+                        continue;
+                    };
+                    let v = skip_bigram_lm
+                        .get_skip_cnt(word_id1, word_id2)
+                        .unwrap_or(0_u32);
+                    info!(
+                        "Update skip-bigram cost: {}={},{}={}, v={}",
+                        key1, word_id1, key2, word_id2, v
+                    );
+                    skip_bigram_lm.update(word_id1, word_id2, v - delta);
                 }
             }
 

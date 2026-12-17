@@ -5,7 +5,7 @@ use log::trace;
 use rsmarisa::{Agent, Keyset, Trie};
 
 use crate::kana_kanji::base::KanaKanjiDict;
-use crate::lm::model_metadata::{add_metadata_to_keyset, read_metadata_from_trie, ModelMetadata};
+use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
 
 pub struct MarisaKanaKanjiDict {
     trie: Trie,
@@ -89,10 +89,9 @@ impl MarisaKanaKanjiDict {
             if !word.starts_with(b"__CACHE_SERIALIZED__\t")
                 && !word.starts_with(b"__BUILD_TIMESTAMP__\t")
                 && !word.starts_with(b"__AKAZA_DATA_VERSION__\t")
+                && let Some(idx) = word.iter().position(|f| *f == b'\t')
             {
-                if let Some(idx) = word.iter().position(|f| *f == b'\t') {
-                    yomis.push(String::from_utf8_lossy(&word[0..idx]).to_string());
-                }
+                yomis.push(String::from_utf8_lossy(&word[0..idx]).to_string());
             }
         }
 

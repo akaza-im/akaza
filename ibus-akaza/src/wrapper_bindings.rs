@@ -34,7 +34,7 @@ pub(crate) type ibus_akaza_callback_property_activate = unsafe extern "C" fn(
 pub(crate) type ibus_akaza_callback_focus_in =
     unsafe extern "C" fn(context: *mut c_void, engine: *mut IBusEngine);
 
-extern "C" {
+unsafe extern "C" {
     /// is_ibus: true if the project run with `--ibus` option.
     pub fn ibus_akaza_init(is_ibus: bool);
 

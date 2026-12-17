@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{prelude::*, BufReader};
+use std::io::{BufReader, prelude::*};
 
 use crate::utils::normalize_num_token;
 use crate::wordcnt::wordcnt_unigram::WordcntUnigramBuilder;

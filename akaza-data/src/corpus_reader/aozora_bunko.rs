@@ -212,9 +212,10 @@ mod tests {
         );
         assert_eq!(runner.strip_meta("HOGE\n底本：めためた"), "HOGE\n");
         assert_eq!(runner.strip_meta("HELLO"), "HELLO");
-        assert!(!runner
-            .strip_meta(
-                r#"百合子
+        assert!(
+            !runner
+                .strip_meta(
+                    r#"百合子
 
 -------------------------------------------------------
 【テキスト中に現れる記号について】
@@ -224,8 +225,9 @@ mod tests {
 -------------------------------------------------------
 
                                      "#
-            )
-            .contains("百合子"),);
+                )
+                .contains("百合子"),
+        );
         Ok(())
     }
 }

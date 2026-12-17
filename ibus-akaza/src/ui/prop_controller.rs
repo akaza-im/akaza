@@ -4,19 +4,19 @@ use std::path::Path;
 use anyhow::Result;
 
 use ibus_sys::core::to_gboolean;
-use ibus_sys::engine::{ibus_engine_register_properties, ibus_engine_update_property, IBusEngine};
+use ibus_sys::engine::{IBusEngine, ibus_engine_register_properties, ibus_engine_update_property};
 use ibus_sys::glib::{g_object_ref_sink, gchar, gpointer};
-use ibus_sys::prop_list::{ibus_prop_list_append, ibus_prop_list_new, IBusPropList};
+use ibus_sys::prop_list::{IBusPropList, ibus_prop_list_append, ibus_prop_list_new};
 use ibus_sys::property::{
-    ibus_property_new, ibus_property_set_label, ibus_property_set_state,
-    ibus_property_set_sub_props, ibus_property_set_symbol, IBusPropState_PROP_STATE_CHECKED,
-    IBusPropState_PROP_STATE_UNCHECKED, IBusPropType_PROP_TYPE_MENU, IBusPropType_PROP_TYPE_NORMAL,
-    IBusPropType_PROP_TYPE_RADIO, IBusProperty,
+    IBusPropState_PROP_STATE_CHECKED, IBusPropState_PROP_STATE_UNCHECKED,
+    IBusPropType_PROP_TYPE_MENU, IBusPropType_PROP_TYPE_NORMAL, IBusPropType_PROP_TYPE_RADIO,
+    IBusProperty, ibus_property_new, ibus_property_set_label, ibus_property_set_state,
+    ibus_property_set_sub_props, ibus_property_set_symbol,
 };
 use ibus_sys::text::{IBusText, StringExt};
 use libakaza::config::{Config, DictConfig, DictEncoding, DictType, DictUsage};
 
-use crate::input_mode::{get_all_input_modes, InputMode};
+use crate::input_mode::{InputMode, get_all_input_modes};
 
 type InitPropsResult = (
     *mut IBusProperty,
@@ -114,43 +114,45 @@ impl PropController {
         prop_list: *mut IBusPropList,
         config: Config,
     ) -> Result<HashMap<String, String>> {
-        let user_dict_prop = g_object_ref_sink(ibus_property_new(
-            c"UserDict".as_ptr() as *const gchar,
-            IBusPropType_PROP_TYPE_MENU,
-            "ユーザー辞書".to_ibus_text(),
-            c"".as_ptr() as *const gchar,
-            "User dict".to_ibus_text(),
-            to_gboolean(true),
-            to_gboolean(true),
-            IBusPropState_PROP_STATE_UNCHECKED,
-            std::ptr::null_mut(),
-        ) as gpointer) as *mut IBusProperty;
-        ibus_prop_list_append(prop_list, user_dict_prop);
-
-        let props = g_object_ref_sink(ibus_prop_list_new() as gpointer) as *mut IBusPropList;
-        let mut user_dict_map = HashMap::new();
-        for (idx, dict) in Self::find_user_dicts(config)?.into_iter().enumerate() {
-            let label = Path::new(&dict.path)
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| dict.path.clone());
-            let prop_name = format!("UserDict.{idx}");
-            let prop = g_object_ref_sink(ibus_property_new(
-                (prop_name.clone() + "\0").as_ptr() as *const gchar,
-                IBusPropType_PROP_TYPE_NORMAL,
-                label.to_ibus_text(),
+        unsafe {
+            let user_dict_prop = g_object_ref_sink(ibus_property_new(
+                c"UserDict".as_ptr() as *const gchar,
+                IBusPropType_PROP_TYPE_MENU,
+                "ユーザー辞書".to_ibus_text(),
                 c"".as_ptr() as *const gchar,
-                std::ptr::null_mut() as *mut IBusText,
+                "User dict".to_ibus_text(),
                 to_gboolean(true),
                 to_gboolean(true),
                 IBusPropState_PROP_STATE_UNCHECKED,
                 std::ptr::null_mut(),
             ) as gpointer) as *mut IBusProperty;
-            ibus_prop_list_append(props, prop);
-            user_dict_map.insert(prop_name, dict.path);
+            ibus_prop_list_append(prop_list, user_dict_prop);
+
+            let props = g_object_ref_sink(ibus_prop_list_new() as gpointer) as *mut IBusPropList;
+            let mut user_dict_map = HashMap::new();
+            for (idx, dict) in Self::find_user_dicts(config)?.into_iter().enumerate() {
+                let label = Path::new(&dict.path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| dict.path.clone());
+                let prop_name = format!("UserDict.{idx}");
+                let prop = g_object_ref_sink(ibus_property_new(
+                    (prop_name.clone() + "\0").as_ptr() as *const gchar,
+                    IBusPropType_PROP_TYPE_NORMAL,
+                    label.to_ibus_text(),
+                    c"".as_ptr() as *const gchar,
+                    std::ptr::null_mut() as *mut IBusText,
+                    to_gboolean(true),
+                    to_gboolean(true),
+                    IBusPropState_PROP_STATE_UNCHECKED,
+                    std::ptr::null_mut(),
+                ) as gpointer) as *mut IBusProperty;
+                ibus_prop_list_append(props, prop);
+                user_dict_map.insert(prop_name, dict.path);
+            }
+            ibus_property_set_sub_props(user_dict_prop, props);
+            Ok(user_dict_map)
         }
-        ibus_property_set_sub_props(user_dict_prop, props);
-        Ok(user_dict_map)
     }
 
     fn find_user_dicts(config: Config) -> anyhow::Result<Vec<DictConfig>> {
@@ -179,18 +181,20 @@ impl PropController {
     }
 
     unsafe fn build_preference_menu(prop_list: *mut IBusPropList) {
-        let preference_prop = g_object_ref_sink(ibus_property_new(
-            c"PrefPane".as_ptr() as *const gchar,
-            IBusPropType_PROP_TYPE_NORMAL,
-            "設定".to_ibus_text(),
-            c"".as_ptr() as *const gchar,
-            "Preference".to_ibus_text(),
-            to_gboolean(true),
-            to_gboolean(true),
-            IBusPropState_PROP_STATE_UNCHECKED,
-            std::ptr::null_mut(),
-        ) as gpointer) as *mut IBusProperty;
-        ibus_prop_list_append(prop_list, preference_prop);
+        unsafe {
+            let preference_prop = g_object_ref_sink(ibus_property_new(
+                c"PrefPane".as_ptr() as *const gchar,
+                IBusPropType_PROP_TYPE_NORMAL,
+                "設定".to_ibus_text(),
+                c"".as_ptr() as *const gchar,
+                "Preference".to_ibus_text(),
+                to_gboolean(true),
+                to_gboolean(true),
+                IBusPropState_PROP_STATE_UNCHECKED,
+                std::ptr::null_mut(),
+            ) as gpointer) as *mut IBusProperty;
+            ibus_prop_list_append(prop_list, preference_prop);
+        }
     }
 
     /// input_mode の切り替え時に実行される処理

@@ -17,7 +17,7 @@ pub const IBusPropType_PROP_TYPE_SEPARATOR: IBusPropType = 4;
 
 pub type IBusPropType = ::std::os::raw::c_uint;
 
-extern "C" {
+unsafe extern "C" {
     pub fn ibus_property_new(
         key: *const gchar,
         type_: IBusPropType,

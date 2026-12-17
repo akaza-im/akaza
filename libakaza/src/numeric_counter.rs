@@ -533,15 +533,15 @@ pub fn parse_numeric_prefix_surface(s: &str) -> Option<NumericPrefix> {
 }
 
 pub fn parse_numeric_exact_reading(s: &str) -> Option<i64> {
-    if let Some(p) = parse_ascii_or_fullwidth_digits_prefix(s) {
-        if p.consumed_len == s.len() {
-            return Some(p.value);
-        }
+    if let Some(p) = parse_ascii_or_fullwidth_digits_prefix(s)
+        && p.consumed_len == s.len()
+    {
+        return Some(p.value);
     }
-    if let Some(p) = parse_kanji_number_prefix(s) {
-        if p.consumed_len == s.len() {
-            return Some(p.value);
-        }
+    if let Some(p) = parse_kanji_number_prefix(s)
+        && p.consumed_len == s.len()
+    {
+        return Some(p.value);
     }
     parse_kana_number_exact(s)
 }

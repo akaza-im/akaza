@@ -10,8 +10,8 @@ enum OutputFormat {
 
 use libakaza::graph::reranking::ReRankingWeights;
 
-use crate::subcmd::bench::{bench, BenchOptions};
-use crate::subcmd::check::{check, CheckOptions};
+use crate::subcmd::bench::{BenchOptions, bench};
+use crate::subcmd::check::{CheckOptions, check};
 use crate::subcmd::convert_skip_bigram_model::convert_skip_bigram_model;
 use crate::subcmd::dump_bigram_dict::dump_bigram_dict;
 use crate::subcmd::dump_unigram_dict::dump_unigram_dict;

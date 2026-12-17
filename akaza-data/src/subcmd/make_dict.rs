@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::prelude::*;
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use encoding_rs::UTF_8;
 use log::info;
 
@@ -30,7 +30,7 @@ pub fn make_system_dict(
 mod system_dict {
     use std::io::BufReader;
 
-    use anyhow::{bail, Context};
+    use anyhow::{Context, bail};
     use log::trace;
     use regex::Regex;
 
@@ -113,10 +113,9 @@ mod system_dict {
     /// 出来上がった辞書が問題ない品質かを確認する
     fn post_validate(path: &str) -> Result<()> {
         let dict = read_skkdict(Path::new(path), UTF_8)?;
-        for key in ["あぐりげーしょん"] {
-            if !dict.contains_key(key) {
-                bail!("Missing key in dict: {}", key);
-            }
+        let key = "あぐりげーしょん";
+        if !dict.contains_key(key) {
+            bail!("Missing key in dict: {}", key);
         }
         Ok(())
     }

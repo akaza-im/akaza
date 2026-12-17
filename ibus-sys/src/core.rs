@@ -36,7 +36,7 @@ pub type IBusModifierType = ::std::os::raw::c_uint;
 
 pub type IBusBus = [u64; 6usize];
 
-extern "C" {
+unsafe extern "C" {
     pub fn ibus_bus_new() -> *mut IBusBus;
     pub fn ibus_init();
     pub fn ibus_main();

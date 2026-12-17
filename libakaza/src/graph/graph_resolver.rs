@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 #[cfg(test)]
 use log::info;
 use log::{debug, error, trace};
@@ -102,14 +102,13 @@ impl GraphResolver {
             return cost;
         }
         // 2. システム skip-bigram LM にフォールバック
-        if let Some(skip_lm) = &self.skip_bigram_lm {
-            if let (Some((gp_id, _)), Some((node_id, _))) =
+        if let Some(skip_lm) = &self.skip_bigram_lm
+            && let (Some((gp_id, _)), Some((node_id, _))) =
                 (grandparent.word_id_and_score, node.word_id_and_score)
-            {
-                return skip_lm
-                    .get_skip_cost(gp_id, node_id)
-                    .unwrap_or_else(|| skip_lm.get_default_skip_cost());
-            }
+        {
+            return skip_lm
+                .get_skip_cost(gp_id, node_id)
+                .unwrap_or_else(|| skip_lm.get_default_skip_cost());
         }
         0.0
     }
@@ -413,11 +412,10 @@ impl GraphResolver {
         if let Some(pos) = strict_results
             .iter()
             .position(|c| &c.surface == path_surface)
+            && pos > 0
         {
-            if pos > 0 {
-                let path_candidate = strict_results.remove(pos);
-                strict_results.insert(0, path_candidate);
-            }
+            let path_candidate = strict_results.remove(pos);
+            strict_results.insert(0, path_candidate);
         }
 
         // もし、候補が著しく少ない場合は、その文節を分割する。
@@ -533,8 +531,7 @@ impl GraphResolver {
 
             trace!(
                 "Recursive tracking : {}/{}",
-                target.node.surface,
-                target.node.yomi
+                target.node.surface, target.node.yomi
             );
             if required_len < target.node.yomi.len() {
                 error!(
@@ -590,8 +587,8 @@ impl Ord for BreakDown {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::btree_map::BTreeMap;
     use std::collections::HashMap;
+    use std::collections::btree_map::BTreeMap;
     use std::fs::File;
     use std::io::Write;
     use std::rc::Rc;

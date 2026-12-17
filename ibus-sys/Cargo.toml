@@ -1,10 +1,9 @@
 [package]
 name = "ibus-sys"
 version = "2026.602.0"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-log = "0.4"

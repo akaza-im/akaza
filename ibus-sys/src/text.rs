@@ -3,7 +3,7 @@ use std::ffi::CString;
 use crate::attr_list::IBusAttrList;
 use crate::glib::gchar;
 
-extern "C" {
+unsafe extern "C" {
     pub fn ibus_text_new_from_string(str_: *const gchar) -> *mut IBusText;
     #[doc = " ibus_text_set_attributes:\n @text: An IBusText.\n @attrs: An IBusAttrList"]
     pub fn ibus_text_set_attributes(text: *mut IBusText, attrs: *mut IBusAttrList);
