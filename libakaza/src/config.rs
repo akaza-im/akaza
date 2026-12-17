@@ -86,7 +86,7 @@ impl Config {
     pub fn load_from_file(path: &str) -> Result<Self> {
         let file = File::open(path)?;
         let reader = BufReader::new(file);
-        let config: Config = serde_yaml::from_reader(reader)?;
+        let config: Config = serde_saphyr::from_reader(reader)?;
         Ok(config)
     }
 
@@ -97,7 +97,7 @@ impl Config {
 
     pub fn save(&self) -> Result<()> {
         let file_name = Self::file_name()?;
-        let yml = serde_yaml::to_string(self)?;
+        let yml = serde_saphyr::to_string(self)?;
         if let Some(parent) = file_name.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("Cannot create config dir: {}", parent.display()))?;
@@ -120,7 +120,7 @@ impl Config {
                     configfile.to_string_lossy(),
                     err
                 );
-                let config: Config = serde_yaml::from_str("").unwrap();
+                let config: Config = serde_saphyr::from_str("").unwrap();
                 info!("Loaded default configuration: {:?}", config);
                 return Ok(config);
             }
@@ -285,5 +285,126 @@ impl DictUsage {
             SingleTerm => "単項",
             DictUsage::Disabled => "無効",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_config() -> Config {
+        Config {
+            romkan: "/usr/share/akaza/romkan/default.json".to_string(),
+            keymap: "atok".to_string(),
+            engine: EngineConfig {
+                dicts: vec![
+                    DictConfig {
+                        path: "/usr/share/skk/SKK-JISYO.L".to_string(),
+                        encoding: DictEncoding::EucJp,
+                        dict_type: DictType::SKK,
+                        usage: Normal,
+                    },
+                    DictConfig {
+                        path: "/home/user/日本語 辞書.txt".to_string(),
+                        encoding: Utf8,
+                        dict_type: DictType::SKK,
+                        usage: SingleTerm,
+                    },
+                ],
+                dict_cache: true,
+                model: "/usr/share/akaza/model/default".to_string(),
+                reranking_weights: ReRankingWeights {
+                    bigram_weight: 1.1,
+                    length_weight: 2.0,
+                    unknown_bigram_weight: 0.3,
+                    skip_bigram_weight: 0.2,
+                    single_token_unk_discount: 0.5,
+                },
+                convert_k: 10,
+            },
+            live_conversion: true,
+        }
+    }
+
+    /// serde_yaml 0.9 が出力していた形式と同じ YAML を出すことを確認する。
+    /// config.yml の見た目と、辞書キャッシュの鮮度判定キー（DictConfig のシリアライズ結果）を
+    /// 変えないためのテスト。
+    #[test]
+    fn test_serialize_compatible_with_serde_yaml() {
+        let expected = "\
+romkan: /usr/share/akaza/romkan/default.json
+keymap: atok
+engine:
+  dicts:
+  - path: /usr/share/skk/SKK-JISYO.L
+    encoding: EucJp
+    dict_type: SKK
+    usage: Normal
+  - path: /home/user/日本語 辞書.txt
+    encoding: Utf8
+    dict_type: SKK
+    usage: SingleTerm
+  dict_cache: true
+  model: /usr/share/akaza/model/default
+  reranking_weights:
+    bigram_weight: 1.1
+    length_weight: 2.0
+    unknown_bigram_weight: 0.3
+    skip_bigram_weight: 0.2
+    single_token_unk_discount: 0.5
+  convert_k: 10
+live_conversion: true
+";
+        let config = sample_config();
+        let yml = serde_saphyr::to_string(&config).unwrap();
+        assert_eq!(yml, expected);
+        let parsed: Config = serde_saphyr::from_str(&yml).unwrap();
+        assert_eq!(parsed, config);
+    }
+
+    /// 既存ユーザーの手書き config.yml（省略・ドキュメント開始記号・数値の書き方の揺れ）を読めること。
+    #[test]
+    fn test_load_hand_written_config() {
+        let yml = r#"---
+romkan: /x/romkan.json
+keymap: "010"
+engine:
+  dicts:
+    - path: /usr/share/skk/SKK-JISYO.okinawa
+      encoding: EucJp
+      dict_type: SKK
+      usage: Normal
+    - path: /tmp/user-dict
+  reranking_weights:
+    bigram_weight: 1
+    length_weight: 2.0
+    unknown_bigram_weight: 1.0
+"#;
+        let config: Config = serde_saphyr::from_str(yml).unwrap();
+        assert_eq!(config.romkan, "/x/romkan.json");
+        assert_eq!(config.keymap, "010");
+        assert!(!config.live_conversion);
+        assert_eq!(config.engine.dicts.len(), 2);
+        assert_eq!(config.engine.dicts[0].encoding, DictEncoding::EucJp);
+        assert_eq!(config.engine.dicts[1].encoding, Utf8);
+        assert_eq!(config.engine.dicts[1].usage, DictUsage::Disabled);
+        assert!(config.engine.dict_cache);
+        assert_eq!(config.engine.convert_k, 10);
+        assert_eq!(config.engine.reranking_weights.bigram_weight, 1.0);
+        assert_eq!(config.engine.reranking_weights.skip_bigram_weight, 0.0);
+        assert_eq!(
+            config.engine.reranking_weights.single_token_unk_discount,
+            0.5
+        );
+    }
+
+    /// 設定ファイルが読めなかったときに使う空ドキュメントからデフォルト値が作れること。
+    #[test]
+    fn test_empty_document_uses_defaults() {
+        let config: Config = serde_saphyr::from_str("").unwrap();
+        assert_eq!(config.romkan, default_romkan());
+        assert_eq!(config.keymap, default_keymap());
+        assert!(!config.live_conversion);
+        assert_eq!(config.engine.convert_k, 10);
     }
 }
