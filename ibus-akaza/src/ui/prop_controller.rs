@@ -156,7 +156,7 @@ impl PropController {
     }
 
     fn find_user_dicts(config: Config) -> anyhow::Result<Vec<DictConfig>> {
-        let base = xdg::BaseDirectories::with_prefix("akaza")?;
+        let base = xdg::BaseDirectories::with_prefix("akaza");
         let userdict_dir = base.create_data_directory("userdict")?;
         let data_dir = base.create_data_directory("")?;
         let default_user_dict = data_dir.join("SKK-JISYO.user");

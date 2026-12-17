@@ -116,7 +116,7 @@ struct IBusAkazaArgs {
 fn main() -> Result<()> {
     let arg: IBusAkazaArgs = IBusAkazaArgs::parse();
 
-    let logpath = xdg::BaseDirectories::with_prefix("akaza")?
+    let logpath = xdg::BaseDirectories::with_prefix("akaza")
         .create_cache_directory("logs")?
         .join("ibus-akaza.log");
     println!("log file path: {}", logpath.to_string_lossy());

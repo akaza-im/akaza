@@ -1,5 +1,5 @@
 use cedarwood::Cedar;
-use log::debug;
+use log::{debug, warn};
 
 use crate::kana_trie::base::KanaTrie;
 
@@ -23,7 +23,11 @@ impl CedarwoodKanaTrie {
         let mut cedar = Cedar::new();
         let mut words: Vec<String> = Vec::new();
         for key in keys {
-            cedar.update(key.as_str(), words.len() as i32);
+            // 空文字列や NUL を含むキーは cedarwood 0.6 以降エラーになるので読み飛ばす
+            if let Err(err) = cedar.update(key.as_str(), words.len() as i32) {
+                warn!("Skip invalid key for CedarwoodKanaTrie: {key:?}: {err}");
+                continue;
+            }
             words.push(key);
         }
         CedarwoodKanaTrie { cedar, words }
@@ -35,7 +39,10 @@ impl CedarwoodKanaTrie {
 
     pub fn update(&mut self, key: &str) {
         assert!(!key.is_empty());
-        self.cedar.update(key, self.words.len() as i32);
+        if let Err(err) = self.cedar.update(key, self.words.len() as i32) {
+            warn!("Skip invalid key for CedarwoodKanaTrie: {key:?}: {err}");
+            return;
+        }
         self.words.push(key.to_string());
     }
 }
