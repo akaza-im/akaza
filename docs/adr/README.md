@@ -13,3 +13,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | No. | タイトル | Status |
 |---|---|---|
 | [0001](0001-replace-chrono-with-jiff.md) | 日時処理を chrono から jiff に移行する | Accepted |
+| [0003](0003-replace-bincode-with-hand-written-codec.md) | ユーザーデータのシリアライズを bincode から手書きコーデックに置き換える | Accepted |
