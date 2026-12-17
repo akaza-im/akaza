@@ -13,5 +13,3 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | No. | タイトル | Status |
 |---|---|---|
 | [0001](0001-replace-chrono-with-jiff.md) | 日時処理を chrono から jiff に移行する | Accepted |
-| [0002](0002-keep-bincode-1-for-user-data.md) | ユーザーデータのシリアライズに bincode 1.x を使い続ける | Accepted |
-| [0003](0003-defer-serde-yaml-migration.md) | serde_yaml の移行を見送る | Accepted |

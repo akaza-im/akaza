@@ -168,7 +168,7 @@ cargo clippy --all-targets --all-features
 設計上の判断は `docs/adr/` に ADR (Architecture Decision Record) として残すこと。書き方とテンプレートは `docs/adr/README.md` と `docs/adr/template.md` を参照。
 
 ADR を書くべきもの:
-- 依存クレートの採用・置き換え・据え置き（例: chrono → jiff、bincode 1.x の据え置き）
+- 依存クレートの採用・置き換え・据え置き（例: chrono → jiff）
 - ユーザーデータや設定ファイル、モデルのフォーマットに関わる判断
 - 複数の選択肢を比較して選んだアーキテクチャ上の判断
 - cargo-deny の advisory を ignore する判断（deny.toml のコメントからも ADR を参照する）
