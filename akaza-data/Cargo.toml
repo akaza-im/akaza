@@ -22,7 +22,7 @@ jiff = "1"
 vibrato = "0.5.2"
 walkdir = "3"
 rayon = "1.10"
-rsmarisa = "0.4.2"
+rsmarisa = "0.4.3"
 redb = "5"
 rustc-hash = "2"
 serde = { version = "1.0", features = ["derive"] }
