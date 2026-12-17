@@ -83,7 +83,9 @@ mod system_dict {
                     .with_context(|| "make_sudachi_dict".to_string())?,
             );
         }
-        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let now = jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
         let version = env!("CARGO_PKG_VERSION");
         let mut header_comments = vec![
             format!("AKAZA_DATA_VERSION: {version}"),

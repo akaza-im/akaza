@@ -14,7 +14,11 @@ impl ModelMetadata {
     /// 現在時刻と指定されたバージョン文字列でメタデータを生成する。
     pub fn now(akaza_data_version: &str) -> Self {
         ModelMetadata {
-            build_timestamp: Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+            build_timestamp: Some(
+                jiff::Timestamp::now()
+                    .strftime("%Y-%m-%dT%H:%M:%SZ")
+                    .to_string(),
+            ),
             akaza_data_version: Some(akaza_data_version.to_string()),
         }
     }
