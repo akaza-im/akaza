@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 
-use chrono::Local;
 use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -71,7 +70,9 @@ pub fn copy_snapshot(path: &Path) -> anyhow::Result<()> {
     fs::copy(
         path,
         Path::new("work/dump/").join(
-            Local::now().format("%Y%m%d-%H%M%S").to_string()
+            jiff::ZonedDateTime::now()
+                .strftime("%Y%m%d-%H%M%S")
+                .to_string()
                 + path
                     .file_name()
                     .unwrap()

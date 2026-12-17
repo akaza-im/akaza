@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 
-#[allow(unused_imports)]
-use chrono::{DateTime, Local, TimeZone};
+use jiff::civil::DateTime;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
@@ -46,10 +45,10 @@ impl Candidate {
     pub fn surface_with_dynamic(&self) -> String {
         if self.surface.starts_with("(*(*(") {
             match self.surface.as_str() {
-                "(*(*(TODAY-HYPHEN" => now().format("%Y-%m-%d").to_string(),
-                "(*(*(TODAY-SLASH" => now().format("%Y/%m/%d").to_string(),
-                "(*(*(TODAY-KANJI" => now().format("%Y年%m月%d日").to_string(),
-                "(*(*(NOW-KANJI" => now().format("%H時%M分").to_string(),
+                "(*(*(TODAY-HYPHEN" => now().strftime("%Y-%m-%d").to_string(),
+                "(*(*(TODAY-SLASH" => now().strftime("%Y/%m/%d").to_string(),
+                "(*(*(TODAY-KANJI" => now().strftime("%Y年%m月%d日").to_string(),
+                "(*(*(NOW-KANJI" => now().strftime("%H時%M分").to_string(),
                 _ => "不明な動的変換: ".to_string() + self.surface.as_str(),
             }
         } else {
@@ -59,13 +58,13 @@ impl Candidate {
 }
 
 #[cfg(not(test))]
-fn now() -> DateTime<Local> {
-    Local::now()
+fn now() -> DateTime {
+    jiff::ZonedDateTime::now().datetime()
 }
 
 #[cfg(test)]
-fn now() -> DateTime<Local> {
-    Local.with_ymd_and_hms(2023, 1, 16, 15, 14, 16).unwrap()
+fn now() -> DateTime {
+    jiff::civil::date(2023, 1, 16).at(15, 14, 16, 0)
 }
 
 #[cfg(test)]
