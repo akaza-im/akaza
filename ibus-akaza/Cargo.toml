@@ -24,7 +24,7 @@ clap-verbosity-flag = "3"
 kelp = "0.6"
 regex = "1"
 fern = "0.7"
-chrono = "0.4"
+jiff = "1"
 xdg = "3"
 
 [build-dependencies]
