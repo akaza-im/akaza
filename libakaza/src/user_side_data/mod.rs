@@ -5,3 +5,4 @@ mod unigram_user_stats;
 // 調整めんどくさいのでいったんオフ。
 pub mod user_data;
 mod user_stats_utils;
+mod v2_codec;

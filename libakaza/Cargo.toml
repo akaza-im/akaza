@@ -7,7 +7,7 @@ license = "MIT"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-rsmarisa = "0.4.2"
+rsmarisa = "0.4.3"
 jiff = "1"
 regex = "1"
 log = "0.4"
@@ -22,7 +22,6 @@ serde-saphyr = "3.1"
 rustc-hash = "2"
 aes = "0.9"
 cbc = { version = "0.2", features = ["alloc"] }
-bincode = "1"
 rand = "0.10"
 
 [target.'cfg(unix)'.dependencies]
