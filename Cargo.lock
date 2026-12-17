@@ -302,9 +302,9 @@ dependencies = [
 
 [[package]]
 name = "cedarwood"
-version = "0.4.6"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d910bedd62c24733263d0bed247460853c9d22e8956bd4cd964302095e04e90"
+checksum = "fa7c526229524153ba5c10d8353866e7459708ee3c1a90d0ac3c2b938fe399bf"
 dependencies = [
  "smallvec",
 ]
