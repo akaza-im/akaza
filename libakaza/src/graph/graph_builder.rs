@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::graph::lattice_graph::LatticeGraph;
 use crate::graph::segmenter::SegmentationResult;
-use crate::graph::word_node::{WordNode, BOS_TOKEN_KEY, EOS_TOKEN_KEY};
+use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY, WordNode};
 use crate::kana_kanji::base::KanaKanjiDict;
 use crate::kansuji::int2kanji;
 use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
@@ -15,7 +15,7 @@ use crate::numeric_counter::{
     parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface, to_fullwidth_digits,
 };
 use crate::user_side_data::user_data::UserData;
-use kelp::{hira2kata, z2h, ConvOption};
+use kelp::{ConvOption, hira2kata, z2h};
 use log::trace;
 
 /// surface が数字+接尾辞の場合、LM lookup 用のキーを `<NUM>` 正規化する。
@@ -37,12 +37,11 @@ fn normalize_surface_for_lm(key: &str) -> Option<String> {
 
     // 助数詞単漢字フォールバック: "年/ねん" → "<NUM>年/<NUM>ねん"
     // 数字なしでも助数詞表面が辞書候補にある場合、<NUM> 正規化版のスコアを参照する。
-    if let Some(canonical_yomi) = normalize_counter_yomi(reading) {
-        if let Some(surfaces) = counter_surfaces_for(canonical_yomi) {
-            if surfaces.contains(&surface) {
-                return Some(format!("<NUM>{surface}/<NUM>{canonical_yomi}"));
-            }
-        }
+    if let Some(canonical_yomi) = normalize_counter_yomi(reading)
+        && let Some(surfaces) = counter_surfaces_for(canonical_yomi)
+        && surfaces.contains(&surface)
+    {
+        return Some(format!("<NUM>{surface}/<NUM>{canonical_yomi}"));
     }
 
     let surface_prefix_end = parse_numeric_prefix_surface(surface)
@@ -310,27 +309,27 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 }
 
                 // 変換範囲が全体になっていれば single term 辞書を利用する。
-                if segmented_yomi == yomi {
-                    if let Some(surfaces) = self.system_single_term_dict.get(yomi) {
-                        for surface in surfaces {
-                            key_buf.clear();
-                            key_buf.push_str(&surface);
-                            key_buf.push('/');
-                            key_buf.push_str(segmented_yomi);
-                            let word_id_and_score =
-                                self.system_unigram_lm.find(&key_buf).or_else(|| {
-                                    normalize_surface_for_lm(&key_buf)
-                                        .and_then(|nk| self.system_unigram_lm.find(&nk))
-                                });
-                            let node = WordNode::new(
-                                (end_pos - segmented_yomi.len()) as i32,
-                                &surface,
-                                segmented_yomi,
-                                word_id_and_score,
-                                false,
-                            );
-                            vec.push(node);
-                        }
+                if segmented_yomi == yomi
+                    && let Some(surfaces) = self.system_single_term_dict.get(yomi)
+                {
+                    for surface in surfaces {
+                        key_buf.clear();
+                        key_buf.push_str(&surface);
+                        key_buf.push('/');
+                        key_buf.push_str(segmented_yomi);
+                        let word_id_and_score =
+                            self.system_unigram_lm.find(&key_buf).or_else(|| {
+                                normalize_surface_for_lm(&key_buf)
+                                    .and_then(|nk| self.system_unigram_lm.find(&nk))
+                            });
+                        let node = WordNode::new(
+                            (end_pos - segmented_yomi.len()) as i32,
+                            &surface,
+                            segmented_yomi,
+                            word_id_and_score,
+                            false,
+                        );
+                        vec.push(node);
                     }
                 }
             }

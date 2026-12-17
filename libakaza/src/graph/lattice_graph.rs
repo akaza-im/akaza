@@ -73,10 +73,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
     }
 
     fn is_match(s: &str, expected: &str) -> bool {
-        if expected.contains(s) {
-            return true;
-        }
-        false
+        expected.contains(s)
     }
 
     // for debugging purpose

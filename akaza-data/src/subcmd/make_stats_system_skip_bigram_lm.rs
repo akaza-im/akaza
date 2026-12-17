@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{prelude::*, BufReader};
+use std::io::{BufReader, prelude::*};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -145,13 +145,13 @@ pub fn make_stats_system_skip_bigram_lm(
         let cnt = cnt_f64.round() as u32;
 
         // dump (cnt > 16)
-        if cnt > 16 {
-            if let (Some(word1), Some(word2)) = (
+        if cnt > 16
+            && let (Some(word1), Some(word2)) = (
                 reverse_unigram_map.get(&word_id1),
                 reverse_unigram_map.get(&word_id2),
-            ) {
-                dump_file.write_fmt(format_args!("{cnt}\t{word1}\t{word2}\n"))?;
-            }
+            )
+        {
+            dump_file.write_fmt(format_args!("{cnt}\t{word1}\t{word2}\n"))?;
         }
 
         // threshold で足切り

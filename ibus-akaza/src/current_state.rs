@@ -1,24 +1,24 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use kelp::{hira2kata, z2h, ConvOption};
+use kelp::{ConvOption, hira2kata, z2h};
 use log::{error, info};
 
 use ibus_sys::attr_list::{ibus_attr_list_append, ibus_attr_list_new};
 use ibus_sys::attribute::{
-    ibus_attribute_new, IBusAttrType_IBUS_ATTR_TYPE_BACKGROUND,
-    IBusAttrType_IBUS_ATTR_TYPE_FOREGROUND, IBusAttrType_IBUS_ATTR_TYPE_UNDERLINE,
-    IBusAttrUnderline_IBUS_ATTR_UNDERLINE_SINGLE,
+    IBusAttrType_IBUS_ATTR_TYPE_BACKGROUND, IBusAttrType_IBUS_ATTR_TYPE_FOREGROUND,
+    IBusAttrType_IBUS_ATTR_TYPE_UNDERLINE, IBusAttrUnderline_IBUS_ATTR_UNDERLINE_SINGLE,
+    ibus_attribute_new,
 };
 use ibus_sys::core::to_gboolean;
 use ibus_sys::engine::{
-    ibus_engine_hide_auxiliary_text, ibus_engine_hide_preedit_text,
+    IBusEngine, ibus_engine_hide_auxiliary_text, ibus_engine_hide_preedit_text,
     ibus_engine_update_auxiliary_text, ibus_engine_update_lookup_table,
-    ibus_engine_update_preedit_text, IBusEngine,
+    ibus_engine_update_preedit_text,
 };
 use ibus_sys::glib::guint;
 use ibus_sys::lookup_table::IBusLookupTable;
-use ibus_sys::text::{ibus_text_set_attributes, StringExt};
+use ibus_sys::text::{StringExt, ibus_text_set_attributes};
 use libakaza::consonant::ConsonantSuffixExtractor;
 use libakaza::engine::base::HenkanEngine;
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngine;
@@ -32,7 +32,7 @@ use libakaza::lm::system_bigram::MarisaSystemBigramLM;
 use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLM;
 use libakaza::romkan::RomKanConverter;
 
-use crate::input_mode::{InputMode, INPUT_MODE_HALFWIDTH_KATAKANA, INPUT_MODE_KATAKANA};
+use crate::input_mode::{INPUT_MODE_HALFWIDTH_KATAKANA, INPUT_MODE_KATAKANA, InputMode};
 
 #[derive(Debug)]
 pub struct CurrentState {
@@ -71,11 +71,7 @@ fn next_clause_index(current: usize, len: usize, dir: i32) -> usize {
         return 0;
     }
     if dir >= 0 {
-        if current + 1 >= len {
-            0
-        } else {
-            current + 1
-        }
+        if current + 1 >= len { 0 } else { current + 1 }
     } else if current == 0 {
         len - 1
     } else {
@@ -715,7 +711,9 @@ fn collect_first_candidates(
         let safe_idx = if *idx >= candidates.len() {
             error!(
                 "[BUG] get_first_candidates: node_selected index out of bounds: clause={}, idx={}, candidates.len()={}. Using index 0 as fallback.",
-                i, idx, candidates.len()
+                i,
+                idx,
+                candidates.len()
             );
             0
         } else {
@@ -744,7 +742,9 @@ fn build_string_from_clauses(
         let safe_idex = if idex >= nodes.len() {
             error!(
                 "[BUG] node_selected index out of bounds: clauseid={}, idex={}, nodes.len()={}. Using index 0 as fallback.",
-                clauseid, idex, nodes.len()
+                clauseid,
+                idex,
+                nodes.len()
             );
             0
         } else {

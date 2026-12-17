@@ -1,6 +1,6 @@
 #![allow(non_upper_case_globals)]
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -28,12 +28,14 @@ unsafe extern "C" fn process_key_event(
     keycode: guint,
     modifiers: guint,
 ) -> bool {
-    if context.is_null() {
-        error!("process_key_event: context is null");
-        return false;
+    unsafe {
+        if context.is_null() {
+            error!("process_key_event: context is null");
+            return false;
+        }
+        let context_ref = &mut *(context as *mut AkazaContext);
+        context_ref.process_key_event(engine, keyval, keycode, modifiers)
     }
-    let context_ref = &mut *(context as *mut AkazaContext);
-    context_ref.process_key_event(engine, keyval, keycode, modifiers)
 }
 
 unsafe extern "C" fn candidate_clicked(
@@ -43,21 +45,25 @@ unsafe extern "C" fn candidate_clicked(
     button: guint,
     state: guint,
 ) {
-    if context.is_null() {
-        error!("candidate_clicked: context is null");
-        return;
+    unsafe {
+        if context.is_null() {
+            error!("candidate_clicked: context is null");
+            return;
+        }
+        let context_ref = &mut *(context as *mut AkazaContext);
+        context_ref.do_candidate_clicked(engine, index, button, state);
     }
-    let context_ref = &mut *(context as *mut AkazaContext);
-    context_ref.do_candidate_clicked(engine, index, button, state);
 }
 
 unsafe extern "C" fn focus_in(context: *mut c_void, engine: *mut IBusEngine) {
-    if context.is_null() {
-        error!("focus_in: context is null");
-        return;
+    unsafe {
+        if context.is_null() {
+            error!("focus_in: context is null");
+            return;
+        }
+        let context_ref = &mut *(context as *mut AkazaContext);
+        context_ref.do_focus_in(engine);
     }
-    let context_ref = &mut *(context as *mut AkazaContext);
-    context_ref.do_focus_in(engine);
 }
 
 unsafe extern "C" fn property_activate(
@@ -66,23 +72,25 @@ unsafe extern "C" fn property_activate(
     prop_name: *mut gchar,
     prop_state: guint,
 ) {
-    if context.is_null() {
-        error!("property_activate: context is null");
-        return;
+    unsafe {
+        if context.is_null() {
+            error!("property_activate: context is null");
+            return;
+        }
+        if prop_name.is_null() {
+            error!("property_activate: prop_name is null");
+            return;
+        }
+        let prop_name_str = CStr::from_ptr(prop_name as *mut c_char)
+            .to_string_lossy()
+            .to_string();
+        info!(
+            "property_activate callback fired: prop_name={:?}, prop_state={}",
+            prop_name_str, prop_state
+        );
+        let context_ref = &mut *(context as *mut AkazaContext);
+        context_ref.do_property_activate(engine, prop_name_str, prop_state);
     }
-    if prop_name.is_null() {
-        error!("property_activate: prop_name is null");
-        return;
-    }
-    let prop_name_str = CStr::from_ptr(prop_name as *mut c_char)
-        .to_string_lossy()
-        .to_string();
-    info!(
-        "property_activate callback fired: prop_name={:?}, prop_state={}",
-        prop_name_str, prop_state
-    );
-    let context_ref = &mut *(context as *mut AkazaContext);
-    context_ref.do_property_activate(engine, prop_name_str, prop_state);
 }
 
 fn load_user_data(key: Option<&[u8]>) -> Arc<Mutex<UserData>> {
@@ -170,12 +178,15 @@ fn main() -> Result<()> {
 
                 // スレッド内で雑に例外投げるとスレッドとまっちゃうので丁寧めに処理する。
                 loop {
-                    if let Ok(mut data) = user_data.lock() {
-                        if let Err(e) = data.write_user_files() {
-                            warn!("Cannot save user stats file: {}", e);
+                    match user_data.lock() {
+                        Ok(mut data) => {
+                            if let Err(e) = data.write_user_files() {
+                                warn!("Cannot save user stats file: {}", e);
+                            }
                         }
-                    } else {
-                        warn!("Cannot get mutex for saving user data")
+                        _ => {
+                            warn!("Cannot get mutex for saving user data")
+                        }
                     };
                     thread::sleep(interval);
                 }

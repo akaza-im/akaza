@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::BufReader;
 
 use crate::resource::detect_resource_path;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
 

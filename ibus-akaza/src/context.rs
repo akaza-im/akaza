@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::process::Command;
 
 use anyhow::Result;
-use kelp::{h2z, hira2kata, z2h, ConvOption};
+use kelp::{ConvOption, h2z, hira2kata, z2h};
 use log::{error, info, trace, warn};
 
 use ibus_sys::core::{
@@ -12,8 +12,8 @@ use ibus_sys::core::{
     IBusModifierType_IBUS_MOD4_MASK, IBusModifierType_IBUS_MOD5_MASK,
     IBusModifierType_IBUS_RELEASE_MASK, IBusModifierType_IBUS_SHIFT_MASK,
 };
-use ibus_sys::engine::ibus_engine_commit_text;
 use ibus_sys::engine::IBusEngine;
+use ibus_sys::engine::ibus_engine_commit_text;
 use ibus_sys::glib::guint;
 use ibus_sys::property::IBusPropState_PROP_STATE_CHECKED;
 use ibus_sys::text::StringExt;
@@ -27,11 +27,11 @@ use libakaza::lm::system_bigram::MarisaSystemBigramLM;
 use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLM;
 use libakaza::romkan::RomKanConverter;
 
-use crate::commands::{ibus_akaza_commands_map, IbusAkazaCommand};
+use crate::commands::{IbusAkazaCommand, ibus_akaza_commands_map};
 use crate::current_state::CurrentState;
-use crate::input_mode::get_input_mode_from_prop_name;
-use crate::input_mode::InputMode;
 use crate::input_mode::INPUT_MODE_HIRAGANA;
+use crate::input_mode::InputMode;
+use crate::input_mode::get_input_mode_from_prop_name;
 use crate::keymap::IBusKeyMap;
 use crate::ui::prop_controller::PropController;
 
@@ -137,10 +137,13 @@ impl AkazaContext {
         prop_name: String,
         _prop_state: guint,
     ) {
-        if let Ok(input_mode) = get_input_mode_from_prop_name(prop_name.as_str()) {
-            self.set_input_mode(engine, &input_mode);
-        } else {
-            warn!("Unknown prop_name: {}", prop_name);
+        match get_input_mode_from_prop_name(prop_name.as_str()) {
+            Ok(input_mode) => {
+                self.set_input_mode(engine, &input_mode);
+            }
+            _ => {
+                warn!("Unknown prop_name: {}", prop_name);
+            }
         }
     }
 }
@@ -205,9 +208,7 @@ impl AkazaContext {
     ) -> bool {
         trace!(
             "process_key_event: keyval={}, keycode={}, modifiers={}",
-            keyval,
-            keycode,
-            modifiers
+            keyval, keycode, modifiers
         );
 
         // ignore key release event
@@ -234,10 +235,9 @@ impl AkazaContext {
                         | IBusModifierType_IBUS_MOD5_MASK),
             )
             .cloned()
+            && self.run_callback_by_name(engine, callback.as_str())
         {
-            if self.run_callback_by_name(engine, callback.as_str()) {
-                return true;
-            }
+            return true;
         }
 
         match self.current_state.input_mode.prop_name {
@@ -397,9 +397,11 @@ impl AkazaContext {
             // サジェスト中は既に clauses があるので、そのまま Conversion に遷移
             self.current_state.suggest_active = false;
             self.current_state.suggest_candidate_selected = false;
-        } else if let Err(e) = self.current_state.henkan(engine) {
-            error!("update_candidates: henkan failed: {}", e);
-            return false;
+        } else {
+            if let Err(e) = self.current_state.henkan(engine) {
+                error!("update_candidates: henkan failed: {}", e);
+                return false;
+            }
         }
         if self.current_state.clauses.is_empty() {
             // たぶん到達しないはず
@@ -414,11 +416,10 @@ impl AkazaContext {
             .current_state
             .clauses
             .get(self.current_state.current_clause)
+            && let Some(first) = clause.first()
         {
-            if let Some(first) = clause.first() {
-                let current_yomi = first.yomi.clone();
-                self.current_state.set_auxiliary_text(engine, &current_yomi);
-            }
+            let current_yomi = first.yomi.clone();
+            self.current_state.set_auxiliary_text(engine, &current_yomi);
         }
 
         // preedit を変換結果表示に更新
@@ -522,11 +523,10 @@ impl AkazaContext {
             .current_state
             .clauses
             .get(self.current_state.current_clause)
+            && let Some(first) = clause.first()
         {
-            if let Some(first) = clause.first() {
-                let current_yomi = first.yomi.clone();
-                self.current_state.set_auxiliary_text(engine, &current_yomi);
-            }
+            let current_yomi = first.yomi.clone();
+            self.current_state.set_auxiliary_text(engine, &current_yomi);
         }
 
         Ok(())
@@ -547,11 +547,10 @@ impl AkazaContext {
             .current_state
             .clauses
             .get(self.current_state.current_clause)
+            && let Some(first) = clause.first()
         {
-            if let Some(first) = clause.first() {
-                let current_yomi = first.yomi.clone();
-                self.current_state.set_auxiliary_text(engine, &current_yomi);
-            }
+            let current_yomi = first.yomi.clone();
+            self.current_state.set_auxiliary_text(engine, &current_yomi);
         }
 
         Ok(())

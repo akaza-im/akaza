@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 
 pub fn detect_resource_path(base: &str, name: &str) -> anyhow::Result<String> {
     let pathstr: String = if cfg!(test) {
@@ -17,10 +17,15 @@ pub fn detect_resource_path(base: &str, name: &str) -> anyhow::Result<String> {
             .with_context(|| "Opening xdg directory with 'akaza' prefix")?;
         let pathbuf = basedirs.find_data_file(&target_path);
         let Some(pathbuf) = pathbuf else {
-            bail!("Cannot find {:?} in XDG_DATA_HOME or XDG_DATA_DIRS(XDG_DATA_HOME={:?}, XDG_DATA_DIRS={:?}, base={:?}, name={:?})",
+            bail!(
+                "Cannot find {:?} in XDG_DATA_HOME or XDG_DATA_DIRS(XDG_DATA_HOME={:?}, XDG_DATA_DIRS={:?}, base={:?}, name={:?})",
                 target_path.display(),
                 basedirs.get_data_home().to_string_lossy().to_string(),
-                basedirs.get_data_dirs().iter().map(|x| x.to_string_lossy().to_string()).collect::<Vec<_>>(),
+                basedirs
+                    .get_data_dirs()
+                    .iter()
+                    .map(|x| x.to_string_lossy().to_string())
+                    .collect::<Vec<_>>(),
                 base,
                 name
             )

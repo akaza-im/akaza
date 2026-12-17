@@ -2,14 +2,14 @@ use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use log::{info, warn};
 
 use rsmarisa::{Agent, Keyset, Trie};
 
 use crate::cost::calc_cost;
 use crate::lm::base::SystemUnigramLM;
-use crate::lm::model_metadata::{add_metadata_to_keyset, read_metadata_from_trie, ModelMetadata};
+use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
 
 /*
    {word} # in utf-8

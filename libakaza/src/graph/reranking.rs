@@ -217,13 +217,15 @@ mod tests {
     #[test]
     fn test_is_default() {
         assert!(ReRankingWeights::default().is_default());
-        assert!(!ReRankingWeights {
-            bigram_weight: 0.5,
-            length_weight: 0.0,
-            unknown_bigram_weight: 1.0,
-            skip_bigram_weight: 0.0,
-            single_token_unk_discount: 0.5,
-        }
-        .is_default());
+        assert!(
+            !ReRankingWeights {
+                bigram_weight: 0.5,
+                length_weight: 0.0,
+                unknown_bigram_weight: 1.0,
+                skip_bigram_weight: 0.0,
+                single_token_unk_discount: 0.5,
+            }
+            .is_default()
+        );
     }
 }

@@ -6,8 +6,8 @@ use gtk::glib::Propagation;
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, Button, Label, Notebook};
 use gtk4 as gtk;
-use gtk4::gio::ApplicationFlags;
 use gtk4::Grid;
+use gtk4::gio::ApplicationFlags;
 use gtk4::{MessageDialog, MessageType};
 use log::{error, info};
 

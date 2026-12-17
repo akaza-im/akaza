@@ -4,14 +4,14 @@ use std::io::{BufWriter, Read as _, Write as _};
 
 use rustc_hash::FxHashMap;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use half::f16;
 use log::{info, warn};
 
 use rsmarisa::{Agent, Keyset, Trie};
 
 use crate::lm::base::SystemBigramLM;
-use crate::lm::model_metadata::{add_metadata_to_keyset, read_metadata_from_trie, ModelMetadata};
+use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
 
 /*
    trie key:

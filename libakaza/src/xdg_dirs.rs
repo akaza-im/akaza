@@ -9,7 +9,7 @@ mod inner {
 
 #[cfg(not(unix))]
 mod inner {
-    use anyhow::{bail, Result};
+    use anyhow::{Result, bail};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -63,11 +63,7 @@ mod inner {
         /// XDG_DATA_DIRS 相当の追加検索パスは未実装。
         pub fn find_data_file<P: AsRef<Path>>(&self, path: P) -> Option<PathBuf> {
             let full = self.data_home().join(path.as_ref());
-            if full.exists() {
-                Some(full)
-            } else {
-                None
-            }
+            if full.exists() { Some(full) } else { None }
         }
 
         pub fn find_data_files<P: AsRef<Path>>(&self, path: P) -> impl Iterator<Item = PathBuf> {

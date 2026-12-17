@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
 
@@ -62,15 +62,15 @@ fn default_engine_config() -> EngineConfig {
 fn find_default_dicts() -> Vec<DictConfig> {
     let mut dicts: Vec<DictConfig> = Vec::new();
 
-    if let Ok(dir) = crate::xdg_dirs::BaseDirectories::with_prefix("skk") {
-        if let Some(file) = dir.find_data_files("SKK-JISYO.L").next() {
-            dicts.push(DictConfig {
-                path: file.to_string_lossy().to_string(),
-                encoding: DictEncoding::EucJp,
-                dict_type: DictType::SKK,
-                usage: Normal,
-            });
-        }
+    if let Ok(dir) = crate::xdg_dirs::BaseDirectories::with_prefix("skk")
+        && let Some(file) = dir.find_data_files("SKK-JISYO.L").next()
+    {
+        dicts.push(DictConfig {
+            path: file.to_string_lossy().to_string(),
+            encoding: DictEncoding::EucJp,
+            dict_type: DictType::SKK,
+            usage: Normal,
+        });
     }
 
     info!("default dictionaries: {:?}", dicts);

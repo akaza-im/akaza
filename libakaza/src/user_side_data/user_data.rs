@@ -67,13 +67,13 @@ fn load_user_stats(
     label: &str,
 ) -> Vec<(String, u32)> {
     // v2 ファイルがあり、鍵もあれば v2 を試す
-    if let Some(key) = key {
-        if Path::new(v2_path).exists() {
-            match read_user_stats_file_v2(v2_path, key) {
-                Ok(dat) => return dat,
-                Err(err) => {
-                    warn!("Cannot load v2 {} data from {}: {}", label, v2_path, err);
-                }
+    if let Some(key) = key
+        && Path::new(v2_path).exists()
+    {
+        match read_user_stats_file_v2(v2_path, key) {
+            Ok(dat) => return dat,
+            Err(err) => {
+                warn!("Cannot load v2 {} data from {}: {}", label, v2_path, err);
             }
         }
     }
@@ -94,13 +94,13 @@ fn load_user_dict(
     key: Option<&[u8]>,
 ) -> FxHashMap<String, Vec<String>> {
     // v2 暗号化ファイルを試す
-    if let Some(key) = key {
-        if Path::new(dict_v2_path).exists() {
-            match read_user_dict_v2(dict_v2_path, key) {
-                Ok(dict) => return dict,
-                Err(err) => {
-                    warn!("Cannot load v2 dict data from {}: {}", dict_v2_path, err);
-                }
+    if let Some(key) = key
+        && Path::new(dict_v2_path).exists()
+    {
+        match read_user_dict_v2(dict_v2_path, key) {
+            Ok(dict) => return dict,
+            Err(err) => {
+                warn!("Cannot load v2 dict data from {}: {}", dict_v2_path, err);
             }
         }
     }

@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use walkdir::WalkDir;
 
 use crate::corpus_reader::aozora_bunko::AozoraBunkoProcessor;
-use crate::corpus_reader::base::{write_success_file, CorpusReader};
+use crate::corpus_reader::base::{CorpusReader, write_success_file};
 use crate::corpus_reader::wikipedia_extracted::ExtractedWikipediaProcessor;
 use crate::tokenizer::base::AkazaTokenizer;
 use crate::tokenizer::vibrato::VibratoTokenizer;

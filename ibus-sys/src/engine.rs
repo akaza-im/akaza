@@ -4,7 +4,7 @@ use crate::prop_list::IBusPropList;
 use crate::property::IBusProperty;
 use crate::text::IBusText;
 
-extern "C" {
+unsafe extern "C" {
     // engine
     pub fn ibus_engine_commit_text(engine: *mut IBusEngine, text: *mut IBusText);
     pub fn ibus_engine_hide_lookup_table(engine: *mut IBusEngine);

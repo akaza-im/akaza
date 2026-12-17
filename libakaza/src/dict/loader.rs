@@ -136,7 +136,7 @@ mod tests {
     use crate::config::DictUsage;
     use anyhow::Result;
     use log::LevelFilter;
-    use tempfile::{tempdir, NamedTempFile};
+    use tempfile::{NamedTempFile, tempdir};
 
     use super::*;
 
@@ -148,7 +148,8 @@ mod tests {
     impl EnvVarGuard {
         fn set(key: &'static str, value: &std::path::Path) -> Self {
             let prev = env::var(key).ok();
-            env::set_var(key, value);
+            // SAFETY: テスト専用。env_lock() で環境変数を触るテスト同士を直列化している。
+            unsafe { env::set_var(key, value) };
             Self { key, prev }
         }
     }
@@ -156,9 +157,11 @@ mod tests {
     impl Drop for EnvVarGuard {
         fn drop(&mut self) {
             if let Some(value) = &self.prev {
-                env::set_var(self.key, value);
+                // SAFETY: テスト専用。env_lock() で環境変数を触るテスト同士を直列化している。
+                unsafe { env::set_var(self.key, value) };
             } else {
-                env::remove_var(self.key);
+                // SAFETY: テスト専用。env_lock() で環境変数を触るテスト同士を直列化している。
+                unsafe { env::remove_var(self.key) };
             }
         }
     }

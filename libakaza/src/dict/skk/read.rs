@@ -64,10 +64,10 @@ pub fn parse_skkdict(src: &str) -> Result<HashMap<String, Vec<String>>> {
         // 読み仮名がアルファベットのものは除外する。
         // `kk /株式会社/` のようなエントリーがライブコンバージョン時に邪魔になるため。
         // https://github.com/akaza-im/akaza/issues/260
-        if let Some(first_yomi_char) = yomi.chars().next() {
-            if first_yomi_char.is_ascii_alphabetic() {
-                continue;
-            }
+        if let Some(first_yomi_char) = yomi.chars().next()
+            && first_yomi_char.is_ascii_alphabetic()
+        {
+            continue;
         }
 
         // example:

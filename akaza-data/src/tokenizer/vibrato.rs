@@ -7,7 +7,7 @@ use log::{debug, info};
 use vibrato::{Dictionary, Tokenizer};
 
 use crate::tokenizer::base::{
-    kata2hira_into, merge_terms_ipadic, AkazaTokenizer, IntermediateToken,
+    AkazaTokenizer, IntermediateToken, kata2hira_into, merge_terms_ipadic,
 };
 
 pub struct VibratoTokenizer {
