@@ -11,11 +11,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         submodules: true
     - name: Cache apt packages
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: apt-cache
       with:
         path: ~/apt-cache
@@ -29,7 +29,7 @@ jobs:
         sudo apt-get install -y ibus libgirepository1.0-dev libmarisa-dev clang libibus-1.0-dev unzip libgtk-4-dev
         mkdir -p ~/apt-cache
         cp /var/cache/apt/archives/*.deb ~/apt-cache/ 2>/dev/null || true
-    - uses: actions/cache@v6
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cargo/registry
@@ -39,7 +39,7 @@ jobs:
     - name: make some configuration files for ibus-akaza
       run: |
         cd ibus-akaza/ && make akaza.xml config.h
-    - uses: dtolnay/rust-toolchain@master
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
           toolchain: "1.100.1"
           components: clippy, rustfmt
@@ -52,10 +52,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         submodules: true
-    - uses: EmbarkStudios/cargo-deny-action@v2
+    - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
       with:
         rust-version: "1.100.1"
         command: check
@@ -67,11 +67,11 @@ jobs:
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/dbus-test-session"
 
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         submodules: true
     - name: Cache apt packages
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: apt-cache
       with:
         path: ~/apt-cache
@@ -88,7 +88,7 @@ jobs:
           libgirepository1.0-dev libmarisa-dev clang unzip zstd
         mkdir -p ~/apt-cache
         cp /var/cache/apt/archives/*.deb ~/apt-cache/ 2>/dev/null || true
-    - uses: actions/cache@v6
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cargo/registry
@@ -110,7 +110,7 @@ jobs:
     - name: make some configuration files for ibus-akaza
       run: |
         cd ibus-akaza/ && make akaza.xml config.h
-    - uses: dtolnay/rust-toolchain@master
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
           toolchain: "1.100.1"
     - name: Run unit tests
