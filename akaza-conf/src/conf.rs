@@ -72,7 +72,10 @@ fn connect_activate(app: &Application, config: Arc<Mutex<Config>>) -> Result<()>
                 convert_k: config.engine.convert_k,
             },
         };
-        info!("Saving config: {}", serde_yaml::to_string(&config).unwrap());
+        info!(
+            "Saving config: {}",
+            serde_saphyr::to_string(&config).unwrap()
+        );
 
         if let Err(err) = config.save() {
             error!("Failed to save config: {}", err);

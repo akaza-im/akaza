@@ -12,7 +12,7 @@ env_logger = "0.11"
 libakaza = { path = "../libakaza" }
 anyhow = "1.0"
 serde = "1.0"
-serde_yaml = "0.9"
+serde-saphyr = "3.1"
 
 [[bin]]
 name = "akaza-conf"

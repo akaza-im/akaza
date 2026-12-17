@@ -52,7 +52,7 @@ pub fn load_dicts_with_cache(
     let cache_mtime = try_get_mtime(&cache_path).unwrap_or(0_u128);
 
     // 現在の Config をシリアライズする。
-    let config_serialized = serde_yaml::to_string(dict_configs)?;
+    let config_serialized = serde_saphyr::to_string(dict_configs)?;
     debug!("SERIALIZED: {:?}", config_serialized);
 
     if cache_mtime >= max_dict_mtime {
