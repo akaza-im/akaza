@@ -77,6 +77,29 @@ struct KBestEntry<'a> {
     skip_bigram_cost_sum: f32,
 }
 
+/// `entries` を `less` の昇順・最大 `k` 件に保ったまま `entry` を追加する。
+///
+/// 全候補を集めてから安定ソート + truncate するのと同じ結果になる
+/// （同順位の場合は先に追加されたものが前に来る）。k は 5 程度と小さいため、
+/// ソート済み配列への挿入の方が全件ソートより安く、余分なアロケーションも発生しない。
+fn push_top_k<T>(entries: &mut Vec<T>, k: usize, entry: T, less: impl Fn(&T, &T) -> bool) {
+    if entries.len() >= k {
+        match entries.last() {
+            // 末尾より厳密に小さいものだけ採用（同順位は先着優先）
+            Some(last) if less(&entry, last) => {
+                entries.pop();
+            }
+            _ => return,
+        }
+    }
+    let pos = entries.partition_point(|e| !less(&entry, e));
+    entries.insert(pos, entry);
+}
+
+fn kbest_entry_less(a: &KBestEntry, b: &KBestEntry) -> bool {
+    a.cost < b.cost
+}
+
 impl GraphResolver {
     pub fn new(
         skip_bigram_lm: Option<Rc<dyn SystemSkipBigramLM>>,
@@ -172,7 +195,8 @@ impl GraphResolver {
                 let is_eos = node.surface == "__EOS__";
                 let compute_skip = !is_eos && self.skip_bigram_weight != 0.0;
                 skip_cache.clear();
-                let mut entries: Vec<KBestEntry> = Vec::with_capacity(k * prev_nodes.len());
+                // 上位 k 件だけをコスト昇順で保持する（全件を集めてソートするより速い）。
+                let mut entries: Vec<KBestEntry> = Vec::with_capacity(k);
                 for prev in prev_nodes {
                     let (edge_cost, is_known_bigram) =
                         lattice.get_edge_cost_detail_with_user_data(prev, node, &user_data);
@@ -198,20 +222,27 @@ impl GraphResolver {
                             } else {
                                 (0.0, edge_cost, 1)
                             };
-                            entries.push(KBestEntry {
-                                cost: tmp_cost,
-                                prev_node: prev,
-                                prev_rank: rank,
-                                unigram_cost_sum: prev_entry.unigram_cost_sum
-                                    + if is_eos { 0.0 } else { node_cost },
-                                known_bigram_cost_sum: prev_entry.known_bigram_cost_sum + known_add,
-                                unknown_bigram_cost_sum: prev_entry.unknown_bigram_cost_sum
-                                    + unknown_add,
-                                unknown_bigram_count: prev_entry.unknown_bigram_count
-                                    + unknown_count_add,
-                                token_count: tmp_token_count,
-                                skip_bigram_cost_sum: prev_entry.skip_bigram_cost_sum + skip_cost,
-                            });
+                            push_top_k(
+                                &mut entries,
+                                k,
+                                KBestEntry {
+                                    cost: tmp_cost,
+                                    prev_node: prev,
+                                    prev_rank: rank,
+                                    unigram_cost_sum: prev_entry.unigram_cost_sum
+                                        + if is_eos { 0.0 } else { node_cost },
+                                    known_bigram_cost_sum: prev_entry.known_bigram_cost_sum
+                                        + known_add,
+                                    unknown_bigram_cost_sum: prev_entry.unknown_bigram_cost_sum
+                                        + unknown_add,
+                                    unknown_bigram_count: prev_entry.unknown_bigram_count
+                                        + unknown_count_add,
+                                    token_count: tmp_token_count,
+                                    skip_bigram_cost_sum: prev_entry.skip_bigram_cost_sum
+                                        + skip_cost,
+                                },
+                                kbest_entry_less,
+                            );
                         }
                     } else {
                         // BOS ノードなど: コスト 0 として扱う（skip-bigram 対象外）
@@ -221,23 +252,24 @@ impl GraphResolver {
                         } else {
                             (0.0, edge_cost, 1)
                         };
-                        entries.push(KBestEntry {
-                            cost: tmp_cost,
-                            prev_node: prev,
-                            prev_rank: 0,
-                            unigram_cost_sum: if is_eos { 0.0 } else { node_cost },
-                            known_bigram_cost_sum: known_add,
-                            unknown_bigram_cost_sum: unknown_add,
-                            unknown_bigram_count: unknown_count_add,
-                            token_count: if is_eos { 0 } else { 1 },
-                            skip_bigram_cost_sum: 0.0,
-                        });
+                        push_top_k(
+                            &mut entries,
+                            k,
+                            KBestEntry {
+                                cost: tmp_cost,
+                                prev_node: prev,
+                                prev_rank: 0,
+                                unigram_cost_sum: if is_eos { 0.0 } else { node_cost },
+                                known_bigram_cost_sum: known_add,
+                                unknown_bigram_cost_sum: unknown_add,
+                                unknown_bigram_count: unknown_count_add,
+                                token_count: if is_eos { 0 } else { 1 },
+                                skip_bigram_cost_sum: 0.0,
+                            },
+                            kbest_entry_less,
+                        );
                     }
                 }
-
-                // コスト昇順でソートし、上位 k 個のみ保持
-                entries.sort_by(|a, b| a.cost.partial_cmp(&b.cost).unwrap_or(Ordering::Equal));
-                entries.truncate(k);
 
                 if entries.is_empty() {
                     bail!(
@@ -489,7 +521,13 @@ impl GraphResolver {
             return;
         };
         trace!("Targets: {:?}", targets);
-        let mut targets = targets
+        // ここの 3、はヒューリスティックな値。
+        // たとえば、3単語までブレーくダウンするとすれば、3**3 辿ることになるわけだから
+        // 相当気を塚うひつようがあるだろう。
+        // 上位 3 件だけあればよいので、全件を集めてソートせずに上位だけを保持する。
+        const MAX_TARGETS: usize = 3;
+        let mut top_targets: Vec<BreakDown> = Vec::with_capacity(MAX_TARGETS);
+        for breakdown in targets
             .iter()
             .filter(|cur| {
                 // 単語の開始位置が、node の表示範囲内に収まっているもののみをリストアップする
@@ -506,7 +544,7 @@ impl GraphResolver {
                     f32::MAX
                 });
                 BreakDown {
-                    node: f.clone(),
+                    node: f,
                     head_cost, // 先頭から辿った場合のコスト
                     tail_cost: tail_cost
                         + lattice.get_node_cost(f)
@@ -515,13 +553,13 @@ impl GraphResolver {
                             .unwrap_or_else(|| lattice.get_default_edge_cost()),
                 }
             })
-            .collect::<Vec<_>>();
-        targets.sort();
+        {
+            push_top_k(&mut top_targets, MAX_TARGETS, breakdown, |a, b| {
+                a.cmp(b) == Ordering::Less
+            });
+        }
 
-        // ここの 3、はヒューリスティックな値。
-        // たとえば、3単語までブレーくダウンするとすれば、3**3 辿ることになるわけだから
-        // 相当気を塚うひつようがあるだろう。
-        let targets = targets.iter().take(3).collect::<BinaryHeap<_>>();
+        let targets = top_targets.into_iter().collect::<BinaryHeap<_>>();
 
         trace!("Targets: {:?}, min_start_pos={}", targets, min_start_pos);
         for target in targets {
@@ -554,30 +592,30 @@ impl GraphResolver {
                 depth + 1,
                 cost_map,
                 tail_cost + target.tail_cost,
-                Some(&target.node),
+                Some(target.node),
             )
         }
     }
 }
 
 #[derive(PartialEq, Debug)]
-struct BreakDown {
-    node: WordNode,
+struct BreakDown<'a> {
+    node: &'a WordNode,
     /// 先頭から辿った場合のコスト
     pub head_cost: f32,
     /// 末尾から辿った場合のコスト
     pub tail_cost: f32,
 }
 
-impl Eq for BreakDown {}
+impl Eq for BreakDown<'_> {}
 
-impl PartialOrd<Self> for BreakDown {
+impl PartialOrd<Self> for BreakDown<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for BreakDown {
+impl Ord for BreakDown<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         (self.head_cost + self.tail_cost)
             .partial_cmp(&(other.head_cost + other.tail_cost))
@@ -606,6 +644,40 @@ mod tests {
     use crate::user_side_data::user_data::UserData;
 
     use super::*;
+
+    /// 全件を安定ソートして truncate した結果と一致することを確認する。
+    fn top_k_by_sort(items: &[(f32, usize)], k: usize) -> Vec<(f32, usize)> {
+        let mut v = items.to_vec();
+        v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+        v.truncate(k);
+        v
+    }
+
+    fn top_k_by_push(items: &[(f32, usize)], k: usize) -> Vec<(f32, usize)> {
+        let mut v = Vec::new();
+        for &item in items {
+            push_top_k(&mut v, k, item, |a, b| a.0 < b.0);
+        }
+        v
+    }
+
+    #[test]
+    fn test_push_top_k_matches_stable_sort() {
+        // 同コストを含む入力。第2要素は追加順（安定性の確認用）。
+        let costs = [
+            3.0, 1.0, 2.0, 1.0, 5.0, 0.5, 2.0, 2.0, 4.0, 0.5, 1.0, 3.0, 2.0,
+        ];
+        let items: Vec<(f32, usize)> = costs.iter().copied().zip(0..).collect();
+        for k in 0..=items.len() + 1 {
+            assert_eq!(top_k_by_push(&items, k), top_k_by_sort(&items, k), "k={k}");
+        }
+    }
+
+    #[test]
+    fn test_push_top_k_ties_keep_insertion_order() {
+        let items = [(1.0, 0), (1.0, 1), (1.0, 2), (1.0, 3)];
+        assert_eq!(top_k_by_push(&items, 2), vec![(1.0, 0), (1.0, 1)]);
+    }
 
     #[test]
     fn test_resolver() -> Result<()> {
