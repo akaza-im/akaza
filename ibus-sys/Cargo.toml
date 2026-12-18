@@ -1,6 +1,6 @@
 [package]
 name = "ibus-sys"
-version = "2026.1217.0"
+version = "2026.1217.1"
 edition = "2024"
 license = "MIT"
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## [v2026.1217.1](https://github.com/akaza-im/akaza/compare/v2026.1217.0...v2026.1217.1) - 2026-12-17
+
+- perf: k-best の候補ソートを上位 k 件の挿入方式に置き換え by @tokuhirom in https://github.com/akaza-im/akaza/pull/590
+
 ## [v2026.1217.0](https://github.com/akaza-im/akaza/compare/v2026.602.0...v2026.1217.0) - 2026-12-17
 
 - fix: 変換ごとに呼ばれる info ログを debug レベルに変更 by @tokuhirom in https://github.com/akaza-im/akaza/pull/563
