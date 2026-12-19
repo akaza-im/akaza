@@ -1,6 +1,6 @@
 [package]
 name = "libakaza"
-version = "2026.1217.1"
+version = "2026.1219.0"
 edition = "2024"
 license = "MIT"
 
