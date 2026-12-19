@@ -1,5 +1,10 @@
 # Changelog
 
+## [v2026.1219.0](https://github.com/akaza-im/akaza/compare/v2026.1218.0...v2026.1219.0) - 2026-12-19
+
+- ci: workflow に最小権限の permissions を明示 by @tokuhirom in https://github.com/akaza-im/akaza/pull/592
+- immutable releases 対応: tagpr の release を draft にしてアセット添付後に publish する by @tokuhirom in https://github.com/akaza-im/akaza/pull/594
+
 ## [v2026.1217.1](https://github.com/akaza-im/akaza/compare/v2026.1217.0...v2026.1217.1) - 2026-12-17
 
 - perf: k-best の候補ソートを上位 k 件の挿入方式に置き換え by @tokuhirom in https://github.com/akaza-im/akaza/pull/590
