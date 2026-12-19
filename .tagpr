@@ -59,4 +59,6 @@
 	releaseBranch = main
 	versionFile = -
 	calendarVersioning = true
+	# immutable releases 対応: draft で作り、tag push で動く workflow がアセット添付後に publish する
+	release = draft
 	command = scripts/update-cargo-versions.sh
