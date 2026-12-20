@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 
+use crate::config::{PunctuationStyle, SymbolStyle};
 use crate::resource::detect_resource_path;
 use anyhow::Context;
 use log::info;
@@ -56,7 +57,30 @@ pub struct RomKanConverter {
 
 impl RomKanConverter {
     pub fn new(mapping_name: &str) -> anyhow::Result<RomKanConverter> {
-        let romkan_map = load_romkan_map(mapping_name)?;
+        Self::new_with_styles(
+            mapping_name,
+            PunctuationStyle::TableDefault,
+            SymbolStyle::TableDefault,
+        )
+    }
+
+    /// 句読点・記号スタイルでテーブルの該当キーを上書きして読み込む。
+    /// スタイルが `TableDefault` の場合はテーブル既定のまま（従来の挙動）。
+    pub fn new_with_styles(
+        mapping_name: &str,
+        punctuation_style: PunctuationStyle,
+        symbol_style: SymbolStyle,
+    ) -> anyhow::Result<RomKanConverter> {
+        let mut romkan_map = load_romkan_map(mapping_name)?;
+        if let Some((comma, period)) = punctuation_style.mapping() {
+            romkan_map.insert(",".to_string(), comma.to_string());
+            romkan_map.insert(".".to_string(), period.to_string());
+        }
+        if let Some((open, close, slash)) = symbol_style.mapping() {
+            romkan_map.insert("[".to_string(), open.to_string());
+            romkan_map.insert("]".to_string(), close.to_string());
+            romkan_map.insert("/".to_string(), slash.to_string());
+        }
 
         let mut romas = Vec::from_iter(romkan_map.keys());
         // 長いキーから一致させるようにする。
@@ -196,6 +220,40 @@ mod tests {
         assert_eq!(converter.to_hiragana("zya"), "zや");
         // 追加したぶんが効いてる
         assert_eq!(converter.to_hiragana("tso"), "つぉ");
+        Ok(())
+    }
+
+    #[test]
+    fn test_punctuation_and_symbol_styles() -> anyhow::Result<()> {
+        let path = detect_resource_path("romkan", "default.json")?;
+        // テーブル既定では従来どおり（`/` は未変換）。
+        let converter = RomKanConverter::new(&path)?;
+        assert_eq!(converter.to_hiragana(",./[]"), "、。/「」");
+
+        let cases = [
+            (
+                PunctuationStyle::Japanese,
+                SymbolStyle::Japanese,
+                "、。・「」",
+            ),
+            (PunctuationStyle::Western, SymbolStyle::Western, ",./[]"),
+            (
+                PunctuationStyle::JapaneseCommaWesternPeriod,
+                SymbolStyle::JapaneseBracketWesternSlash,
+                "、./「」",
+            ),
+            (
+                PunctuationStyle::WesternCommaJapanesePeriod,
+                SymbolStyle::WesternBracketJapaneseSlash,
+                ",。・[]",
+            ),
+        ];
+        for (punctuation, symbol, expected) in cases {
+            let converter = RomKanConverter::new_with_styles(&path, punctuation, symbol)?;
+            assert_eq!(converter.to_hiragana(",./[]"), expected);
+            // 通常のかな変換には影響しない。
+            assert_eq!(converter.to_hiragana("aiu"), "あいう");
+        }
         Ok(())
     }
 

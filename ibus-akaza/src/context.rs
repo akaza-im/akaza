@@ -17,7 +17,7 @@ use ibus_sys::engine::ibus_engine_commit_text;
 use ibus_sys::glib::guint;
 use ibus_sys::property::IBusPropState_PROP_STATE_CHECKED;
 use ibus_sys::text::StringExt;
-use libakaza::config::Config;
+use libakaza::config::{Config, SpaceStyle};
 use libakaza::engine::base::HenkanEngine;
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngine;
 use libakaza::graph::candidate::Candidate;
@@ -40,6 +40,7 @@ pub struct AkazaContext {
     // ==== 設定 ====
     keymap: IBusKeyMap,
     command_map: HashMap<&'static str, IbusAkazaCommand>,
+    space_style: SpaceStyle,
 
     // ==== 現在の入力状態を保持 ====
     current_state: CurrentState,
@@ -60,12 +61,17 @@ impl AkazaContext {
         config: Config,
     ) -> Result<Self> {
         let input_mode = INPUT_MODE_HIRAGANA;
-        let romkan = RomKanConverter::new(config.romkan.as_str())?;
+        let romkan = RomKanConverter::new_with_styles(
+            config.romkan.as_str(),
+            config.punctuation_style,
+            config.symbol_style,
+        )?;
         let keymap = Keymap::load(config.keymap.as_str())?;
 
         Ok(AkazaContext {
             current_state: CurrentState::new(input_mode, config.live_conversion, romkan, engine),
             command_map: ibus_akaza_commands_map(),
+            space_style: config.space_style,
             keymap: IBusKeyMap::new(keymap)?,
             prop_controller: PropController::new(input_mode, config)?,
         })
@@ -237,6 +243,22 @@ impl AkazaContext {
             .cloned()
             && self.run_callback_by_name(engine, callback.as_str())
         {
+            return true;
+        }
+
+        // 空白スタイルが全角で、変換対象が無いときは全角空白を確定する。
+        // （変換対象があるときの Space はキーマップの変換操作が優先される）
+        if self.space_style == SpaceStyle::Fullwidth
+            && keyval == (' ' as u32)
+            && modifiers & (IBusModifierType_IBUS_CONTROL_MASK | IBusModifierType_IBUS_MOD1_MASK)
+                == 0
+            && self.current_state.get_raw_input().is_empty()
+            && matches!(
+                self.current_state.input_mode.prop_name,
+                "InputMode.Hiragana" | "InputMode.Katakana" | "InputMode.HalfWidthKatakana"
+            )
+        {
+            self.commit_string(engine, "\u{3000}");
             return true;
         }
 

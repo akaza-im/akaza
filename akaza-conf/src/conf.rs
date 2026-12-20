@@ -64,6 +64,9 @@ fn connect_activate(app: &Application, config: Arc<Mutex<Config>>) -> Result<()>
             keymap: config.keymap.to_string(),
             romkan: config.romkan.to_string(),
             live_conversion: config.live_conversion,
+            punctuation_style: config.punctuation_style,
+            symbol_style: config.symbol_style,
+            space_style: config.space_style,
             engine: EngineConfig {
                 model: config.engine.model.to_string(),
                 dicts: config.engine.dicts.clone(),
