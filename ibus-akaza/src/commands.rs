@@ -30,6 +30,17 @@ pub fn ibus_akaza_commands_map() -> HashMap<&'static str, IbusAkazaCommand> {
         context.commit_preedit(engine);
         true
     });
+    // Home/End などで確定した後、キー自体はアプリケーションへ通す。
+    // false を返すと process_key_event はキーを消費せずに false を返すため、
+    // 確定後にカーソル移動が行われる。
+    register("commit_candidate_and_pass_through", |context, engine| {
+        context.commit_candidate(engine);
+        false
+    });
+    register("commit_preedit_and_pass_through", |context, engine| {
+        context.commit_preedit(engine);
+        false
+    });
     register("escape", |context, engine| {
         context.escape(engine);
         true

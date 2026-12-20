@@ -802,6 +802,16 @@ mod tests {
     }
 
     #[test]
+    fn test_commands_map_contains_commit_and_pass_through_commands() {
+        // Home/End で確定してキーをアプリケーションへ通すコマンドが
+        // 登録されていることを確認
+        let commands = ibus_akaza_commands_map();
+
+        assert!(commands.contains_key("commit_candidate_and_pass_through"));
+        assert!(commands.contains_key("commit_preedit_and_pass_through"));
+    }
+
+    #[test]
     fn test_commands_map_contains_clause_extension_commands() {
         // 文節伸縮コマンドが登録されていることを確認
         let commands = ibus_akaza_commands_map();
