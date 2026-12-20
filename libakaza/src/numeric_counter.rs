@@ -213,11 +213,6 @@ const COUNTER_DEFS: &[CounterDef] = &[
         surfaces: &["両"],
     },
     CounterDef {
-        canonical: "せん",
-        aliases: &["せん"],
-        surfaces: &["戦"],
-    },
-    CounterDef {
         canonical: "くみ",
         aliases: &["くみ"],
         surfaces: &["組"],
@@ -226,11 +221,6 @@ const COUNTER_DEFS: &[CounterDef] = &[
         canonical: "つぶ",
         aliases: &["つぶ"],
         surfaces: &["粒"],
-    },
-    CounterDef {
-        canonical: "はこ",
-        aliases: &["はこ"],
-        surfaces: &["箱"],
     },
     CounterDef {
         canonical: "かぶ",
@@ -813,10 +803,8 @@ mod tests {
             ("2敗/2はい", "<NUM>敗/<NUM>はい"),
             ("5棟/5とう", "<NUM>棟/<NUM>とう"),
             ("10両/10りょう", "<NUM>両/<NUM>りょう"),
-            ("3戦/3せん", "<NUM>戦/<NUM>せん"),
             ("4組/4くみ", "<NUM>組/<NUM>くみ"),
             ("100粒/100つぶ", "<NUM>粒/<NUM>つぶ"),
-            ("6箱/6はこ", "<NUM>箱/<NUM>はこ"),
             ("100株/100かぶ", "<NUM>株/<NUM>かぶ"),
             ("2隻/2せき", "<NUM>隻/<NUM>せき"),
         ] {
