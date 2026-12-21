@@ -72,14 +72,42 @@ impl RomKanConverter {
         symbol_style: SymbolStyle,
     ) -> anyhow::Result<RomKanConverter> {
         let mut romkan_map = load_romkan_map(mapping_name)?;
+        // スタイルで上書きするのは、テーブル側でも句読点・記号として
+        // 割り当てられているキー（または未割り当てのキー）だけにする。
+        // JIS かな入力（romkan/kana.json）のように `.`=`る`、`/`=`め`、
+        // `]`=`む`、`[`=`゜`（半濁点）と文字キーに割り当てられている場合は、
+        // かな入力の割り当てを維持して上書きしない。
+        fn apply_style(
+            romkan_map: &mut HashMap<String, String>,
+            key: &str,
+            value: &str,
+            style_values: &[&str],
+        ) {
+            match romkan_map.get(key) {
+                Some(existing) if style_values.contains(&existing.as_str()) => {
+                    romkan_map.insert(key.to_string(), value.to_string());
+                }
+                Some(_) => {}
+                None => {
+                    // 未割り当てでも、より長いキーの接頭辞になっている場合は
+                    // その入力方式のシーケンスを壊さないよう追加しない。
+                    let is_prefix = romkan_map
+                        .keys()
+                        .any(|k| k.len() > key.len() && k.starts_with(key));
+                    if !is_prefix {
+                        romkan_map.insert(key.to_string(), value.to_string());
+                    }
+                }
+            }
+        }
         if let Some((comma, period)) = punctuation_style.mapping() {
-            romkan_map.insert(",".to_string(), comma.to_string());
-            romkan_map.insert(".".to_string(), period.to_string());
+            apply_style(&mut romkan_map, ",", comma, &[",", "、"]);
+            apply_style(&mut romkan_map, ".", period, &[".", "。"]);
         }
         if let Some((open, close, slash)) = symbol_style.mapping() {
-            romkan_map.insert("[".to_string(), open.to_string());
-            romkan_map.insert("]".to_string(), close.to_string());
-            romkan_map.insert("/".to_string(), slash.to_string());
+            apply_style(&mut romkan_map, "[", open, &["[", "「"]);
+            apply_style(&mut romkan_map, "]", close, &["]", "」"]);
+            apply_style(&mut romkan_map, "/", slash, &["/", "・"]);
         }
 
         let mut romas = Vec::from_iter(romkan_map.keys());
@@ -253,6 +281,25 @@ mod tests {
             assert_eq!(converter.to_hiragana(",./[]"), expected);
             // 通常のかな変換には影響しない。
             assert_eq!(converter.to_hiragana("aiu"), "あいう");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_styles_do_not_overwrite_kana_input() -> anyhow::Result<()> {
+        // JIS かな入力では `.`=`る`、`/`=`め`、`]`=`む`、`[`=`゜`（半濁点）
+        // という文字キーの割り当てを、句読点・記号スタイルで上書きしない。
+        for (punctuation, symbol) in [
+            (PunctuationStyle::Japanese, SymbolStyle::Japanese),
+            (PunctuationStyle::Western, SymbolStyle::Western),
+        ] {
+            let converter =
+                RomKanConverter::new_with_styles("../romkan/kana.json", punctuation, symbol)?;
+            assert_eq!(converter.to_hiragana("./]["), "るめむ゜");
+            // 半濁点の後置シーケンスも維持される。
+            assert_eq!(converter.to_hiragana("f["), "ぱ");
+            // 通常のかな入力にも影響しない。
+            assert_eq!(converter.to_hiragana("3e"), "あい");
         }
         Ok(())
     }
