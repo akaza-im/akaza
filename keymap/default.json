@@ -160,6 +160,30 @@
     },
     {
       "states": [
+        "Conversion"
+      ],
+      "key": [
+        "Home",
+        "End",
+        "KP_Home",
+        "KP_End"
+      ],
+      "command": "commit_candidate_and_pass_through"
+    },
+    {
+      "states": [
+        "Composition"
+      ],
+      "key": [
+        "Home",
+        "End",
+        "KP_Home",
+        "KP_End"
+      ],
+      "command": "commit_preedit_and_pass_through"
+    },
+    {
+      "states": [
         "Composition",
         "Conversion"
       ],
