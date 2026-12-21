@@ -1,6 +1,6 @@
 use gtk4::prelude::{CheckButtonExt, ComboBoxExt, GridExt};
 use gtk4::{CheckButton, ComboBoxText, Grid, Label};
-use libakaza::config::Config;
+use libakaza::config::{Config, PunctuationStyle, SpaceStyle, SymbolStyle};
 use log::info;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -106,12 +106,108 @@ pub fn build_core_pane(config: Arc<Mutex<Config>>) -> anyhow::Result<Grid> {
         1,
         1,
     );
+    // 句読点・記号・空白のスタイル設定。
+    let punctuation_styles = [
+        PunctuationStyle::TableDefault,
+        PunctuationStyle::Japanese,
+        PunctuationStyle::Western,
+        PunctuationStyle::JapaneseCommaWesternPeriod,
+        PunctuationStyle::WesternCommaJapanesePeriod,
+    ];
+    grid.attach(
+        &Label::builder().label("句読点").xalign(0_f32).build(),
+        0,
+        3,
+        1,
+        1,
+    );
+    grid.attach(
+        &{
+            let cbt = ComboBoxText::new();
+            for style in punctuation_styles {
+                cbt.append(Some(style.id()), style.label_jp());
+            }
+            cbt.set_active_id(Some(config.lock().unwrap().punctuation_style.id()));
+            let config = config.clone();
+            cbt.connect_changed(move |f| {
+                if let Some(style) = f.active_id().and_then(|id| PunctuationStyle::from_id(&id)) {
+                    config.lock().unwrap().punctuation_style = style;
+                }
+            });
+            cbt
+        },
+        1,
+        3,
+        1,
+        1,
+    );
+    let symbol_styles = [
+        SymbolStyle::TableDefault,
+        SymbolStyle::Japanese,
+        SymbolStyle::Western,
+        SymbolStyle::JapaneseBracketWesternSlash,
+        SymbolStyle::WesternBracketJapaneseSlash,
+    ];
+    grid.attach(
+        &Label::builder().label("記号").xalign(0_f32).build(),
+        0,
+        4,
+        1,
+        1,
+    );
+    grid.attach(
+        &{
+            let cbt = ComboBoxText::new();
+            for style in symbol_styles {
+                cbt.append(Some(style.id()), style.label_jp());
+            }
+            cbt.set_active_id(Some(config.lock().unwrap().symbol_style.id()));
+            let config = config.clone();
+            cbt.connect_changed(move |f| {
+                if let Some(style) = f.active_id().and_then(|id| SymbolStyle::from_id(&id)) {
+                    config.lock().unwrap().symbol_style = style;
+                }
+            });
+            cbt
+        },
+        1,
+        4,
+        1,
+        1,
+    );
+    grid.attach(
+        &Label::builder().label("空白").xalign(0_f32).build(),
+        0,
+        5,
+        1,
+        1,
+    );
+    grid.attach(
+        &{
+            let cbt = ComboBoxText::new();
+            for style in [SpaceStyle::Halfwidth, SpaceStyle::Fullwidth] {
+                cbt.append(Some(style.id()), style.label_jp());
+            }
+            cbt.set_active_id(Some(config.lock().unwrap().space_style.id()));
+            let config = config.clone();
+            cbt.connect_changed(move |f| {
+                if let Some(style) = f.active_id().and_then(|id| SpaceStyle::from_id(&id)) {
+                    config.lock().unwrap().space_style = style;
+                }
+            });
+            cbt
+        },
+        1,
+        5,
+        1,
+        1,
+    );
     {
         let check_box = CheckButton::builder()
             .label("ライブ変換")
             .active(config.lock().unwrap().live_conversion)
             .build();
-        grid.attach(&check_box, 0, 3, 1, 1);
+        grid.attach(&check_box, 0, 6, 1, 1);
         check_box.connect_toggled(move |f| {
             config.lock().unwrap().live_conversion = f.is_active();
         });

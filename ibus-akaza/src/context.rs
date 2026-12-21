@@ -11,13 +11,14 @@ use ibus_sys::core::{
     IBusModifierType_IBUS_MOD2_MASK, IBusModifierType_IBUS_MOD3_MASK,
     IBusModifierType_IBUS_MOD4_MASK, IBusModifierType_IBUS_MOD5_MASK,
     IBusModifierType_IBUS_RELEASE_MASK, IBusModifierType_IBUS_SHIFT_MASK,
+    IBusModifierType_IBUS_SUPER_MASK,
 };
 use ibus_sys::engine::IBusEngine;
 use ibus_sys::engine::ibus_engine_commit_text;
 use ibus_sys::glib::guint;
 use ibus_sys::property::IBusPropState_PROP_STATE_CHECKED;
 use ibus_sys::text::StringExt;
-use libakaza::config::Config;
+use libakaza::config::{Config, SpaceStyle};
 use libakaza::engine::base::HenkanEngine;
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngine;
 use libakaza::graph::candidate::Candidate;
@@ -40,6 +41,7 @@ pub struct AkazaContext {
     // ==== 設定 ====
     keymap: IBusKeyMap,
     command_map: HashMap<&'static str, IbusAkazaCommand>,
+    space_style: SpaceStyle,
 
     // ==== 現在の入力状態を保持 ====
     current_state: CurrentState,
@@ -60,12 +62,17 @@ impl AkazaContext {
         config: Config,
     ) -> Result<Self> {
         let input_mode = INPUT_MODE_HIRAGANA;
-        let romkan = RomKanConverter::new(config.romkan.as_str())?;
+        let romkan = RomKanConverter::new_with_styles(
+            config.romkan.as_str(),
+            config.punctuation_style,
+            config.symbol_style,
+        )?;
         let keymap = Keymap::load(config.keymap.as_str())?;
 
         Ok(AkazaContext {
             current_state: CurrentState::new(input_mode, config.live_conversion, romkan, engine),
             command_map: ibus_akaza_commands_map(),
+            space_style: config.space_style,
             keymap: IBusKeyMap::new(keymap)?,
             prop_controller: PropController::new(input_mode, config)?,
         })
@@ -237,6 +244,19 @@ impl AkazaContext {
             .cloned()
             && self.run_callback_by_name(engine, callback.as_str())
         {
+            return true;
+        }
+
+        // 空白スタイルが全角で、変換対象が無いときは全角空白を確定する。
+        // （変換対象があるときの Space はキーマップの変換操作が優先される）
+        if should_commit_fullwidth_space(
+            self.space_style,
+            keyval,
+            modifiers,
+            !self.current_state.get_raw_input().is_empty(),
+            self.current_state.input_mode.prop_name,
+        ) {
+            self.commit_string(engine, "\u{3000}");
             return true;
         }
 
@@ -689,6 +709,40 @@ impl AkazaContext {
     }
 }
 
+/// 全角空白を確定すべきキーイベントかどうか。
+///
+/// 空白スタイルが全角で、変換対象（未確定入力）が無く、かな入力モードで
+/// 修飾キーの付いていない通常の Space が押されたときだけ true になる。
+/// Super+Space などのショートカットや、変換中の Space（変換操作）は
+/// 消費しない。CapsLock（LOCK）と NumLock（MOD2）のロック状態だけは
+/// 修飾キーとして扱わない。
+fn should_commit_fullwidth_space(
+    space_style: SpaceStyle,
+    keyval: guint,
+    modifiers: guint,
+    has_composition: bool,
+    input_mode_prop_name: &str,
+) -> bool {
+    space_style == SpaceStyle::Fullwidth
+        && keyval == (' ' as u32)
+        && modifiers
+            & (IBusModifierType_IBUS_SHIFT_MASK
+                | IBusModifierType_IBUS_CONTROL_MASK
+                | IBusModifierType_IBUS_MOD1_MASK
+                | IBusModifierType_IBUS_MOD3_MASK
+                | IBusModifierType_IBUS_MOD4_MASK
+                | IBusModifierType_IBUS_MOD5_MASK
+                | IBusModifierType_IBUS_SUPER_MASK
+                | IBusModifierType_IBUS_HYPER_MASK
+                | IBusModifierType_IBUS_META_MASK)
+            == 0
+        && !has_composition
+        && matches!(
+            input_mode_prop_name,
+            "InputMode.Hiragana" | "InputMode.Katakana" | "InputMode.HalfWidthKatakana"
+        )
+}
+
 /// keyval を char に安全に変換する
 ///
 /// 無効な Unicode コードポイントの場合は None を返す
@@ -699,6 +753,78 @@ fn keyval_to_char(keyval: guint) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_should_commit_fullwidth_space() {
+        let space = ' ' as u32;
+        let hiragana = "InputMode.Hiragana";
+        // 未入力・修飾キーなしの通常の Space だけが全角空白になる。
+        assert!(should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            space,
+            0,
+            false,
+            hiragana
+        ));
+        // CapsLock / NumLock のロック状態は修飾キーとして扱わない。
+        assert!(should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            space,
+            ibus_sys::core::IBusModifierType_IBUS_LOCK_MASK | IBusModifierType_IBUS_MOD2_MASK,
+            false,
+            hiragana
+        ));
+        // 変換中（未確定入力あり）の Space は変換操作に譲る。
+        assert!(!should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            space,
+            0,
+            true,
+            hiragana
+        ));
+        // 修飾キー付き Space（Super+Space などのショートカット）は消費しない。
+        for modifiers in [
+            IBusModifierType_IBUS_SHIFT_MASK,
+            IBusModifierType_IBUS_CONTROL_MASK,
+            IBusModifierType_IBUS_MOD1_MASK,
+            IBusModifierType_IBUS_MOD3_MASK,
+            IBusModifierType_IBUS_MOD4_MASK,
+            IBusModifierType_IBUS_MOD5_MASK,
+            IBusModifierType_IBUS_SUPER_MASK,
+            IBusModifierType_IBUS_HYPER_MASK,
+            IBusModifierType_IBUS_META_MASK,
+        ] {
+            assert!(!should_commit_fullwidth_space(
+                SpaceStyle::Fullwidth,
+                space,
+                modifiers,
+                false,
+                hiragana
+            ));
+        }
+        // 半角スタイル・Space 以外・英数モードでは確定しない。
+        assert!(!should_commit_fullwidth_space(
+            SpaceStyle::Halfwidth,
+            space,
+            0,
+            false,
+            hiragana
+        ));
+        assert!(!should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            'a' as u32,
+            0,
+            false,
+            hiragana
+        ));
+        assert!(!should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            space,
+            0,
+            false,
+            "InputMode.Alphanumeric"
+        ));
+    }
 
     #[test]
     fn test_keyval_to_char_valid() {

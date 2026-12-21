@@ -39,6 +39,172 @@ pub struct Config {
     /// ライブ変換
     #[serde(default = "default_live_conversion")]
     pub live_conversion: bool,
+
+    /// 句読点スタイル。省略時はローマ字テーブルの既定に従う。
+    #[serde(default)]
+    pub punctuation_style: PunctuationStyle,
+
+    /// 記号スタイル。省略時はローマ字テーブルの既定に従う。
+    #[serde(default)]
+    pub symbol_style: SymbolStyle,
+
+    /// 空白入力時の全角/半角。省略時は半角（従来の挙動）。
+    #[serde(default)]
+    pub space_style: SpaceStyle,
+}
+
+/// 句読点スタイル（`.` と `,` の変換先）。
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, Deserialize, Default)]
+pub enum PunctuationStyle {
+    /// ローマ字テーブルの既定に従う（従来の挙動）。
+    #[default]
+    TableDefault,
+    /// `、。`
+    Japanese,
+    /// `,.`
+    Western,
+    /// `、.`
+    JapaneseCommaWesternPeriod,
+    /// `,。`
+    WesternCommaJapanesePeriod,
+}
+
+impl PunctuationStyle {
+    /// (`,` の変換先, `.` の変換先)。テーブル既定の場合は `None`。
+    pub fn mapping(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::TableDefault => None,
+            Self::Japanese => Some(("、", "。")),
+            Self::Western => Some((",", ".")),
+            Self::JapaneseCommaWesternPeriod => Some(("、", ".")),
+            Self::WesternCommaJapanesePeriod => Some((",", "。")),
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::TableDefault => "TableDefault",
+            Self::Japanese => "Japanese",
+            Self::Western => "Western",
+            Self::JapaneseCommaWesternPeriod => "JapaneseCommaWesternPeriod",
+            Self::WesternCommaJapanesePeriod => "WesternCommaJapanesePeriod",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        [
+            Self::TableDefault,
+            Self::Japanese,
+            Self::Western,
+            Self::JapaneseCommaWesternPeriod,
+            Self::WesternCommaJapanesePeriod,
+        ]
+        .into_iter()
+        .find(|style| style.id() == id)
+    }
+
+    pub fn label_jp(self) -> &'static str {
+        match self {
+            Self::TableDefault => "テーブル既定",
+            Self::Japanese => "、。",
+            Self::Western => ",.",
+            Self::JapaneseCommaWesternPeriod => "、.",
+            Self::WesternCommaJapanesePeriod => ",。",
+        }
+    }
+}
+
+/// 記号スタイル（`[`、`]`、`/` の変換先）。
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, Deserialize, Default)]
+pub enum SymbolStyle {
+    /// ローマ字テーブルの既定に従う（従来の挙動）。
+    #[default]
+    TableDefault,
+    /// `「」・`
+    Japanese,
+    /// `[]/`
+    Western,
+    /// `「」/`
+    JapaneseBracketWesternSlash,
+    /// `[]・`
+    WesternBracketJapaneseSlash,
+}
+
+impl SymbolStyle {
+    /// (`[` の変換先, `]` の変換先, `/` の変換先)。テーブル既定の場合は `None`。
+    pub fn mapping(self) -> Option<(&'static str, &'static str, &'static str)> {
+        match self {
+            Self::TableDefault => None,
+            Self::Japanese => Some(("「", "」", "・")),
+            Self::Western => Some(("[", "]", "/")),
+            Self::JapaneseBracketWesternSlash => Some(("「", "」", "/")),
+            Self::WesternBracketJapaneseSlash => Some(("[", "]", "・")),
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::TableDefault => "TableDefault",
+            Self::Japanese => "Japanese",
+            Self::Western => "Western",
+            Self::JapaneseBracketWesternSlash => "JapaneseBracketWesternSlash",
+            Self::WesternBracketJapaneseSlash => "WesternBracketJapaneseSlash",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        [
+            Self::TableDefault,
+            Self::Japanese,
+            Self::Western,
+            Self::JapaneseBracketWesternSlash,
+            Self::WesternBracketJapaneseSlash,
+        ]
+        .into_iter()
+        .find(|style| style.id() == id)
+    }
+
+    pub fn label_jp(self) -> &'static str {
+        match self {
+            Self::TableDefault => "テーブル既定",
+            Self::Japanese => "「」・",
+            Self::Western => "[]/",
+            Self::JapaneseBracketWesternSlash => "「」/",
+            Self::WesternBracketJapaneseSlash => "[]・",
+        }
+    }
+}
+
+/// 空白入力時のスタイル。
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, Deserialize, Default)]
+pub enum SpaceStyle {
+    /// 半角空白（従来の挙動）。
+    #[default]
+    Halfwidth,
+    /// 全角空白。
+    Fullwidth,
+}
+
+impl SpaceStyle {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Halfwidth => "Halfwidth",
+            Self::Fullwidth => "Fullwidth",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        [Self::Halfwidth, Self::Fullwidth]
+            .into_iter()
+            .find(|style| style.id() == id)
+    }
+
+    pub fn label_jp(self) -> &'static str {
+        match self {
+            Self::Halfwidth => "半角",
+            Self::Fullwidth => "全角",
+        }
+    }
 }
 
 fn default_romkan() -> String {
@@ -323,6 +489,9 @@ mod tests {
                 convert_k: 10,
             },
             live_conversion: true,
+            punctuation_style: PunctuationStyle::Western,
+            symbol_style: SymbolStyle::Japanese,
+            space_style: SpaceStyle::Fullwidth,
         }
     }
 
@@ -354,6 +523,9 @@ engine:
     single_token_unk_discount: 0.5
   convert_k: 10
 live_conversion: true
+punctuation_style: Western
+symbol_style: Japanese
+space_style: Fullwidth
 ";
         let config = sample_config();
         let yml = serde_saphyr::to_string(&config).unwrap();
@@ -384,6 +556,9 @@ engine:
         assert_eq!(config.romkan, "/x/romkan.json");
         assert_eq!(config.keymap, "010");
         assert!(!config.live_conversion);
+        assert_eq!(config.punctuation_style, PunctuationStyle::TableDefault);
+        assert_eq!(config.symbol_style, SymbolStyle::TableDefault);
+        assert_eq!(config.space_style, SpaceStyle::Halfwidth);
         assert_eq!(config.engine.dicts.len(), 2);
         assert_eq!(config.engine.dicts[0].encoding, DictEncoding::EucJp);
         assert_eq!(config.engine.dicts[1].encoding, Utf8);
