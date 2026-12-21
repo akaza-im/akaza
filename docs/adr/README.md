@@ -15,3 +15,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0001](0001-replace-chrono-with-jiff.md) | 日時処理を chrono から jiff に移行する | Accepted |
 | [0002](0002-replace-serde-yaml-with-serde-saphyr.md) | YAML の読み書きを serde_yaml から serde-saphyr に移行する | Accepted |
 | [0003](0003-replace-bincode-with-hand-written-codec.md) | ユーザーデータのシリアライズを bincode から手書きコーデックに置き換える | Accepted |
+| [0004](0004-configurable-input-styles.md) | 句読点・記号・空白の入力スタイルを設定する | Accepted |
