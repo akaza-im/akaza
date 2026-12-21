@@ -60,7 +60,7 @@ const COUNTER_DEFS: &[CounterDef] = &[
     CounterDef {
         canonical: "とう",
         aliases: &["とう"],
-        surfaces: &["頭"],
+        surfaces: &["頭", "棟"],
     },
     CounterDef {
         canonical: "わ",
@@ -150,7 +150,7 @@ const COUNTER_DEFS: &[CounterDef] = &[
     CounterDef {
         canonical: "はい",
         aliases: &["はい", "ぱい"],
-        surfaces: &["杯"],
+        surfaces: &["杯", "敗"],
     },
     CounterDef {
         canonical: "ばい",
@@ -160,7 +160,7 @@ const COUNTER_DEFS: &[CounterDef] = &[
     CounterDef {
         canonical: "きょく",
         aliases: &["きょく"],
-        surfaces: &["曲"],
+        surfaces: &["曲", "局"],
     },
     CounterDef {
         canonical: "もん",
@@ -206,6 +206,31 @@ const COUNTER_DEFS: &[CounterDef] = &[
         canonical: "はつ",
         aliases: &["はつ", "ぱつ"],
         surfaces: &["発"],
+    },
+    CounterDef {
+        canonical: "りょう",
+        aliases: &["りょう"],
+        surfaces: &["両"],
+    },
+    CounterDef {
+        canonical: "くみ",
+        aliases: &["くみ"],
+        surfaces: &["組"],
+    },
+    CounterDef {
+        canonical: "つぶ",
+        aliases: &["つぶ"],
+        surfaces: &["粒"],
+    },
+    CounterDef {
+        canonical: "かぶ",
+        aliases: &["かぶ"],
+        surfaces: &["株"],
+    },
+    CounterDef {
+        canonical: "せき",
+        aliases: &["せき"],
+        surfaces: &["隻"],
     },
 ];
 
@@ -767,6 +792,37 @@ mod tests {
             normalize_counter_key_for_lm("3人/3にん"),
             Some("<NUM>人/<NUM>にん".to_string())
         );
+    }
+
+    /// #466 で追加した助数詞（安全に追加可能なものと surfaces 統合）が
+    /// LM キー正規化とかな数詞パースの両方で使えることを検証する。
+    #[test]
+    fn test_counter_defs_added_in_466() {
+        for (key, expected) in [
+            ("3局/3きょく", "<NUM>局/<NUM>きょく"),
+            ("2敗/2はい", "<NUM>敗/<NUM>はい"),
+            ("5棟/5とう", "<NUM>棟/<NUM>とう"),
+            ("10両/10りょう", "<NUM>両/<NUM>りょう"),
+            ("4組/4くみ", "<NUM>組/<NUM>くみ"),
+            ("100粒/100つぶ", "<NUM>粒/<NUM>つぶ"),
+            ("100株/100かぶ", "<NUM>株/<NUM>かぶ"),
+            ("2隻/2せき", "<NUM>隻/<NUM>せき"),
+        ] {
+            assert_eq!(
+                normalize_counter_key_for_lm(key),
+                Some(expected.to_string()),
+                "key={key}"
+            );
+        }
+        assert_eq!(
+            parse_kana_numeric_prefix_before_counter("じゅうりょう"),
+            Some(NumericPrefix {
+                value: 10,
+                ascii_digits: "10".to_string(),
+                consumed_len: "じゅう".len()
+            })
+        );
+        assert!(parse_kana_numeric_prefix_before_counter("さんくみ").is_some());
     }
 
     /// COUNTER_DEFS の全エイリアスが counter_yomi_aliases() に含まれていることを検証する。
