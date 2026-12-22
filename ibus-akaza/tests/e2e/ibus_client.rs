@@ -18,7 +18,6 @@ use ibus_sys::text::IBusText;
 
 const IBUS_NAME: &CStr = c"org.freedesktop.IBus";
 const IBUS_PATH: &CStr = c"/org/freedesktop/IBus";
-const INPUT_CONTEXT_INTERFACE: &CStr = c"org.freedesktop.IBus.InputContext";
 
 const G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT: c_uint = 1 << 0;
 const G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION: c_uint = 1 << 3;
@@ -208,7 +207,6 @@ impl IBusClient {
 
             let mut error = null_mut();
             client.context = ibus_input_context_new(path, connection, null_mut(), &mut error);
-            let context_path = CStr::from_ptr(path).to_owned();
             g_free(path as *mut c_void);
             if client.context.is_null() {
                 bail!("Cannot create input context: {}", take_error(error));
@@ -227,12 +225,13 @@ impl IBusClient {
             );
             ibus_input_context_focus_in(client.context);
 
-            // libibus の ibus_input_context_set_engine() は失敗を知らせないので直接呼ぶ。
+            // `ibus engine akaza` と同じ方法で切り替える。新しい IBus では、入力コンテキスト
+            // ごとの SetEngine は既定で拒否される。
             // エンジンが起動していなければ、ibus-daemon がここで起動する
             let reply = client.call(
-                &context_path,
-                INPUT_CONTEXT_INTERFACE,
-                c"SetEngine",
+                IBUS_PATH,
+                IBUS_NAME,
+                c"SetGlobalEngine",
                 g_variant_new(c"(s)".as_ptr(), c"akaza".as_ptr()),
             )?;
             g_variant_unref(reply);
