@@ -1,0 +1,97 @@
+//! 辞書キャッシュを子プロセスで作る処理のテスト。
+//!
+//! 子プロセスはテストバイナリ自身を起動し直したものなので、`main` を自前で持つ（harness = false）。
+
+use std::env;
+use std::fs;
+use std::path::Path;
+
+use libakaza::config::{DictConfig, DictEncoding, DictType, DictUsage};
+use libakaza::dict::cache_process;
+use libakaza::dict::system_dicts::SystemDicts;
+use libakaza::kana_kanji::base::KanaKanjiDict;
+
+/// 子プロセスが起動するたびに 1 行追記するファイル
+const CHILD_LOG_ENV: &str = "TEST_CHILD_LOG";
+/// 設定されていると、子プロセスは何もせずに失敗する
+const CHILD_FAIL_ENV: &str = "TEST_CHILD_FAIL";
+
+fn set_env(key: &str, value: impl AsRef<std::ffi::OsStr>) {
+    // SAFETY: このテストは 1 スレッドで動く
+    unsafe { env::set_var(key, value) };
+}
+
+fn write_dict(path: &Path, entry: &str) -> DictConfig {
+    fs::write(path, format!(";; okuri-nasi entries.\n{entry}\n")).unwrap();
+    DictConfig {
+        path: path.to_string_lossy().to_string(),
+        encoding: DictEncoding::Utf8,
+        dict_type: DictType::SKK,
+        usage: DictUsage::Normal,
+    }
+}
+
+fn main() {
+    if env::var_os("AKAZA_DICT_CACHE_PROCESS").is_some() {
+        let log = env::var(CHILD_LOG_ENV).unwrap();
+        fs::write(&log, fs::read_to_string(&log).unwrap() + "child\n").unwrap();
+        if env::var_os(CHILD_FAIL_ENV).is_some() {
+            std::process::exit(1);
+        }
+        cache_process::init();
+        unreachable!("init() must exit in the child process");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("child.log");
+    let children = || fs::read_to_string(&log).unwrap().lines().count();
+    fs::write(&log, "").unwrap();
+    set_env(CHILD_LOG_ENV, &log);
+    set_env("XDG_CACHE_HOME", dir.path().join("cache"));
+
+    let load = |normal: &DictConfig, single_term: &DictConfig| {
+        SystemDicts::load(
+            std::slice::from_ref(normal),
+            std::slice::from_ref(single_term),
+        )
+        .unwrap()
+    };
+    let prefixes = |dicts: &SystemDicts, query: &str| {
+        let kana_trie = dicts.kana_trie.lock().unwrap();
+        kana_trie.common_prefix_search(query)
+    };
+
+    let tako = write_dict(&dir.path().join("tako"), "たこ /凧/");
+    let ika = write_dict(&dir.path().join("ika"), "いか /烏賊/");
+    let ebi = write_dict(&dir.path().join("ebi"), "えび /海老/");
+
+    // init() を呼ぶ前は、子プロセスを使わずに作る
+    let dicts = load(&tako, &ebi);
+    assert_eq!(dicts.normal.get("たこ"), Some(vec!["凧".to_string()]));
+    assert_eq!(children(), 0);
+
+    cache_process::init();
+
+    // キャッシュが最新なら、子プロセスは起動しない
+    load(&tako, &ebi);
+    assert_eq!(children(), 0);
+
+    // 設定が変わったら、子プロセスで作り直す
+    let dicts = load(&ika, &ebi);
+    assert_eq!(dicts.normal.get("いか"), Some(vec!["烏賊".to_string()]));
+    assert_eq!(prefixes(&dicts, "いかだ"), vec!["いか"]);
+    assert_eq!(children(), 1);
+
+    // 単漢字辞書だけが変わったときも、読みの索引まで作り直す
+    let dicts = load(&ika, &tako);
+    assert_eq!(dicts.single_term.get("たこ"), Some(vec!["凧".to_string()]));
+    assert_eq!(prefixes(&dicts, "たこやき"), vec!["たこ"]);
+    assert_eq!(children(), 2);
+
+    // 子プロセスが失敗したら、このプロセス内で作る
+    set_env(CHILD_FAIL_ENV, "1");
+    let dicts = load(&ebi, &tako);
+    assert_eq!(dicts.normal.get("えび"), Some(vec!["海老".to_string()]));
+    assert_eq!(children(), 3);
+    println!("dict_cache_process: ok");
+}

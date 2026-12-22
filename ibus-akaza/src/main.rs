@@ -14,6 +14,7 @@ use ibus_sys::core::ibus_main;
 use ibus_sys::engine::IBusEngine;
 use ibus_sys::glib::{gchar, guint};
 use libakaza::config::Config;
+use libakaza::dict::cache_process;
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngineBuilder;
 use libakaza::user_side_data::encryption_key::load_or_create_default_encryption_key;
 use libakaza::user_side_data::user_data::UserData;
@@ -141,6 +142,9 @@ fn main() -> Result<()> {
             "\n",
         ))
         .apply()?;
+
+    // 辞書キャッシュ作成用の子プロセスとして起動されたときは、ここで処理して終了する
+    cache_process::init();
 
     info!("Starting ibus-akaza(rust version)");
 

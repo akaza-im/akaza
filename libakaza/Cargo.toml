@@ -36,3 +36,8 @@ env_logger = "0.11"
 tempfile = "3"
 
 [build-dependencies]
+
+# 子プロセスとして自分自身を起動し直すので、標準のテストハーネスは使わない
+[[test]]
+name = "dict_cache_process"
+harness = false

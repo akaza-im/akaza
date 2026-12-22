@@ -17,3 +17,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0003](0003-replace-bincode-with-hand-written-codec.md) | ユーザーデータのシリアライズを bincode から手書きコーデックに置き換える | Accepted |
 | [0004](0004-configurable-input-styles.md) | 句読点・記号・空白の入力スタイルを設定する | Accepted |
 | [0005](0005-row-oriented-ngram-table.md) | bigram / skip-bigram を行指向の専用形式で格納する | Accepted |
+| [0006](0006-build-dict-cache-in-child-process.md) | 辞書キャッシュを子プロセスで作る | Accepted |
