@@ -19,7 +19,8 @@ fn load_romkan_map(file_path: &str) -> anyhow::Result<HashMap<String, String>> {
     info!("Loading romkan map: {}", file_path);
     let got: RomKanConfig = serde_json::from_reader(BufReader::new(
         File::open(file_path).with_context(|| file_path.to_string())?,
-    ))?;
+    ))
+    .with_context(|| format!("Cannot parse {file_path} as JSON"))?;
 
     if let Some(parent) = got.extends {
         // 継承しているので親を読み込む。

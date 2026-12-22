@@ -146,6 +146,12 @@ fn main() -> Result<()> {
     // 辞書キャッシュ作成用の子プロセスとして起動されたときは、ここで処理して終了する
     cache_process::init();
 
+    // ibus-daemon から起動されると標準エラー出力は見えないので、
+    // 起動に失敗した理由をログファイルにも残す
+    run(arg.ibus).inspect_err(|err| error!("Cannot start ibus-akaza: {err:#}"))
+}
+
+fn run(ibus: bool) -> Result<()> {
     info!("Starting ibus-akaza(rust version)");
 
     let encryption_key = match load_or_create_default_encryption_key() {
@@ -166,7 +172,7 @@ fn main() -> Result<()> {
         let akaza = BigramWordViterbiEngineBuilder::new(Config::load()?.engine)
             .user_data(user_data.clone())
             .build()?;
-        let mut ac = AkazaContext::new(akaza, config);
+        let mut ac = AkazaContext::new(akaza, config)?;
         let new_sys_time = SystemTime::now();
         let difference = new_sys_time.duration_since(sys_time)?;
         info!(
@@ -204,7 +210,7 @@ fn main() -> Result<()> {
             property_activate,
         );
 
-        ibus_akaza_init(arg.ibus);
+        ibus_akaza_init(ibus);
 
         info!("Enter the ibus_main()");
 

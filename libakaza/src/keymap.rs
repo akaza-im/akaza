@@ -95,7 +95,8 @@ impl Keymap {
         info!("Load {}", keymap_path);
         let got: Keymap = serde_json::from_reader(BufReader::new(
             File::open(keymap_path).with_context(|| keymap_path.to_string())?,
-        ))?;
+        ))
+        .with_context(|| format!("Cannot parse {keymap_path} as JSON"))?;
 
         if let Some(parent) = &got.extends {
             let path = detect_resource_path("keymap", &format!("{parent}.json"))?;
