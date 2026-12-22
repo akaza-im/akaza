@@ -7,7 +7,7 @@ license = "MIT"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-rsmarisa = "0.4.3"
+rsmarisa = "0.4.4"
 jiff = "1"
 regex = "1"
 log = "0.4"
