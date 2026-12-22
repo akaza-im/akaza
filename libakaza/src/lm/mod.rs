@@ -7,3 +7,4 @@ mod score_file;
 pub mod system_bigram;
 pub mod system_skip_bigram;
 pub mod system_unigram_lm;
+pub(crate) mod word_lookup;

@@ -20,13 +20,13 @@ use ibus_sys::glib::guint;
 use ibus_sys::lookup_table::IBusLookupTable;
 use ibus_sys::text::{StringExt, ibus_text_set_attributes};
 use libakaza::consonant::ConsonantSuffixExtractor;
+use libakaza::dict::lexicon::Lexicon;
 use libakaza::engine::base::HenkanEngine;
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngine;
 use libakaza::extend_clause::{extend_left, extend_right};
 // 文節伸縮・選択の仕様は docs/clause-extension-behavior.md を参照。
 use libakaza::graph::candidate::Candidate;
 use libakaza::graph::graph_resolver::KBestPath;
-use libakaza::kana_kanji::marisa_kana_kanji_dict::MarisaKanaKanjiDict;
 use libakaza::keymap::KeyState;
 use libakaza::lm::system_bigram::MarisaSystemBigramLM;
 use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLM;
@@ -58,7 +58,7 @@ pub struct CurrentState {
     pub lookup_table: IBusLookupTable,
     pub romkan: RomKanConverter,
     pub(crate) engine:
-        BigramWordViterbiEngine<MarisaSystemUnigramLM, MarisaSystemBigramLM, MarisaKanaKanjiDict>,
+        BigramWordViterbiEngine<MarisaSystemUnigramLM, MarisaSystemBigramLM, Lexicon>,
     consonant_suffix_extractor: ConsonantSuffixExtractor,
     /// k-best の分節パターン候補
     segmentation_alternatives: Vec<KBestPath>,
@@ -85,11 +85,7 @@ impl CurrentState {
         input_mode: InputMode,
         live_conversion: bool,
         romkan: RomKanConverter,
-        engine: BigramWordViterbiEngine<
-            MarisaSystemUnigramLM,
-            MarisaSystemBigramLM,
-            MarisaKanaKanjiDict,
-        >,
+        engine: BigramWordViterbiEngine<MarisaSystemUnigramLM, MarisaSystemBigramLM, Lexicon>,
     ) -> Self {
         CurrentState {
             input_mode,

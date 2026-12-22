@@ -48,7 +48,8 @@ const HEADER_LEN: usize = 32;
 const BLOCK_LEN: usize = 64;
 const U24_MAX: usize = 0xff_ffff;
 
-enum Bytes {
+/// ファイルの中身。メモリ上に作ったものか、mmap したもの
+pub(crate) enum Bytes {
     Owned(Vec<u8>),
     Mapped(Mmap),
 }
@@ -334,7 +335,7 @@ fn read_u24(bytes: &[u8], pos: usize) -> Option<u32> {
 
 /// bit_pos から width (24 以下) ビットを読む。範囲外は 0 とみなす。
 #[inline]
-fn read_bits(bytes: &[u8], bit_pos: usize, width: usize) -> u32 {
+pub(crate) fn read_bits(bytes: &[u8], bit_pos: usize, width: usize) -> u32 {
     let rest = bytes.get(bit_pos / 8..).unwrap_or(&[]);
     let word = match rest.first_chunk::<8>() {
         Some(chunk) => u64::from_le_bytes(*chunk),

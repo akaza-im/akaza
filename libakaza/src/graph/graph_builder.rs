@@ -7,65 +7,17 @@ use std::sync::{Arc, Mutex};
 use crate::graph::lattice_graph::LatticeGraph;
 use crate::graph::segmenter::SegmentationResult;
 use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY, WordNode};
-use crate::kana_kanji::base::KanaKanjiDict;
+use crate::kana_kanji::base::{KanaKanjiDict, ScoredSurface};
 use crate::kansuji::int2kanji;
+use crate::katakana::{to_halfwidth, to_katakana};
 use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
+use crate::lm::word_lookup::{find_word, normalize_surface_for_lm};
 use crate::numeric_counter::{
-    counter_surfaces_for, normalize_counter_key_for_lm, normalize_counter_yomi,
-    parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface, to_fullwidth_digits,
+    counter_surfaces_for, normalize_counter_yomi, parse_kana_numeric_prefix_before_counter,
+    parse_numeric_prefix_surface, to_fullwidth_digits,
 };
 use crate::user_side_data::user_data::UserData;
-use kelp::{ConvOption, hira2kata, z2h};
 use log::trace;
-
-/// surface が数字+接尾辞の場合、LM lookup 用のキーを `<NUM>` 正規化する。
-/// `libakaza` は `akaza-data` に依存しないため、同等のロジックをインラインで持つ。
-///
-/// 裸の数字（suffix なし）はフォールバックしない。全数字カウント集約により
-/// `<NUM>/<NUM>` のスコアが極端に高くなり、「に→2」「さん→3」等の退行を起こすため。
-///
-/// surface 側は漢字接尾辞を保持し、reading 側はかな読みを保持する。
-/// - `"90行/90ぎょう"` → `"<NUM>行/<NUM>ぎょう"`
-fn normalize_surface_for_lm(key: &str) -> Option<String> {
-    if let Some(normalized_counter) = normalize_counter_key_for_lm(key) {
-        return Some(normalized_counter);
-    }
-
-    let slash_pos = key.find('/')?;
-    let surface = &key[..slash_pos];
-    let reading = &key[slash_pos + 1..];
-
-    // 助数詞単漢字フォールバック: "年/ねん" → "<NUM>年/<NUM>ねん"
-    // 数字なしでも助数詞表面が辞書候補にある場合、<NUM> 正規化版のスコアを参照する。
-    if let Some(canonical_yomi) = normalize_counter_yomi(reading)
-        && let Some(surfaces) = counter_surfaces_for(canonical_yomi)
-        && surfaces.contains(&surface)
-    {
-        return Some(format!("<NUM>{surface}/<NUM>{canonical_yomi}"));
-    }
-
-    let surface_prefix_end = parse_numeric_prefix_surface(surface)
-        .map(|p| p.consumed_len)
-        .unwrap_or(0);
-    if surface_prefix_end == 0 {
-        return None;
-    }
-    let surface_suffix = &surface[surface_prefix_end..];
-    if surface_suffix.is_empty() {
-        // 裸の数字はフォールバックしない
-        None
-    } else {
-        // reading 側も先頭の数字部分を <NUM> に置換し、かな読みを保持
-        let reading_prefix_end = parse_numeric_prefix_surface(reading)
-            .map(|p| p.consumed_len)
-            .unwrap_or(0);
-        if reading_prefix_end == 0 {
-            return None;
-        }
-        let reading_suffix = &reading[reading_prefix_end..];
-        Some(format!("<NUM>{surface_suffix}/<NUM>{reading_suffix}"))
-    }
-}
 
 /// かな数詞の読み（"せんかい" 等）で `<NUM>` 正規化キーの LM スコアを使うときのペナルティ。
 ///
@@ -137,43 +89,31 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 
                 // TODO このへんコピペすぎるので整理必要。
                 // システム辞書にある候補を元に候補をリストアップする
-                if let Some(kanjis) = self.system_kana_kanji_dict.get(segmented_yomi) {
-                    for kanji in kanjis {
-                        key_buf.clear();
-                        key_buf.push_str(&kanji);
-                        key_buf.push('/');
-                        key_buf.push_str(segmented_yomi);
-                        let word_id_and_score =
-                            self.system_unigram_lm.find(&key_buf).or_else(|| {
-                                normalize_surface_for_lm(&key_buf)
-                                    .and_then(|nk| self.system_unigram_lm.find(&nk))
-                            });
-                        let node = WordNode::new(
-                            (end_pos - segmented_yomi.len()) as i32,
-                            &kanji,
-                            segmented_yomi,
-                            word_id_and_score,
-                            false,
-                        );
-                        trace!("WordIDScore: {:?}", node.word_id_and_score);
-                        vec.push(node);
-                        seen.insert(kanji.to_string());
-                    }
+                for ScoredSurface {
+                    surface,
+                    word_id_and_score,
+                } in self
+                    .system_kana_kanji_dict
+                    .get_scored(segmented_yomi, &*self.system_unigram_lm)
+                {
+                    let node = WordNode::new(
+                        (end_pos - segmented_yomi.len()) as i32,
+                        &surface,
+                        segmented_yomi,
+                        word_id_and_score,
+                        false,
+                    );
+                    trace!("WordIDScore: {:?}", node.word_id_and_score);
+                    vec.push(node);
+                    seen.insert(surface);
                 }
                 if let Some(surfaces) = self.user_data.lock().unwrap().dict.get(segmented_yomi) {
                     for surface in surfaces {
                         if seen.contains(surface) {
                             continue;
                         }
-                        key_buf.clear();
-                        key_buf.push_str(surface);
-                        key_buf.push('/');
-                        key_buf.push_str(segmented_yomi);
                         let word_id_and_score =
-                            self.system_unigram_lm.find(&key_buf).or_else(|| {
-                                normalize_surface_for_lm(&key_buf)
-                                    .and_then(|nk| self.system_unigram_lm.find(&nk))
-                            });
+                            find_word(&*self.system_unigram_lm, surface, segmented_yomi);
                         let node = WordNode::new(
                             (end_pos - segmented_yomi.len()) as i32,
                             surface,
@@ -187,8 +127,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     }
                 }
                 // ひらがな候補をリストアップする
-                let katakana = hira2kata(segmented_yomi, ConvOption::default());
-                let half_katakana = z2h(katakana.as_str(), ConvOption::default());
+                let katakana = to_katakana(segmented_yomi);
+                let half_katakana = to_halfwidth(&katakana);
                 for surface in [segmented_yomi, katakana.as_str(), half_katakana.as_str()] {
                     if seen.contains(surface) {
                         continue;
@@ -309,19 +249,14 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 }
 
                 // 変換範囲が全体になっていれば single term 辞書を利用する。
-                if segmented_yomi == yomi
-                    && let Some(surfaces) = self.system_single_term_dict.get(yomi)
-                {
-                    for surface in surfaces {
-                        key_buf.clear();
-                        key_buf.push_str(&surface);
-                        key_buf.push('/');
-                        key_buf.push_str(segmented_yomi);
-                        let word_id_and_score =
-                            self.system_unigram_lm.find(&key_buf).or_else(|| {
-                                normalize_surface_for_lm(&key_buf)
-                                    .and_then(|nk| self.system_unigram_lm.find(&nk))
-                            });
+                if segmented_yomi == yomi {
+                    for ScoredSurface {
+                        surface,
+                        word_id_and_score,
+                    } in self
+                        .system_single_term_dict
+                        .get_scored(yomi, &*self.system_unigram_lm)
+                    {
                         let node = WordNode::new(
                             (end_pos - segmented_yomi.len()) as i32,
                             &surface,
@@ -462,51 +397,6 @@ mod tests {
             vec!["す".to_string(), "ス".to_string(), "ｽ".to_string()]
         );
         Ok(())
-    }
-
-    #[test]
-    fn test_normalize_surface_for_lm() {
-        assert_eq!(
-            normalize_surface_for_lm("1匹/1ひき"),
-            Some("<NUM>匹/<NUM>ひき".to_string())
-        );
-        assert_eq!(
-            normalize_surface_for_lm("100円/100えん"),
-            Some("<NUM>円/<NUM>えん".to_string())
-        );
-        assert_eq!(
-            normalize_surface_for_lm("90行/90ぎょう"),
-            Some("<NUM>行/<NUM>ぎょう".to_string())
-        );
-        // 裸の数字はフォールバックしない（スコア集約による退行を防止）
-        assert_eq!(normalize_surface_for_lm("1/1"), None);
-        assert_eq!(
-            normalize_surface_for_lm("５１６週間/５１６しゅうかん"),
-            Some("<NUM>週間/<NUM>しゅうかん".to_string())
-        );
-        assert_eq!(
-            normalize_surface_for_lm("0匹/ぜろひき"),
-            Some("<NUM>匹/<NUM>ひき".to_string())
-        );
-        // 助数詞単漢字フォールバックにより <NUM> 正規化版を返す
-        assert_eq!(
-            normalize_surface_for_lm("匹/ひき"),
-            Some("<NUM>匹/<NUM>ひき".to_string())
-        );
-        assert_eq!(normalize_surface_for_lm("第1回/だい1かい"), None);
-        // 助数詞単漢字フォールバック
-        assert_eq!(
-            normalize_surface_for_lm("年/ねん"),
-            Some("<NUM>年/<NUM>ねん".to_string())
-        );
-        assert_eq!(
-            normalize_surface_for_lm("円/えん"),
-            Some("<NUM>円/<NUM>えん".to_string())
-        );
-        // 「月/つき」は COUNTER_DEFS にないので None
-        assert_eq!(normalize_surface_for_lm("月/つき"), None);
-        // 「念/ねん」は助数詞 surface ではないので None
-        assert_eq!(normalize_surface_for_lm("念/ねん"), None);
     }
 
     #[test]

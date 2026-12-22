@@ -18,3 +18,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0004](0004-configurable-input-styles.md) | 句読点・記号・空白の入力スタイルを設定する | Accepted |
 | [0005](0005-row-oriented-ngram-table.md) | bigram / skip-bigram を行指向の専用形式で格納する | Accepted |
 | [0006](0006-build-dict-cache-in-child-process.md) | 辞書キャッシュを子プロセスで作る | Accepted |
+| [0007](0007-merge-dictionary-and-unigram.md) | システム辞書の索引に unigram のコストをまとめる | Accepted |

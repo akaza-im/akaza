@@ -13,23 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
 use log::{error, info};
-use serde::{Deserialize, Serialize};
 
-use crate::config::DictConfig;
-use crate::dict::system_dicts::SystemDicts;
+use crate::dict::system_dicts::{DictSources, SystemDicts};
 
 const CHILD_ENV: &str = "AKAZA_DICT_CACHE_PROCESS";
 
 /// [`init`] が呼ばれたか。呼ばれていない実行ファイルを起動し直しても、キャッシュは作られず、
 /// アプリケーションがもう 1 つ動き出してしまう。
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
-
-/// 子プロセスに標準入力で渡す内容
-#[derive(Serialize, Deserialize)]
-struct Request {
-    normal: Vec<DictConfig>,
-    single_term: Vec<DictConfig>,
-}
 
 /// 辞書キャッシュを子プロセスで作れるようにする。
 ///
@@ -54,23 +45,19 @@ pub fn init() {
 fn run_child() -> Result<()> {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
-    let request: Request = serde_saphyr::from_str(&input)?;
-    SystemDicts::load_or_build_cache(&request.normal, &request.single_term)?;
-    Ok(())
+    let sources: DictSources = serde_saphyr::from_str(&input)?;
+    SystemDicts::build_cache(&sources)
 }
 
 /// 子プロセスでキャッシュを作り、終了を待つ。
 ///
 /// [`init`] が呼ばれていないときは何もせず `Ok(false)` を返す。
-pub(crate) fn build_cache(normal: &[DictConfig], single_term: &[DictConfig]) -> Result<bool> {
+pub(crate) fn build_cache(sources: &DictSources) -> Result<bool> {
     if !INITIALIZED.load(Ordering::Relaxed) {
         return Ok(false);
     }
 
-    let request = serde_saphyr::to_string(&Request {
-        normal: normal.to_vec(),
-        single_term: single_term.to_vec(),
-    })?;
+    let request = serde_saphyr::to_string(sources)?;
 
     // 標準出力は引き継がない。akaza-server のように、プロトコルの通信に使うプロセスがあるため。
     let mut child = Command::new(std::env::current_exe()?)

@@ -33,7 +33,7 @@ pub struct UserData {
     // 過去には「FFI していると std::marker::Send を実装できなくてスレッドを
     // またいだ処理が困難」という理由もあったが、rsmarisa (pure Rust 移植) は
     // `Trie`/`Agent` ともに Send なのでこの懸念は解消済み。なお system 辞書側の
-    // read-only kana_trie は MarisaKanaTrie に置き換え済み (起動時間短縮)。
+    // read-only kana_trie は Lexicon に置き換え済み (起動時間短縮)。
     pub(crate) kana_trie: Arc<Mutex<CedarwoodKanaTrie>>,
 
     unigram_user_stats: UniGramUserStats,
