@@ -31,6 +31,12 @@ result=$(akaza-data check --eucjp-dict /usr/share/skk/SKK-JISYO.L "きょうは�
 echo "$result"
 [ "$result" = "今日/は/いい/天気/です/ね" ]
 
+echo "== IBus 経由で、キー入力から変換して確定できるか"
+if ! dbus-run-session -- python3 "$(dirname "$0")/test-deb-ibus.py"; then
+  cat ~/.cache/akaza/logs/ibus-akaza.log >&2 || true
+  exit 1
+fi
+
 echo "== 削除できるか"
 apt-get remove -y ibus-akaza akaza-default-model
 test ! -e /usr/share/akaza

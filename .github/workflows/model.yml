@@ -19,6 +19,7 @@ on:
       - 'debian/**'
       - 'scripts/build-deb.sh'
       - 'scripts/test-deb.sh'
+      - 'scripts/test-deb-ibus.py'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
 
