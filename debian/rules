@@ -1,0 +1,34 @@
+#!/usr/bin/make -f
+# 直接は呼ばず、scripts/build-deb.sh から使う。
+
+# デバッグ情報は大きいので、-dbgsym パッケージは作らない
+export DEB_BUILD_OPTIONS += noautodbgsym
+
+MODEL_DIR = debian/akaza-default-model/usr/share/akaza/model/default
+
+%:
+	dh $@
+
+# 既定の動作は Makefile の all / clean / install を呼ぶ。
+# clean は cargo clean、install はモデルのダウンロードを含むので使わない。
+override_dh_auto_clean:
+override_dh_auto_configure:
+override_dh_auto_test:
+
+override_dh_auto_build:
+	cargo build --release -p ibus-akaza -p akaza-conf -p akaza-dict -p akaza-data
+	$(MAKE) -B -C ibus-akaza akaza.xml PREFIX=/usr
+
+override_dh_auto_install:
+	test -n "$(AKAZA_MODEL_DIR)"
+	install -d $(MODEL_DIR)
+	install -m 0644 $(AKAZA_MODEL_DIR)/* $(MODEL_DIR)/
+	# default-model/NOTICE と同名なので、名前を変えて入れる
+	install -D -m 0644 corpus-stats/NOTICE debian/akaza-default-model/usr/share/doc/akaza-default-model/NOTICE.corpus-stats
+
+# dwz は Rust のデバッグ情報を扱えないことがある。どのみち strip するので不要。
+override_dh_dwz:
+
+# Ubuntu の既定の zstd は Debian 11 以前の dpkg で展開できない
+override_dh_builddeb:
+	dh_builddeb -- -Zxz

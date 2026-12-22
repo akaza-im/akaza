@@ -280,7 +280,32 @@ LLM（ChatGPT、Claude 等）による日本語文の生成を活用し、口語
 
 ## Install 方法
 
-### 1. ビルド依存関係のインストール
+### .deb でインストールする（Ubuntu / Pop!_OS など）
+
+amd64 の Ubuntu 22.04 以降と、それをベースにしたディストリビューション向けです。
+
+1. [最新のリリース](https://github.com/akaza-im/akaza/releases/latest)から、次の 2 つをダウンロードします。
+    * `ibus-akaza_<バージョン>_amd64.deb`（本体と設定ツール）
+    * `akaza-default-model_<バージョン>_all.deb`（言語モデル）
+2. ダウンロードしたディレクトリで、2 つを一緒にインストールします。依存パッケージと SKK 辞書も入ります。
+
+    ```bash
+    sudo apt install ./ibus-akaza_*_amd64.deb ./akaza-default-model_*_all.deb
+    ```
+
+3. IBus を再起動して、有効にします。
+
+    ```bash
+    ibus restart
+    ibus engine akaza
+    ```
+
+更新するときも同じ手順です。古いバージョンの .deb が同じディレクトリに残っていると両方が対象になるので、先に消してください。
+削除するときは `sudo apt remove ibus-akaza akaza-default-model` を実行します。
+
+### ソースからインストールする
+
+#### 1. ビルド依存関係のインストール
 
 Ubuntu/Debian の場合:
 
@@ -289,14 +314,14 @@ sudo apt-get update
 sudo apt-get install ibus libgirepository1.0-dev libmarisa-dev clang libibus-1.0-dev libgtk-4-dev pkg-config
 ```
 
-### 2. Rust のインストール
+#### 2. Rust のインストール
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 rustup install stable
 ```
 
-### 3. ibus-akaza のビルドとインストール
+#### 3. ibus-akaza のビルドとインストール
 
 ```bash
 git clone https://github.com/akaza-im/akaza.git
@@ -307,7 +332,7 @@ sudo make install
 
 `make install` により、モデルファイル（[`default-model/`](default-model/)）のダウンロードとインストールも自動で行われます。
 
-### 4. IBus の再起動と有効化
+#### 4. IBus の再起動と有効化
 
 ```bash
 ibus restart

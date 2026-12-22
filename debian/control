@@ -1,0 +1,39 @@
+Source: akaza
+Section: utils
+Priority: optional
+Maintainer: Tokuhiro Matsuno <tokuhirom@gmail.com>
+# Rust は rust-toolchain.toml の版を rustup で入れる。配布版の rustc では古いので、ここには書かない。
+Build-Depends:
+ debhelper-compat (= 13),
+ libgtk-4-dev,
+ libibus-1.0-dev,
+ pkg-config,
+Standards-Version: 4.6.0
+Homepage: https://github.com/akaza-im/akaza
+Rules-Requires-Root: no
+
+Package: ibus-akaza
+Architecture: any
+Depends:
+ akaza-default-model (= ${source:Version}),
+ ibus (>= 1.5),
+ ${misc:Depends},
+ ${shlibs:Depends},
+Recommends:
+ skkdic,
+Description: Japanese kana-kanji input method for IBus
+ Akaza is a Japanese input method engine for IBus, written in Rust.
+ It converts kana to kanji with a statistical language model and learns
+ from the user's conversions.
+ .
+ This package contains the IBus engine, the settings tool (akaza-conf),
+ the user dictionary editor (akaza-dict) and the command line tool for
+ developers (akaza-data).
+
+Package: akaza-default-model
+Architecture: all
+Depends:
+ ${misc:Depends},
+Description: Default language model for the Akaza input method
+ This package contains the default language model and the system
+ dictionary used by Akaza, a Japanese kana-kanji conversion engine.

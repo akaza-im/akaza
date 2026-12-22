@@ -1,7 +1,7 @@
 name: Build default model
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
@@ -15,10 +15,19 @@ on:
       - 'default-model/dict/**'
       - 'default-model/anthy-corpus/**'
       - '.github/workflows/model.yml'
+      # ここから下は .deb の作成に関わるもの。壊れるとリリースが止まるので PR で確かめる
+      - 'debian/**'
+      - 'scripts/build-deb.sh'
+      - 'scripts/test-deb.sh'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      # default-model/Makefile が使う unidic-mirror は draft release で、write がないと見えない
+      contents: write
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,15 +57,106 @@ jobs:
     - name: Evaluate model
       run: make -C default-model evaluate
     - name: Create model package
-      if: startsWith(github.ref, 'refs/tags/')
       run: |
         mv default-model/data akaza-default-model && tar czvf akaza-default-model.tar.gz akaza-default-model/
-    # immutable releases 対応: tagpr は draft release を作る (.tagpr の release = draft)。
-    # アセットを draft に添付してから publish する。publish 後はアセットを変更できない。
-    - name: Upload model to draft release and publish
-      if: startsWith(github.ref, 'refs/tags/')
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: model
+        path: akaza-default-model.tar.gz
+        compression-level: 0
+        if-no-files-found: error
+        retention-days: 3
+
+  # .deb を作る。設計は docs/adr/0009 を参照
+  deb:
+    needs: build
+    runs-on: ubuntu-latest
+    # 対応する中で一番古い Ubuntu でビルドする (新しい環境でビルドすると古い glibc で動かない)
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+    - name: Install build tools
+      run: |
+        apt-get update
+        apt-get install -y build-essential ca-certificates curl git
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Install build dependencies from debian/control
+      run: apt-get build-dep -y .
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: "1.100.1"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ubuntu-22.04-cargo-deb-${{ hashFiles('Cargo.lock') }}
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: model
+    - name: Build .deb
+      shell: bash
+      env:
+        REF_TYPE: ${{ github.ref_type }}
+        REF_NAME: ${{ github.ref_name }}
+      run: |
+        tar xzf akaza-default-model.tar.gz
+        if [ "$REF_TYPE" = tag ]; then
+          scripts/build-deb.sh akaza-default-model "${REF_NAME#v}"
+        else
+          scripts/build-deb.sh akaza-default-model
+        fi
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: deb
+        path: dist/*.deb
+        compression-level: 0
+        if-no-files-found: error
+        retention-days: 3
+
+  test-deb:
+    needs: deb
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04']
+    container: ${{ matrix.image }}
+
+    steps:
+    - name: Install checkout tools
+      run: |
+        apt-get update
+        apt-get install -y ca-certificates git
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: deb
+        path: dist
+    - name: Install and test .deb
+      run: scripts/test-deb.sh dist
+
+  # immutable releases 対応: tagpr は draft release を作る (.tagpr の release = draft)。
+  # アセットを draft に添付してから publish する。publish 後はアセットを変更できないので、
+  # モデルと .deb がすべて揃い、確認が通ってからまとめて添付する。
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build, deb, test-deb]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        path: assets
+        merge-multiple: true
+    - name: Upload assets to draft release and publish
       env:
         GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
         TAG: ${{ github.ref_name }}
       run: |
         # tagpr は tag を push してから draft release を作るので、draft ができるまで待つ
@@ -64,5 +164,6 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then break; fi
           echo "waiting for release $TAG ($i)"; sleep 10
         done
-        gh release upload "$TAG" akaza-default-model.tar.gz --clobber
+        ls -l assets
+        gh release upload "$TAG" assets/akaza-default-model.tar.gz assets/*.deb --clobber
         gh release edit "$TAG" --draft=false

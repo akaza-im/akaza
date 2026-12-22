@@ -351,7 +351,9 @@ accept.tsv に入れてはいけないもの:
 
 ### デフォルトモデルの Release
 
-アプリの `v*` タグ push 時に GitHub Actions がモデルビルド+評価を実行し、`akaza-default-model.tar.gz` を同じ GitHub Release に添付する。
+アプリの `v*` タグ push 時に GitHub Actions (`.github/workflows/model.yml`) がモデルビルド+評価を実行し、`akaza-default-model.tar.gz` と .deb 2 つ（`ibus-akaza`、`akaza-default-model`）を同じ GitHub Release に添付する。
+
+.deb は `debian/` と `scripts/build-deb.sh` で作り、`scripts/test-deb.sh` で Ubuntu のコンテナにインストールして確かめる。`/usr` にインストールするファイルを増やしたら、`Makefile` だけでなく `debian/ibus-akaza.install` にも足すこと。設計は `docs/adr/0009-deb-packages.md` を参照。
 
 ---
 
