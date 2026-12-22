@@ -11,6 +11,13 @@ cd "$PROJECT_DIR"
 TIMESTAMP="$(date '+%Y%m%d%H%M')"
 OUTDIR="tmp/evaluate/$TIMESTAMP"
 HISTORY="evaluate-history.tsv"
+SKK_JISYO_L="work/skk/SKK-JISYO.L"
+
+# akaza-data evaluate は読めない辞書を無視して評価を続けるので、ここで確認する
+if [ ! -f "$SKK_JISYO_L" ]; then
+    echo "ERROR: $SKK_JISYO_L not found. Run 'make evaluate'." >&2
+    exit 1
+fi
 
 mkdir -p "$OUTDIR"
 
@@ -22,7 +29,7 @@ akaza-data evaluate \
     --corpus=anthy-corpus/corpus.2.txt \
     --corpus=anthy-corpus/corpus.3.txt \
     --corpus=anthy-corpus/corpus.5.txt \
-    --eucjp-dict=../model/skk-dev-dict/SKK-JISYO.L \
+    --eucjp-dict="$SKK_JISYO_L" \
     --utf8-dict=data/SKK-JISYO.akaza \
     --model-dir=data/ \
     -vv 2>&1 | tee "$OUTDIR/raw.txt"
