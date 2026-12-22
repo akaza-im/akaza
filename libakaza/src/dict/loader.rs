@@ -21,69 +21,75 @@ fn try_get_mtime(path: &str) -> Result<u128> {
     Ok(t.as_millis())
 }
 
-/// - `dict_configs`: 辞書の読み込み設定
-/// - `cache_name`: キャッシュファイル名。 `~/.cache/akaza/kana_kanji_cache.marisa` とかにでる。
-pub fn load_dicts_with_cache(
-    dict_configs: &Vec<DictConfig>,
-    cache_name: &str,
-) -> Result<MarisaKanaKanjiDict> {
-    // さて、ここで、全部の依存先ファイルの mtime の max とキャッシュファイルの mtime の max を比較する
-    // 更新が必要だったら、更新する。
-    let p = dict_configs
-        .iter()
-        .map(|it| try_get_mtime(&it.path).unwrap_or(0_u128))
-        .collect::<Vec<_>>();
-    debug!("mtimes: {:?}", p);
+/// `~/.cache/akaza/<cache_name>` を返す。キャッシュディレクトリがなければ作る。
+pub(crate) fn cache_path(cache_name: &str) -> Result<String> {
+    let base_dirs = crate::xdg_dirs::BaseDirectories::with_prefix("akaza")
+        .with_context(|| "xdg directory with 'akaza' prefix")?;
+    base_dirs.create_cache_directory("")?;
+    Ok(base_dirs
+        .get_cache_file(cache_name)
+        .to_string_lossy()
+        .to_string())
+}
 
+/// 辞書の設定をシリアライズする。キャッシュを作ったときの設定と同じかどうかの判定に使う。
+fn serialize_configs(dict_configs: &[DictConfig]) -> Result<String> {
+    Ok(serde_saphyr::to_string(&dict_configs)?)
+}
+
+/// キャッシュが最新なら読み込む。辞書ファイルか設定が変わっていれば `None`
+pub(crate) fn open_fresh_cache(
+    dict_configs: &[DictConfig],
+    cache_name: &str,
+) -> Result<Option<MarisaKanaKanjiDict>> {
+    let cache_path = cache_path(cache_name)?;
     let max_dict_mtime = dict_configs
         .iter()
         .map(|it| try_get_mtime(&it.path).unwrap_or(0_u128))
         .max()
         .unwrap_or(0_u128);
-
-    // cache file のパスを得る
-    let base_dirs = crate::xdg_dirs::BaseDirectories::with_prefix("akaza")
-        .with_context(|| "xdg directory with 'akaza' prefix")?;
-    base_dirs.create_cache_directory("")?;
-    let cache_path = base_dirs
-        .get_cache_file(cache_name)
-        .to_string_lossy()
-        .to_string();
     let cache_mtime = try_get_mtime(&cache_path).unwrap_or(0_u128);
-
-    // 現在の Config をシリアライズする。
-    let config_serialized = serde_saphyr::to_string(dict_configs)?;
-    debug!("SERIALIZED: {:?}", config_serialized);
-
-    if cache_mtime >= max_dict_mtime {
-        match MarisaKanaKanjiDict::load(cache_path.as_str()) {
-            Ok(dict) => {
-                let dict_serialized = dict.cache_serialized();
-                if dict_serialized == config_serialized {
-                    // キャッシュファイルを書いた時の設定と同じかどうかを確認する
-                    // 設定が違う場合は、キャッシュを作り直す必要がある。
-                    debug!("Cache is fresh! {:?} => {}", dict_configs, cache_path);
-                    return Ok(dict);
-                } else {
-                    info!(
-                        "DictConfig was modified...: {:?}!={:?}",
-                        dict_serialized, config_serialized
-                    );
-                }
-            }
-            Err(err) => {
-                info!("Cannot load {:?}: {:?}", cache_path, err)
-            }
-        }
+    if cache_mtime < max_dict_mtime {
+        return Ok(None);
     }
 
-    info!("Cache is not fresh! {:?} => {}", dict_configs, cache_path);
-    let dicts = load_dicts(dict_configs)?;
-
-    MarisaKanaKanjiDict::build_with_cache(dicts, &cache_path, &config_serialized)
+    let dict = match MarisaKanaKanjiDict::load(&cache_path) {
+        Ok(dict) => dict,
+        Err(err) => {
+            info!("Cannot load {:?}: {:?}", cache_path, err);
+            return Ok(None);
+        }
+    };
+    let dict_serialized = dict.cache_serialized();
+    let config_serialized = serialize_configs(dict_configs)?;
+    if dict_serialized != config_serialized {
+        info!(
+            "DictConfig was modified...: {:?}!={:?}",
+            dict_serialized, config_serialized
+        );
+        return Ok(None);
+    }
+    debug!("Cache is fresh! {:?} => {}", dict_configs, cache_path);
+    Ok(Some(dict))
 }
 
-pub fn load_dicts(dict_configs: &Vec<DictConfig>) -> Result<HashMap<String, Vec<String>>> {
+/// - `dict_configs`: 辞書の読み込み設定
+/// - `cache_name`: キャッシュファイル名。 `~/.cache/akaza/kana_kanji_cache.marisa` とかにでる。
+pub fn load_dicts_with_cache(
+    dict_configs: &[DictConfig],
+    cache_name: &str,
+) -> Result<MarisaKanaKanjiDict> {
+    if let Some(dict) = open_fresh_cache(dict_configs, cache_name)? {
+        return Ok(dict);
+    }
+
+    let cache_path = cache_path(cache_name)?;
+    info!("Cache is not fresh! {:?} => {}", dict_configs, cache_path);
+    let dicts = load_dicts(dict_configs)?;
+    MarisaKanaKanjiDict::build_with_cache(dicts, &cache_path, &serialize_configs(dict_configs)?)
+}
+
+pub fn load_dicts(dict_configs: &[DictConfig]) -> Result<HashMap<String, Vec<String>>> {
     let mut dicts: Vec<HashMap<String, Vec<String>>> = Vec::new();
     for dict_config in dict_configs {
         match load_dict(dict_config) {
@@ -196,7 +202,7 @@ mod tests {
         }
 
         let loaded = load_dicts_with_cache(
-            &vec![DictConfig {
+            &[DictConfig {
                 path: dictfile.path().to_str().unwrap().to_string(),
                 encoding: DictEncoding::Utf8,
                 dict_type: DictType::SKK,
@@ -222,7 +228,7 @@ mod tests {
 
         // ファイルを書き直したら、キャッシュも読みなおしてほしい。
         let loaded = load_dicts_with_cache(
-            &vec![DictConfig {
+            &[DictConfig {
                 path: dictfile.path().to_str().unwrap().to_string(),
                 encoding: DictEncoding::Utf8,
                 dict_type: DictType::SKK,
@@ -240,7 +246,7 @@ mod tests {
         );
 
         let loaded = load_dicts_with_cache(
-            &vec![DictConfig {
+            &[DictConfig {
                 path: dictfile.path().to_str().unwrap().to_string(),
                 encoding: DictEncoding::Utf8,
                 dict_type: DictType::SKK,
@@ -299,7 +305,7 @@ mod tests {
 
         // dict1 のみを読んでみる。
         let loaded = load_dicts_with_cache(
-            &vec![DictConfig {
+            &[DictConfig {
                 path: dict1.path().to_str().unwrap().to_string(),
                 encoding: DictEncoding::Utf8,
                 dict_type: DictType::SKK,
@@ -311,7 +317,7 @@ mod tests {
 
         // dict2 も指定するパターン。
         let loaded = load_dicts_with_cache(
-            &vec![
+            &[
                 DictConfig {
                     path: dict1.path().to_str().unwrap().to_string(),
                     encoding: DictEncoding::Utf8,
