@@ -15,7 +15,7 @@ akaza の出発点は「いじりやすく、特定の企業に依存せず、�
 
 ## 現在地
 
-v2026.1219.0 を公開ベンチマークで測った。Mozc の列は [Jasmine のモデルカード](https://huggingface.co/pakutoma/jasmine-conversion)の値。
+v2026.1219.0 を公開ベンチマークで測った。akaza 以外の列は [Jasmine のモデルカード](https://huggingface.co/pakutoma/jasmine-conversion)の値。
 
 | 指標 | akaza | Mozc + 拡張辞書 | zenz-v3.2-small | Jasmine 1 GB |
 |---|---|---|---|---|
