@@ -4,6 +4,7 @@ use crate::cost::calc_cost;
 use crate::graph::candidate::Candidate;
 use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY};
 use crate::numeric_counter::normalize_counter_key_for_user_stats;
+use crate::user_side_data::pair_index::{PairIndex, PairWord};
 
 #[derive(Default)]
 pub(crate) struct BiGramUserStats {
@@ -15,6 +16,8 @@ pub(crate) struct BiGramUserStats {
     // V
     /// その単語の出現頻度。「漢字/漢字」がキー。
     pub(crate) word_count: FxHashMap<String, u32>,
+    /// `word_count` を番号で引くための索引
+    index: PairIndex,
 }
 
 impl BiGramUserStats {
@@ -26,6 +29,7 @@ impl BiGramUserStats {
         BiGramUserStats {
             unique_words,
             total_words,
+            index: PairIndex::new(&word_count),
             word_count,
         }
     }
@@ -34,43 +38,24 @@ impl BiGramUserStats {
      * エッジコストを計算する。
      * システム言語モデルのコストよりも安くなるように調整してある。
      */
-    pub(crate) fn get_cost(&self, key1: &str, key2: &str) -> Option<f32> {
-        // ユーザー統計が空なら、キー構築・数字正規化を行わず即座に None を返す。
-        // Viterbi DP のエッジ評価から呼ばれるため、空マップ時の無駄な alloc/パースを避ける。
-        if self.word_count.is_empty() {
-            return None;
-        }
+    pub(crate) fn get_cost(&self, word1: PairWord, word2: PairWord) -> Option<f32> {
+        let count = self.index.count(word1, word2)?;
+        Some(calc_cost(count, self.unique_words, self.total_words))
+    }
 
-        let mut key = String::with_capacity(key1.len() + 1 + key2.len());
-        key.push_str(key1);
-        key.push('\t');
-        key.push_str(key2);
-        if let Some(count) = self.word_count.get(key.as_str()) {
-            return Some(calc_cost(*count, self.unique_words, self.total_words));
-        }
-
-        let norm1 = normalize_counter_key_for_user_stats(key1).unwrap_or_else(|| key1.to_string());
-        let norm2 = normalize_counter_key_for_user_stats(key2).unwrap_or_else(|| key2.to_string());
-        if norm1 == key1 && norm2 == key2 {
-            return None;
-        }
-
-        let mut normalized = String::with_capacity(norm1.len() + 1 + norm2.len());
-        normalized.push_str(&norm1);
-        normalized.push('\t');
-        normalized.push_str(&norm2);
-        let count = self.word_count.get(normalized.as_str())?;
-        Some(calc_cost(*count, self.unique_words, self.total_words))
+    /// `get_cost` に渡す番号を引く。`key` は `表記/読み`
+    pub(crate) fn word(&self, key: &str) -> PairWord {
+        self.index.word(key)
     }
 
     fn record_pair(&mut self, key1: &str, key2: &str) {
         let key = format!("{}\t{}", key1, key2);
-        if let Some(cnt) = self.word_count.get(&key) {
-            self.word_count.insert(key, cnt + 1);
-        } else {
-            self.word_count.insert(key, 1);
+        let count = self.word_count.get(&key).copied().unwrap_or(0) + 1;
+        if count == 1 {
             self.unique_words += 1;
         }
+        self.index.set(&key, count);
+        self.word_count.insert(key, count);
         self.total_words += 1;
     }
 
@@ -159,10 +144,14 @@ mod tests {
             Some(&3)
         );
         // コスト計算: 3回選択のコスト < 1回選択のコスト
-        let cost_3 = stats.get_cost("__BOS__/__BOS__", "互換/ごかん").unwrap();
+        let cost_3 = stats
+            .get_cost(stats.word("__BOS__/__BOS__"), stats.word("互換/ごかん"))
+            .unwrap();
         let mut stats2 = BiGramUserStats::default();
         stats2.record_entries(&[Candidate::new("ごかん", "互換", 0.0)]);
-        let cost_1 = stats2.get_cost("__BOS__/__BOS__", "互換/ごかん").unwrap();
+        let cost_1 = stats2
+            .get_cost(stats2.word("__BOS__/__BOS__"), stats2.word("互換/ごかん"))
+            .unwrap();
         assert!(cost_3 < cost_1);
     }
 
@@ -177,8 +166,12 @@ mod tests {
             stats.record_entries(&[Candidate::new("ごかん", "五感", 0.0)]);
         }
 
-        let cost_gokan = stats.get_cost("__BOS__/__BOS__", "互換/ごかん").unwrap();
-        let cost_gokan2 = stats.get_cost("__BOS__/__BOS__", "五感/ごかん").unwrap();
+        let cost_gokan = stats
+            .get_cost(stats.word("__BOS__/__BOS__"), stats.word("互換/ごかん"))
+            .unwrap();
+        let cost_gokan2 = stats
+            .get_cost(stats.word("__BOS__/__BOS__"), stats.word("五感/ごかん"))
+            .unwrap();
         // 互換(5回) のほうが五感(2回) よりコストが低い
         assert!(
             cost_gokan < cost_gokan2,

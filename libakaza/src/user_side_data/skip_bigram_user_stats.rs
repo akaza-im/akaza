@@ -4,6 +4,7 @@ use crate::cost::calc_cost;
 use crate::graph::candidate::Candidate;
 use crate::graph::word_node::BOS_TOKEN_KEY;
 use crate::numeric_counter::normalize_counter_key_for_user_stats;
+use crate::user_side_data::pair_index::{PairIndex, PairWord};
 
 #[derive(Default)]
 pub(crate) struct SkipBigramUserStats {
@@ -13,6 +14,8 @@ pub(crate) struct SkipBigramUserStats {
     total_words: u32,
     /// skip-bigram の出現頻度。"surface1/kana1\tsurface2/kana2" がキー。
     pub(crate) word_count: FxHashMap<String, u32>,
+    /// `word_count` を番号で引くための索引
+    index: PairIndex,
 }
 
 impl SkipBigramUserStats {
@@ -24,48 +27,30 @@ impl SkipBigramUserStats {
         SkipBigramUserStats {
             unique_words,
             total_words,
+            index: PairIndex::new(&word_count),
             word_count,
         }
     }
 
     /// skip-bigram のエッジコストを計算する。
-    pub(crate) fn get_cost(&self, key1: &str, key2: &str) -> Option<f32> {
-        // ユーザー統計が空なら、キー構築・数字正規化を行わず即座に None を返す。
-        // Viterbi DP の最内ループから呼ばれるため、空マップ時の無駄な alloc/パースを避ける。
-        if self.word_count.is_empty() {
-            return None;
-        }
+    pub(crate) fn get_cost(&self, word1: PairWord, word2: PairWord) -> Option<f32> {
+        let count = self.index.count(word1, word2)?;
+        Some(calc_cost(count, self.unique_words, self.total_words))
+    }
 
-        let mut key = String::with_capacity(key1.len() + 1 + key2.len());
-        key.push_str(key1);
-        key.push('\t');
-        key.push_str(key2);
-        if let Some(count) = self.word_count.get(key.as_str()) {
-            return Some(calc_cost(*count, self.unique_words, self.total_words));
-        }
-
-        let norm1 = normalize_counter_key_for_user_stats(key1).unwrap_or_else(|| key1.to_string());
-        let norm2 = normalize_counter_key_for_user_stats(key2).unwrap_or_else(|| key2.to_string());
-        if norm1 == key1 && norm2 == key2 {
-            return None;
-        }
-
-        let mut normalized = String::with_capacity(norm1.len() + 1 + norm2.len());
-        normalized.push_str(&norm1);
-        normalized.push('\t');
-        normalized.push_str(&norm2);
-        let count = self.word_count.get(normalized.as_str())?;
-        Some(calc_cost(*count, self.unique_words, self.total_words))
+    /// `get_cost` に渡す番号を引く。`key` は `表記/読み`
+    pub(crate) fn word(&self, key: &str) -> PairWord {
+        self.index.word(key)
     }
 
     fn record_pair(&mut self, key1: &str, key2: &str) {
         let key = format!("{}\t{}", key1, key2);
-        if let Some(cnt) = self.word_count.get(&key) {
-            self.word_count.insert(key, cnt + 1);
-        } else {
-            self.word_count.insert(key, 1);
+        let count = self.word_count.get(&key).copied().unwrap_or(0) + 1;
+        if count == 1 {
             self.unique_words += 1;
         }
+        self.index.set(&key, count);
+        self.word_count.insert(key, count);
         self.total_words += 1;
     }
 
@@ -143,8 +128,14 @@ mod tests {
     fn test_get_cost_empty_returns_none() {
         // 空マップでは（数字キーであっても）即 None を返す。
         let stats = SkipBigramUserStats::default();
-        assert_eq!(stats.get_cost("私/わたし", "本/ほん"), None);
-        assert_eq!(stats.get_cost("1日/1にち", "後/ご"), None);
+        assert_eq!(
+            stats.get_cost(stats.word("私/わたし"), stats.word("本/ほん")),
+            None
+        );
+        assert_eq!(
+            stats.get_cost(stats.word("1日/1にち"), stats.word("後/ご")),
+            None
+        );
     }
 
     #[test]
@@ -156,8 +147,15 @@ mod tests {
             Candidate::new("いい", "良い", 0.0),
         ]);
         // 今日 → 良い の skip-bigram が記録されているのでコストが返る。
-        assert!(stats.get_cost("今日/きょう", "良い/いい").is_some());
+        assert!(
+            stats
+                .get_cost(stats.word("今日/きょう"), stats.word("良い/いい"))
+                .is_some()
+        );
         // 未登録ペアは None。
-        assert_eq!(stats.get_cost("今日/きょう", "悪い/わるい"), None);
+        assert_eq!(
+            stats.get_cost(stats.word("今日/きょう"), stats.word("悪い/わるい")),
+            None
+        );
     }
 }
