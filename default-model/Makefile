@@ -6,6 +6,13 @@ MODELDIR ?= $(DESTDIR)$(DATADIR)/akaza/model/default/
 CORPUS_STATS_VERSION ?= v2026.0216.0
 SUDACHI_VERSION ?= 20260116
 
+# AJIMEE-Bench と SKK-JISYO.L は、値を比べられるようにコミットを固定する。
+# 更新するときは SHA256 も一緒に変える。
+AJIMEE_BENCH_COMMIT = 401666cd56d1a570c2021798b64b6da4396bfd45
+AJIMEE_BENCH_SHA256 = e9eb668fd6aa14b1e26436f429b5550108af0a1dfd443b8cea0bcb3ab3028fca
+SKK_DICT_COMMIT = 0a164e6b990c5eb5b59eb7d8789f08865dc2f644
+SKK_JISYO_L_SHA256 = c791f578d1b4040fce282db29bc22b2cc7ea46f83e269fab2e0fa779e2967e40
+
 # ローカルビルドの akaza-data を優先的に使う
 export PATH := $(CURDIR)/../target/release:$(PATH)
 
@@ -131,6 +138,31 @@ evaluate: data/bigram.model
 	CORPUS_STATS_VERSION=$(CORPUS_STATS_VERSION) scripts/run-evaluate.sh
 
 # -------------------------------------------------------------------------
+#  AJIMEE-Bench による評価
+#
+#  AJIMEE-Bench のコードと問題データは、ライセンスの都合でリポジトリに入れない。
+#  実行時に work/ (git の管理外) へダウンロードする。問題文を含む評価の出力もコミットしない。
+# -------------------------------------------------------------------------
+
+work/ajimee-bench/evaluation_items.json:
+	mkdir -p work/ajimee-bench
+	wget -O $@.tmp https://raw.githubusercontent.com/azooKey/AJIMEE-Bench/$(AJIMEE_BENCH_COMMIT)/JWTD_v2/v1/evaluation_items.json
+	echo "$(AJIMEE_BENCH_SHA256)  $@.tmp" | sha256sum -c -
+	mv $@.tmp $@
+
+work/skk/SKK-JISYO.L:
+	mkdir -p work/skk
+	wget -O $@.tmp https://raw.githubusercontent.com/skk-dev/dict/$(SKK_DICT_COMMIT)/SKK-JISYO.L
+	echo "$(SKK_JISYO_L_SHA256)  $@.tmp" | sha256sum -c -
+	mv $@.tmp $@
+
+evaluate-ajimee: data/bigram.model data/SKK-JISYO.akaza work/ajimee-bench/evaluation_items.json work/skk/SKK-JISYO.L
+	akaza-data evaluate-ajimee \
+		--eucjp-dict=work/skk/SKK-JISYO.L \
+		--model-dir=data/ \
+		work/ajimee-bench/evaluation_items.json
+
+# -------------------------------------------------------------------------
 
 install:
 	install -m 0755 -d $(MODELDIR)
@@ -139,4 +171,4 @@ install:
 
 # -------------------------------------------------------------------------
 
-.PHONY: all install evaluate
+.PHONY: all install evaluate evaluate-ajimee

@@ -107,6 +107,50 @@ akaza-data evaluate \
   ...
 ```
 
+## AJIMEE-Bench による評価
+
+[AJIMEE-Bench](https://github.com/azooKey/AJIMEE-Bench) は、日本語 Wikipedia の文章から作られた 200 問のかな漢字変換ベンチマークである。他の IME も値を公開しているので、akaza の位置を知るのに使える。200 問のうち 100 問には左文脈が付いている。
+
+```bash
+make -C default-model evaluate-ajimee
+```
+
+ビルド済みのモデルを測るときは、コマンドを直接呼ぶ。`evaluation_items.json` は AJIMEE-Bench の `JWTD_v2/v1/` にある。
+
+```bash
+akaza-data evaluate-ajimee \
+  --eucjp-dict /path/to/SKK-JISYO.L \
+  --model-dir /usr/share/akaza/model/default \
+  /path/to/evaluation_items.json
+```
+
+### 問題データの扱い
+
+AJIMEE-Bench のコードと問題データは、ライセンスの都合で akaza のリポジトリに入れない（問題データは CC BY-SA 3.0）。`make` は実行時に `default-model/work/` へダウンロードする。このディレクトリは git の管理外である。評価の出力にも問題文が含まれるので、コミットしない。
+
+### 指標
+
+全体、左文脈のない問題、左文脈のある問題の 3 つに分けて出す。
+
+| 指標 | 説明 |
+|---|---|
+| **Acc@1** | 第 1 候補が、許容される正解のどれかと完全に一致した割合 |
+| **CER** | 編集距離の合計を、正解の文字数の合計で割ったもの。正解が複数ある問題では、最も近いものと比べる |
+| **CER（問題ごとの平均）** | 問題ごとに CER を求めて平均したもの。AJIMEE-Bench の `utils.py` にある `calculate_MinCER` の平均にあたる |
+| **k パスの上限** | k-best の上位 k 個（既定は 10）のどれかが正解になる割合。パスを並べ替えるだけで届く上限 |
+| **組み合わせの上限** | k-best の各パスで、文節ごとの候補（既定は上位 10 件）を選び直せば正解になる割合 |
+
+正解しなかった問題は、`[IN-PATHS]`（k-best のパスにある）、`[IN-COMBINATIONS]`（候補を選び直せば作れる）、`[BAD]`（どちらにもない）に分けて表示する。
+
+### 注意点
+
+- 読みはカタカナで与えられるので、ひらがなに直して渡す
+- 全角と半角の違いも誤りとして数える
+- 変換 API に左文脈を渡す手段がまだないので、左文脈のある問題でも読みだけを渡す
+- 指定した辞書が見つからないときは、エラーで止まる
+- 「組み合わせの上限」は、同じ条件でも実行ごとに 1 問ほど揺れることがある（v2026.1219.0 のモデルで 89.5% と 90.0%）。SKK 辞書の送りあり項目を展開するとき、読みが重なった候補の残り方が実行ごとに変わるためである
+
 ## 実装
 
-**実装**: `akaza-data/src/subcmd/evaluate.rs`
+- `akaza-data/src/subcmd/evaluate.rs`
+- `akaza-data/src/subcmd/evaluate_ajimee.rs`

@@ -50,6 +50,9 @@ model:
 evaluate:
 	$(MAKE) -C default-model evaluate
 
+evaluate-ajimee:
+	$(MAKE) -C default-model evaluate-ajimee
+
 corpus-stats:
 	$(MAKE) -C corpus-stats
 
@@ -83,6 +86,6 @@ docs-serve:
 	cd docs && mdbook serve --open
 
 .PHONY: all build dev dev-run dev-setup install install-model install-resources clean \
-	model evaluate corpus-stats \
+	model evaluate evaluate-ajimee corpus-stats \
 	docker-test-build docker-test docker-test-unit docker-test-integration docker-test-e2e docker-test-shell \
 	docs-build docs-serve
