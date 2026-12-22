@@ -1,5 +1,12 @@
 # Changelog
 
+## [v2026.1222.1](https://github.com/akaza-im/akaza/compare/v2026.1222.0...v2026.1222.1) - 2026-12-22
+
+- 更新後に ibus-akaza が起動できなくなる問題を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/615
+- 辞書キャッシュの完成を待たずに IBus へ登録する by @tokuhirom in https://github.com/akaza-im/akaza/pull/616
+- ibus 経由の変換を確かめる E2E テストを追加し、CI で動かす by @tokuhirom in https://github.com/akaza-im/akaza/pull/617
+- .deb を入れた環境で、ibus 経由の変換まで確かめる by @tokuhirom in https://github.com/akaza-im/akaza/pull/619
+
 ## [v2026.1222.0](https://github.com/akaza-im/akaza/compare/v2026.1219.0...v2026.1222.0) - 2026-12-22
 
 - fix: Home/Endキーで確定してからカーソル移動する by @kanalia7355 in https://github.com/akaza-im/akaza/pull/598
