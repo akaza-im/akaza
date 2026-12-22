@@ -366,10 +366,20 @@ impl Ari2Nasi {
         &self,
         src: &HashMap<String, Vec<String>>,
     ) -> anyhow::Result<HashMap<String, Vec<String>>> {
+        // 「まz」と「まj」のように、別の項目が同じ読み (まじ) に展開されることがあるので、候補を合わせる。
+        // HashMap の順のまま合わせると候補の順番が実行ごとに変わるので、先に並べ替えておく。
+        let mut entries: Vec<_> = src.iter().collect();
+        entries.sort();
+
         let mut retval: HashMap<String, Vec<String>> = HashMap::new();
-        for (kana, kanjis) in src.iter() {
-            for (kkk, vvv) in self.expand_okuri(kana, kanjis)? {
-                retval.insert(kkk, vvv);
+        for (kana, kanjis) in entries {
+            for (yomi, surfaces) in self.expand_okuri(kana, kanjis)? {
+                let merged = retval.entry(yomi).or_default();
+                for surface in surfaces {
+                    if !merged.contains(&surface) {
+                        merged.push(surface);
+                    }
+                }
             }
         }
         Ok(retval)
@@ -404,6 +414,26 @@ mod tests {
         let ari2nasi = Ari2Nasi::default();
         let got = ari2nasi.expand_okuri("いu", &["言".to_string()])?;
         assert_eq!(got, vec![("いう".to_string(), vec!["言う".to_string()])]);
+        Ok(())
+    }
+
+    /// 展開後の読みが重なる項目は、どちらの候補も残す
+    #[test]
+    fn test_ari2nasi_merges_same_yomi() -> anyhow::Result<()> {
+        let ari2nasi = Ari2Nasi::default();
+        let src = HashMap::from([
+            ("まz".to_string(), vec!["混".to_string(), "先".to_string()]),
+            ("まj".to_string(), vec!["混".to_string(), "交".to_string()]),
+        ]);
+        let expected = ["混じ", "交じ", "先じ"].map(String::from).to_vec();
+        // HashMap の順は作るたびに変わるので、繰り返して順番が変わらないことも確かめる
+        for _ in 0..20 {
+            let src: HashMap<_, _> = src.clone().into_iter().collect();
+            let got = ari2nasi.ari2nasi(&src)?;
+            assert_eq!(got["まじ"], expected);
+            // 片方の項目だけから作られる読みには影響しない
+            assert_eq!(got["まず"], ["混ず", "先ず"].map(String::from).to_vec());
+        }
         Ok(())
     }
 }
