@@ -134,7 +134,7 @@ data/SKK-JISYO.akaza: work/corpus-stats/_SUCCESS dict/SKK-JISYO.akaza training-c
 # -------------------------------------------------------------------------
 
 # corpus.4.txt は誤変換をおさめたものなので評価用には使わない
-evaluate: data/bigram.model
+evaluate: data/bigram.model work/skk/SKK-JISYO.L
 	CORPUS_STATS_VERSION=$(CORPUS_STATS_VERSION) scripts/run-evaluate.sh
 
 # -------------------------------------------------------------------------

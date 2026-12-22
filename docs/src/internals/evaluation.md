@@ -89,10 +89,12 @@ akaza-data evaluate \
   --corpus anthy-corpus/corpus.2.txt \
   --corpus anthy-corpus/corpus.3.txt \
   --corpus anthy-corpus/corpus.5.txt \
-  --eucjp-dict skk-dev-dict/SKK-JISYO.L \
+  --eucjp-dict work/skk/SKK-JISYO.L \
   --utf8-dict data/SKK-JISYO.akaza \
   --model-dir data/ -vv
 ```
+
+`make -C default-model evaluate` を使うと、SKK-JISYO.L のダウンロードから結果の保存までをまとめて行う。
 
 評価はマルチスレッドで並列実行される。
 
@@ -148,7 +150,6 @@ AJIMEE-Bench のコードと問題データは、ライセンスの都合で aka
 - 全角と半角の違いも誤りとして数える
 - 変換 API に左文脈を渡す手段がまだないので、左文脈のある問題でも読みだけを渡す
 - 指定した辞書が見つからないときは、エラーで止まる
-- 「組み合わせの上限」は、同じ条件でも実行ごとに 1 問ほど揺れることがある（v2026.1219.0 のモデルで 89.5% と 90.0%）。SKK 辞書の送りあり項目を展開するとき、読みが重なった候補の残り方が実行ごとに変わるためである
 
 ## 実装
 
