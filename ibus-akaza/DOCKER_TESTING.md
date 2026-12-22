@@ -57,7 +57,7 @@ cargo test --lib
 cargo test --test integration
 
 # E2E tests (ignored testsを含む)
-cargo test --test e2e -- --ignored --test-threads=1
+cargo test -p ibus-akaza --test e2e -- --ignored
 
 # 特定のテスト
 cargo test test_name

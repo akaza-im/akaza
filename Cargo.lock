@@ -1099,6 +1099,7 @@ dependencies = [
  "log",
  "regex",
  "serial_test",
+ "tempfile",
  "xdg",
 ]
 
