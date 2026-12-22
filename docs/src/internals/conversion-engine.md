@@ -211,7 +211,7 @@ SKK 形式の辞書ファイルは、そのままでは検索できない。起�
 
 索引は、読みごとに候補と、その単語 ID とユニグラムコストをまとめて持つ。1 回の検索で、読みの共通接頭辞、候補、コストのすべてが得られる。
 
-辞書やモデルのファイル、辞書の設定、akaza のバージョンのどれかが変わると、キャッシュを作り直す。作成中は一時的に数百 MB のメモリを使うため、子プロセスで行い、IME のプロセスにメモリが残らないようにしている。
+辞書やモデルのファイル、辞書の設定、akaza のバージョンのどれかが変わると、キャッシュを作り直す。作成中は一時的に数百 MB のメモリを使うため、子プロセスで行い、IME のプロセスにメモリが残らないようにしている。ibus-akaza は完成を待たずに IBus へ登録し、準備ができるまではキー入力をそのままアプリケーションに渡す（[ADR 0011](https://github.com/akaza-im/akaza/blob/main/docs/adr/0011-register-before-dict-cache.md)）。
 
 索引は手元で作るキャッシュで、配布物には含まれない。経緯は [ADR 0006](https://github.com/akaza-im/akaza/blob/main/docs/adr/0006-build-dict-cache-in-child-process.md) と [ADR 0007](https://github.com/akaza-im/akaza/blob/main/docs/adr/0007-merge-dictionary-and-unigram.md) を参照。
 

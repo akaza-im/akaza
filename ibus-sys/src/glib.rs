@@ -1,7 +1,15 @@
 unsafe extern "C" {
     // This method retain the object's reference count.n
     pub fn g_object_ref_sink(object: gpointer) -> gpointer;
+    pub fn g_object_ref(object: gpointer) -> gpointer;
+    pub fn g_object_unref(object: gpointer);
+
+    /// `interval` ミリ秒ごとに、メインループから `function` を呼ぶ。
+    /// `function` が 0 (FALSE) を返すと止まる。
+    pub fn g_timeout_add(interval: guint, function: GSourceFunc, data: gpointer) -> guint;
 }
+
+pub type GSourceFunc = unsafe extern "C" fn(user_data: gpointer) -> gboolean;
 
 pub type gchar = ::std::os::raw::c_char;
 pub type guint = ::std::os::raw::c_uint;

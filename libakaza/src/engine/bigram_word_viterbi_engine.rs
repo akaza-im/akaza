@@ -8,6 +8,7 @@ use anyhow::Result;
 use log::{error, info};
 
 use crate::config::{DictConfig, DictEncoding, DictType, DictUsage, EngineConfig};
+use crate::dict::cache_process::CacheProcess;
 use crate::dict::lexicon::Lexicon;
 use crate::dict::system_dicts::{DictSources, SystemDicts};
 use crate::engine::base::HenkanEngine;
@@ -156,8 +157,6 @@ impl BigramWordViterbiEngineBuilder {
         };
         info!("[startup] skip_bigram.model loaded in {:?}", t.elapsed());
 
-        let system_dict = Self::try_load(&model_name, "SKK-JISYO.akaza")?;
-
         let user_data = if let Some(d) = &self.user_data {
             d.clone()
         } else {
@@ -165,22 +164,7 @@ impl BigramWordViterbiEngineBuilder {
         };
 
         let t = std::time::Instant::now();
-        let dicts_for = |usage: DictUsage| -> Vec<DictConfig> {
-            let dicts = self.config.dicts.iter();
-            dicts.filter(|it| it.usage == usage).cloned().collect()
-        };
-        let mut normal = dicts_for(DictUsage::Normal);
-        normal.push(DictConfig {
-            path: system_dict,
-            dict_type: DictType::SKK,
-            encoding: DictEncoding::Utf8,
-            usage: DictUsage::Normal,
-        });
-        let sources = DictSources {
-            normal,
-            single_term: dicts_for(DictUsage::SingleTerm),
-            unigram_model,
-        };
+        let sources = self.dict_sources()?;
         let dicts = if self.config.dict_cache {
             SystemDicts::load(&sources)?
         } else {
@@ -220,6 +204,36 @@ impl BigramWordViterbiEngineBuilder {
             reranking_weights,
             skip_bigram_lm,
             convert_k: self.config.convert_k,
+        })
+    }
+
+    /// 辞書キャッシュが古ければ、子プロセスで作り直し始める。終わるのを待たない。
+    ///
+    /// 終わったあとに [`Self::build`] を呼ぶと、待たずに読み込める。待つ必要がなければ
+    /// `None` を返す。
+    pub fn start_cache_build(&self) -> Result<Option<CacheProcess>> {
+        if !self.config.dict_cache {
+            return Ok(None);
+        }
+        SystemDicts::start_cache_build(&self.dict_sources()?)
+    }
+
+    fn dict_sources(&self) -> Result<DictSources> {
+        let dicts_for = |usage: DictUsage| -> Vec<DictConfig> {
+            let dicts = self.config.dicts.iter();
+            dicts.filter(|it| it.usage == usage).cloned().collect()
+        };
+        let mut normal = dicts_for(DictUsage::Normal);
+        normal.push(DictConfig {
+            path: Self::try_load(&self.config.model, "SKK-JISYO.akaza")?,
+            dict_type: DictType::SKK,
+            encoding: DictEncoding::Utf8,
+            usage: DictUsage::Normal,
+        });
+        Ok(DictSources {
+            normal,
+            single_term: dicts_for(DictUsage::SingleTerm),
+            unigram_model: Self::try_load(&self.config.model, "unigram.model")?,
         })
     }
 

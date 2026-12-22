@@ -22,3 +22,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0008](0008-compact-ngram-blocks.md) | n-gram テーブルのブロックを Elias-Fano 符号と可変幅のスコアで詰める | Accepted |
 | [0009](0009-deb-packages.md) | .deb を本体とモデルの 2 つに分けてリリースに添付する | Accepted |
 | [0010](0010-migrate-yaml-paths-in-config.md) | 設定に残った romkan / keymap の `.yml` パスを読み込み時に `.json` へ読み替える | Accepted |
+| [0011](0011-register-before-dict-cache.md) | 辞書キャッシュの完成を待たずに IBus へ登録する | Accepted |
