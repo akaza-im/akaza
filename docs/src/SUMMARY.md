@@ -1,6 +1,7 @@
 # Summary
 
 [はじめに](introduction.md)
+[将来計画](roadmap.md)
 
 # ユーザーズマニュアル
 
@@ -25,6 +26,7 @@
     - [構造化パーセプトロン](internals/notes/structured-perceptron.md)
     - [learn-corpus 改善実験](internals/notes/learn-corpus-improvement.md)
     - [構造化パーセプトロン評価レポート](internals/notes/structured-perceptron-evaluation.md)
+    - [OSS 日本語 IME の動向調査 (2026-12)](internals/notes/oss-ime-trends-2026-12.md)
     - [前処理]()
       - [漢方薬の読み問題](internals/notes/preproc/kanpoyaku.md)
       - [MeCab 形態素解析](internals/notes/preproc/mecab.md)
