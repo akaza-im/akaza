@@ -1,5 +1,6 @@
 use std::fmt::{Debug, Formatter};
 use std::ops::Range;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -139,11 +140,17 @@ impl BigramWordViterbiEngineBuilder {
                 info!("Loaded skip-bigram model: {}", skip_bigram_path);
                 Some(Rc::new(lm))
             }
-            Err(_) => {
+            Err(_) if !Path::new(&skip_bigram_path).exists() => {
                 info!(
                     "Skip-bigram model not found (optional): {}",
                     skip_bigram_path
                 );
+                None
+            }
+            // なくても変換はできるので、精度が落ちることを知らせて続ける。
+            // ibus-akaza は既定で error だけを記録するので、warn では気づけない
+            Err(err) => {
+                error!("Cannot load skip-bigram model. Continue without it: {err:?}");
                 None
             }
         };
@@ -217,7 +224,7 @@ impl BigramWordViterbiEngineBuilder {
     }
 
     fn try_load(model_dir: &str, name: &str) -> Result<String> {
-        let path = std::path::Path::new(model_dir).join(name);
+        let path = Path::new(model_dir).join(name);
         Ok(path.to_string_lossy().to_string())
     }
 }
