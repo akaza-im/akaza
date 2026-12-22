@@ -16,6 +16,7 @@ use crate::subcmd::convert_skip_bigram_model::convert_skip_bigram_model;
 use crate::subcmd::dump_bigram_dict::dump_bigram_dict;
 use crate::subcmd::dump_unigram_dict::dump_unigram_dict;
 use crate::subcmd::evaluate::evaluate;
+use crate::subcmd::evaluate_ajimee::{EvaluateAjimeeOptions, evaluate_ajimee};
 use crate::subcmd::learn_corpus::learn_corpus;
 use crate::subcmd::make_dict::make_system_dict;
 use crate::subcmd::make_stats_system_bigram_lm::make_stats_system_bigram_lm;
@@ -72,6 +73,9 @@ enum Commands {
     Check(CheckArgs),
     #[clap(arg_required_else_help = true)]
     Evaluate(EvaluateArgs),
+
+    #[clap(arg_required_else_help = true)]
+    EvaluateAjimee(EvaluateAjimeeArgs),
 
     Bench(BenchArgs),
 
@@ -284,6 +288,40 @@ struct EvaluateArgs {
     single_token_unk_discount: f32,
 }
 
+/// AJIMEE-Bench で変換精度を評価する
+#[derive(Debug, clap::Args)]
+struct EvaluateAjimeeArgs {
+    /// AJIMEE-Bench の evaluation_items.json のパス
+    items: String,
+    #[arg(long)]
+    utf8_dict: Vec<String>,
+    #[arg(long)]
+    eucjp_dict: Vec<String>,
+    #[arg(long)]
+    model_dir: String,
+    /// 上限を調べるときに見る k-best のパス数
+    #[arg(short, long, default_value_t = 10)]
+    k_best: usize,
+    /// 組み合わせの上限を調べるときに見る、各文節の候補数
+    #[arg(short = 'n', long, default_value_t = 10)]
+    candidates: usize,
+    /// リランキング: 既知 bigram コストの重み
+    #[arg(long, default_value_t = 1.0)]
+    bigram_weight: f32,
+    /// リランキング: トークン長ペナルティの重み
+    #[arg(long, default_value_t = 2.0)]
+    length_weight: f32,
+    /// リランキング: 未知 bigram フォールバックコストの重み
+    #[arg(long, default_value_t = 1.0)]
+    unknown_bigram_weight: f32,
+    /// リランキング: skip-bigram コストの重み
+    #[arg(long, default_value_t = 0.2)]
+    skip_bigram_weight: f32,
+    /// リランキング: 1語候補の未知 bigram 割引率
+    #[arg(long, default_value_t = 0.5)]
+    single_token_unk_discount: f32,
+}
+
 /// インクリメンタル変換のベンチマーク
 #[derive(Debug, clap::Args)]
 struct BenchArgs {
@@ -447,6 +485,21 @@ fn main() -> anyhow::Result<()> {
                 single_token_unk_discount: opt.single_token_unk_discount,
             },
         ),
+        Commands::EvaluateAjimee(opt) => evaluate_ajimee(EvaluateAjimeeOptions {
+            items: &opt.items,
+            eucjp_dict: &opt.eucjp_dict,
+            utf8_dict: &opt.utf8_dict,
+            model_dir: opt.model_dir,
+            k_best: opt.k_best,
+            num_candidates: opt.candidates,
+            reranking_weights: ReRankingWeights {
+                bigram_weight: opt.bigram_weight,
+                length_weight: opt.length_weight,
+                unknown_bigram_weight: opt.unknown_bigram_weight,
+                skip_bigram_weight: opt.skip_bigram_weight,
+                single_token_unk_discount: opt.single_token_unk_discount,
+            },
+        }),
         Commands::Bench(opt) => bench(BenchOptions {
             corpus: &opt.corpus,
             eucjp_dict: &opt.eucjp_dict,

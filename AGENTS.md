@@ -197,9 +197,13 @@ make -C default-model
 # 評価
 make -C default-model evaluate
 
+# AJIMEE-Bench で評価 (問題データは実行時に work/ へダウンロードする)
+make -C default-model evaluate-ajimee
+
 # ルートからの convenience target
 make model
 make evaluate
+make evaluate-ajimee
 ```
 
 ### パイプライン
@@ -208,6 +212,10 @@ make evaluate
 2. **モデル訓練** — `learn-corpus` でコーパス補正適用 → `default-model/data/unigram.model`, `default-model/data/bigram.model`
 3. **システム辞書構築** — vocab + corpus + UniDic → `default-model/data/SKK-JISYO.akaza`
 4. **評価** — anthy-corpus テストセットで評価 (corpus.4.txt は除外)
+
+### AJIMEE-Bench の扱い
+
+AJIMEE-Bench のコード・問題データ・問題文を含む出力は、ライセンスの都合でリポジトリに入れないこと。テストやドキュメントにも問題文を引用しない。詳細は `docs/src/internals/evaluation.md` を参照。
 
 ### 評価スコア履歴
 
