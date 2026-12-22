@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic_file::replace_file;
 use crate::config::DictConfig;
-use crate::dict::cache_process;
+use crate::dict::cache_process::{self, CacheProcess};
 use crate::dict::lexicon::{self, Lexicon};
 use crate::dict::loader::load_dicts;
 use crate::lm::system_unigram_lm::MarisaSystemUnigramLM;
@@ -45,14 +45,16 @@ impl SystemDicts {
         if let Some(dicts) = Self::open_fresh_cache(sources)? {
             return Ok(dicts);
         }
-        match cache_process::build_cache(sources) {
-            Ok(true) => {
+        let built = cache_process::spawn(sources)
+            .and_then(|process| process.map(CacheProcess::wait).transpose());
+        match built {
+            Ok(Some(())) => {
                 if let Some(dicts) = Self::open_fresh_cache(sources)? {
                     return Ok(dicts);
                 }
                 warn!("Dictionary cache is still stale. Rebuilding in this process");
             }
-            Ok(false) => {}
+            Ok(None) => {}
             Err(err) => warn!("{err:?}. Rebuilding dictionary cache in this process"),
         }
         Self::build_cache(sources)?;
@@ -61,6 +63,17 @@ impl SystemDicts {
             // 作っている間に辞書ファイルが書き換わったとき。次の起動で作り直される
             None => Self::build_in_memory(sources),
         }
+    }
+
+    /// キャッシュが古ければ、子プロセスで作り直し始める。終わるのを待たない。
+    ///
+    /// 終わったあとに [`Self::load`] を呼ぶと、待たずに読み込める。キャッシュが最新のときと、
+    /// 子プロセスを使えないときは `None` を返す。
+    pub fn start_cache_build(sources: &DictSources) -> Result<Option<CacheProcess>> {
+        if Self::open_fresh_cache(sources)?.is_some() {
+            return Ok(None);
+        }
+        cache_process::spawn(sources)
     }
 
     /// キャッシュを使わず、メモリ上に構築する

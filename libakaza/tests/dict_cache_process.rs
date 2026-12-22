@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use libakaza::config::{DictConfig, DictEncoding, DictType, DictUsage};
-use libakaza::dict::cache_process;
+use libakaza::dict::cache_process::{self, CacheProcess};
 use libakaza::dict::system_dicts::{DictSources, SystemDicts};
 use libakaza::kana_kanji::base::KanaKanjiDict;
 use libakaza::kana_trie::base::KanaTrie;
@@ -110,10 +110,41 @@ fn main() {
         lm.find("凧/たこ")
     );
 
-    // 子プロセスが失敗したら、このプロセス内で作る
+    // 待たずに作り始め、終わったらそのまま読み込める
+    let sources = DictSources {
+        normal: vec![tako.clone()],
+        single_term: vec![ebi.clone()],
+        unigram_model: unigram.to_string(),
+    };
+    let wait = |mut process: CacheProcess| {
+        loop {
+            if let Some(result) = process.try_wait().transpose() {
+                break result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let process = SystemDicts::start_cache_build(&sources).unwrap();
+    wait(process.expect("cache is stale")).unwrap();
+    assert_eq!(children(), 4);
+    assert!(SystemDicts::start_cache_build(&sources).unwrap().is_none());
+    let dicts = load(&tako, &ebi);
+    assert_eq!(dicts.normal.get("たこ"), Some(vec!["凧".to_string()]));
+    assert_eq!(children(), 4);
+
+    // 子プロセスが失敗したら、待っている側に伝わる
     set_env(CHILD_FAIL_ENV, "1");
+    let sources = DictSources {
+        normal: vec![ebi.clone()],
+        ..sources
+    };
+    let process = SystemDicts::start_cache_build(&sources).unwrap();
+    assert!(wait(process.expect("cache is stale")).is_err());
+    assert_eq!(children(), 5);
+
+    // load() は、子プロセスが失敗したらこのプロセス内で作る
     let dicts = load(&ebi, &tako);
     assert_eq!(dicts.normal.get("えび"), Some(vec!["海老".to_string()]));
-    assert_eq!(children(), 4);
+    assert_eq!(children(), 6);
     println!("dict_cache_process: ok");
 }

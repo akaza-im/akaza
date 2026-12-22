@@ -3,23 +3,21 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 use std::{fs::OpenOptions, thread, time};
 
 use anyhow::Result;
 use clap::Parser;
 use log::{error, info, warn};
 
-use ibus_sys::core::ibus_main;
+use ibus_sys::core::{ibus_main, ibus_quit, to_gboolean};
 use ibus_sys::engine::IBusEngine;
-use ibus_sys::glib::{gchar, guint};
+use ibus_sys::glib::{g_timeout_add, gboolean, gchar, gpointer, guint};
 use libakaza::config::Config;
 use libakaza::dict::cache_process;
-use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngineBuilder;
 use libakaza::user_side_data::encryption_key::load_or_create_default_encryption_key;
 use libakaza::user_side_data::user_data::UserData;
 
-use ibus_akaza_lib::context::AkazaContext;
+use ibus_akaza_lib::engine_host::{EngineHost, Progress};
 use ibus_akaza_lib::wrapper_bindings::{ibus_akaza_init, ibus_akaza_set_callback};
 
 unsafe extern "C" fn process_key_event(
@@ -34,7 +32,7 @@ unsafe extern "C" fn process_key_event(
             error!("process_key_event: context is null");
             return false;
         }
-        let context_ref = &mut *(context as *mut AkazaContext);
+        let context_ref = &mut *(context as *mut EngineHost);
         context_ref.process_key_event(engine, keyval, keycode, modifiers)
     }
 }
@@ -51,8 +49,10 @@ unsafe extern "C" fn candidate_clicked(
             error!("candidate_clicked: context is null");
             return;
         }
-        let context_ref = &mut *(context as *mut AkazaContext);
-        context_ref.do_candidate_clicked(engine, index, button, state);
+        let context_ref = &mut *(context as *mut EngineHost);
+        if let Some(context) = context_ref.context() {
+            context.do_candidate_clicked(engine, index, button, state);
+        }
     }
 }
 
@@ -62,8 +62,8 @@ unsafe extern "C" fn focus_in(context: *mut c_void, engine: *mut IBusEngine) {
             error!("focus_in: context is null");
             return;
         }
-        let context_ref = &mut *(context as *mut AkazaContext);
-        context_ref.do_focus_in(engine);
+        let context_ref = &mut *(context as *mut EngineHost);
+        context_ref.focus_in(engine);
     }
 }
 
@@ -89,9 +89,22 @@ unsafe extern "C" fn property_activate(
             "property_activate callback fired: prop_name={:?}, prop_state={}",
             prop_name_str, prop_state
         );
-        let context_ref = &mut *(context as *mut AkazaContext);
-        context_ref.do_property_activate(engine, prop_name_str, prop_state);
+        let context_ref = &mut *(context as *mut EngineHost);
+        if let Some(context) = context_ref.context() {
+            context.do_property_activate(engine, prop_name_str, prop_state);
+        }
     }
+}
+
+/// 辞書キャッシュを作っている間、定期的に呼ばれる
+unsafe extern "C" fn poll_engine(context: gpointer) -> gboolean {
+    let host = unsafe { &mut *(context as *mut EngineHost) };
+    let progress = host.poll();
+    if progress == Progress::Failed {
+        // メインループを抜けて、run() からエラーを返す
+        unsafe { ibus_quit() };
+    }
+    to_gboolean(progress == Progress::Loading)
 }
 
 fn load_user_data(key: Option<&[u8]>) -> Arc<Mutex<UserData>> {
@@ -166,19 +179,12 @@ fn run(ibus: bool) -> Result<()> {
     };
 
     unsafe {
-        let sys_time = SystemTime::now();
         let user_data = load_user_data(encryption_key.as_deref());
-        let config = Config::load()?;
-        let akaza = BigramWordViterbiEngineBuilder::new(Config::load()?.engine)
-            .user_data(user_data.clone())
-            .build()?;
-        let mut ac = AkazaContext::new(akaza, config)?;
-        let new_sys_time = SystemTime::now();
-        let difference = new_sys_time.duration_since(sys_time)?;
-        info!(
-            "Initialized ibus-akaza engine in {} milliseconds.",
-            difference.as_millis()
-        );
+        // コールバックと run() の両方から触るので、参照ではなくポインタで持つ
+        let host = Box::into_raw(Box::new(EngineHost::start(
+            Config::load()?,
+            user_data.clone(),
+        )?));
 
         // ユーザー辞書をバックグラウンドで保存するスレッド。
         thread::Builder::new()
@@ -203,7 +209,7 @@ fn run(ibus: bool) -> Result<()> {
             })?;
 
         ibus_akaza_set_callback(
-            &mut ac as *mut _ as *mut c_void,
+            host as *mut c_void,
             process_key_event,
             candidate_clicked,
             focus_in,
@@ -212,14 +218,19 @@ fn run(ibus: bool) -> Result<()> {
 
         ibus_akaza_init(ibus);
 
+        if (*host).is_loading() {
+            g_timeout_add(100, poll_engine, host as gpointer);
+        }
+
         info!("Enter the ibus_main()");
 
         // run main loop
         ibus_main();
 
-        warn!("Should not reach here.");
+        // IBus との接続が切れたか、エンジンを読み込めなかったとき
+        // このあとコールバックが呼ばれることはない
+        Box::from_raw(host).into_result()
     }
-    Ok(())
 }
 
 struct FlushFile {
