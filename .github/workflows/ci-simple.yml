@@ -122,6 +122,10 @@ jobs:
     - name: Run integration tests
       run: cargo test --test integration
       timeout-minutes: 5
+    # 専用の ibus-daemon を起動して、キー入力から確定文字列までを確かめる
+    - name: Run E2E tests
+      run: cargo test -p ibus-akaza --test e2e -- --ignored
+      timeout-minutes: 5
     - name: Run all other tests
       run: cargo test --bins --tests
       timeout-minutes: 10

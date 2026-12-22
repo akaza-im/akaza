@@ -32,7 +32,7 @@ case "$1" in
         ;;
     "test-e2e")
         echo "==> Running E2E tests..."
-        cargo test --test e2e -- --ignored --test-threads=1
+        cargo test -p ibus-akaza --test e2e -- --ignored
         ;;
     "bash")
         echo "==> Starting bash shell..."

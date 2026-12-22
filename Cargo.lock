@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-conf"
-version = "2026.602.0"
+version = "2026.1222.0"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-data"
-version = "2026.602.0"
+version = "2026.1222.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-dict"
-version = "2026.602.0"
+version = "2026.1222.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "ibus-akaza"
-version = "2026.602.0"
+version = "2026.1222.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -1099,12 +1099,13 @@ dependencies = [
  "log",
  "regex",
  "serial_test",
+ "tempfile",
  "xdg",
 ]
 
 [[package]]
 name = "ibus-sys"
-version = "2026.602.0"
+version = "2026.1222.0"
 
 [[package]]
 name = "indexmap"
@@ -1238,7 +1239,7 @@ checksum = "70048d97b51d107a6cf295d42210d298f0eb7d37f0518b88c816a74b8ce15f41"
 
 [[package]]
 name = "libakaza"
-version = "2026.602.0"
+version = "2026.1222.0"
 dependencies = [
  "aes",
  "anyhow",

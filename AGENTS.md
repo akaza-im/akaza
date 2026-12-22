@@ -38,7 +38,7 @@ make docker-test-unit
 # Integration testsのみ
 make docker-test-integration
 
-# E2E testsのみ（将来拡張予定）
+# E2E testsのみ（ibus-daemon 経由の変換）
 make docker-test-e2e
 
 # デバッグ用シェル
@@ -132,10 +132,10 @@ cargo clippy --all-targets --all-features
    - `cargo test --test integration` で実行
 
 3. **E2E Tests**: 実際のIBusを使用したテスト
-   - 実際のXvfb + IBusが必要
-   - 低速（~60秒）
-   - `cargo test --test e2e -- --ignored --test-threads=1` で実行
-   - Docker環境推奨: `make docker-test-e2e`
+   - 本物の ibus-daemon を経由し、キー入力から確定文字列までを検証
+   - `ibus-daemon` と `dbus-daemon` が必要（X11 は不要）。専用のものを一時ディレクトリで起動するので、普段使っている IBus には影響しない
+   - 高速（数秒）。CI でも毎回実行される
+   - `cargo test -p ibus-akaza --test e2e -- --ignored` で実行
 
 #### テストが書きにくいコードについて
 
