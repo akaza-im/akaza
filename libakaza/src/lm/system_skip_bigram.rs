@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::fs::File;
-use std::io::{BufWriter, Read as _, Write as _};
+use std::io::{BufWriter, Write as _};
 
 use anyhow::{Result, bail};
 use half::f16;
@@ -11,6 +11,7 @@ use rsmarisa::{Agent, Keyset, Trie};
 
 use crate::lm::base::SystemSkipBigramLM;
 use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
+use crate::lm::score_file::Scores;
 
 /*
    trie key:
@@ -108,7 +109,7 @@ impl MarisaSystemSkipBigramLMBuilder {
         Ok(MarisaSystemSkipBigramLM {
             trie,
             default_skip_cost,
-            scores,
+            scores: Scores::Owned(scores),
             agent: RefCell::new(Agent::new()),
         })
     }
@@ -138,7 +139,7 @@ impl MarisaSystemSkipBigramLMBuilder {
 pub struct MarisaSystemSkipBigramLM {
     trie: Trie,
     default_skip_cost: f32,
-    scores: Vec<f16>,
+    scores: Scores,
     /// 検索用 Agent の再利用（毎回のアロケーションを避ける）
     agent: RefCell<Agent>,
 }
@@ -151,7 +152,7 @@ impl MarisaSystemSkipBigramLM {
     pub fn load(filename: &str) -> Result<MarisaSystemSkipBigramLM> {
         info!("Loading system-skip-bigram: {}", filename);
         let mut trie = Trie::new();
-        trie.load(filename)?;
+        trie.mmap(filename)?;
         let default_skip_cost = Self::read_default_skip_cost(&trie).unwrap_or_else(|_| {
             info!("No default skip cost in model, using fallback 10.0");
             10.0
@@ -160,7 +161,7 @@ impl MarisaSystemSkipBigramLM {
 
         // scores ファイルを読み込む
         let scores_path = format!("{filename}.scores");
-        let scores = Self::load_scores(&scores_path)?;
+        let scores = Scores::mmap(&scores_path)?;
         info!("Loaded {} score entries from {}", scores.len(), scores_path);
 
         Ok(MarisaSystemSkipBigramLM {
@@ -169,28 +170,6 @@ impl MarisaSystemSkipBigramLM {
             scores,
             agent: RefCell::new(Agent::new()),
         })
-    }
-
-    fn load_scores(path: &str) -> Result<Vec<f16>> {
-        // 旧実装は 2 バイトずつ read_exact + push する loop だった (system_bigram と同様)。
-        // skip_bigram は 30M entry あり、起動時間に大きく寄与していたため一括 read に変更。
-        let mut file = File::open(path)?;
-        let mut buf4 = [0u8; 4];
-        file.read_exact(&mut buf4)?;
-        let num_entries = u32::from_le_bytes(buf4) as usize;
-
-        let mut scores: Vec<f16> = vec![f16::ZERO; num_entries];
-        // SAFETY: f16 は `#[repr(transparent)]` over u16 の Copy 型なので任意ビット列が
-        // 有効。ファイルフォーマットは LE 2 バイト/entry で、x86_64 はリトルエンディアン
-        // のため、underlying バイト列にそのまま read_exact できる。
-        let bytes_len = num_entries * std::mem::size_of::<f16>();
-        if bytes_len > 0 {
-            let bytes: &mut [u8] = unsafe {
-                std::slice::from_raw_parts_mut(scores.as_mut_ptr() as *mut u8, bytes_len)
-            };
-            file.read_exact(bytes)?;
-        }
-        Ok(scores)
     }
 
     fn read_default_skip_cost(trie: &Trie) -> Result<f32> {

@@ -1251,6 +1251,7 @@ dependencies = [
  "jiff",
  "kelp",
  "log",
+ "memmap2",
  "rand 0.10.5",
  "regex",
  "rsmarisa",

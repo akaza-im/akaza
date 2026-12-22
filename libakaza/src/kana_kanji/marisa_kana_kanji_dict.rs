@@ -6,6 +6,7 @@ use rsmarisa::{Agent, Keyset, Trie};
 
 use crate::kana_kanji::base::KanaKanjiDict;
 use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
+use crate::trie_cache::save_trie_cache;
 
 pub struct MarisaKanaKanjiDict {
     trie: Trie,
@@ -23,7 +24,7 @@ impl MarisaKanaKanjiDict {
 
         let mut trie = Trie::new();
         trie.build(&mut keyset, 0);
-        trie.save(cache_path)?;
+        save_trie_cache(&trie, cache_path)?;
         Ok(MarisaKanaKanjiDict { trie })
     }
 
@@ -62,7 +63,7 @@ impl MarisaKanaKanjiDict {
 
     pub fn load(file_name: &str) -> anyhow::Result<MarisaKanaKanjiDict> {
         let mut trie = Trie::new();
-        trie.load(file_name)?;
+        trie.mmap(file_name)?;
         Ok(MarisaKanaKanjiDict { trie })
     }
 

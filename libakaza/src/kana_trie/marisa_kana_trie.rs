@@ -6,6 +6,7 @@ use log::info;
 use rsmarisa::{Agent, Keyset, Trie};
 
 use crate::kana_trie::base::KanaTrie;
+use crate::trie_cache::save_trie_cache;
 
 /// marisa-trie ベースの kana_trie（システム辞書向け read-only 実装）。
 ///
@@ -40,7 +41,7 @@ impl MarisaKanaTrie {
         }
         let mut trie = Trie::new();
         trie.build(&mut keyset, 0);
-        trie.save(path)?;
+        save_trie_cache(&trie, path)?;
         info!("Saved kana_trie cache: {}", path);
         Ok(MarisaKanaTrie {
             trie,
@@ -50,7 +51,7 @@ impl MarisaKanaTrie {
 
     pub fn load(path: &str) -> Result<MarisaKanaTrie> {
         let mut trie = Trie::new();
-        trie.load(path)?;
+        trie.mmap(path)?;
         Ok(MarisaKanaTrie {
             trie,
             agent: RefCell::new(Agent::new()),
