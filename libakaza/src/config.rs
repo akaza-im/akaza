@@ -9,7 +9,7 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 use std::fs::File;
 use std::io::{BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use log::{info, warn};
@@ -248,11 +248,32 @@ fn default_live_conversion() -> bool {
     false
 }
 
+/// romkan / keymap のファイルは YAML から JSON に移行した (#543)。
+/// 移行前に保存された設定が `.yml` を指しているとき、同じ場所に `.json` があればそちらを使う。
+/// なければ元のパスを返し、読み込み側でエラーにする。詳細は docs/adr/0010 を参照。
+fn migrate_yaml_path(path: String) -> String {
+    let is_yaml = Path::new(&path)
+        .extension()
+        .is_some_and(|ext| ext == "yml" || ext == "yaml");
+    if !is_yaml {
+        return path;
+    }
+    let json = Path::new(&path).with_extension("json");
+    if !json.is_file() {
+        return path;
+    }
+    let json = json.to_string_lossy().to_string();
+    warn!("{} is no longer supported. Use {} instead.", path, json);
+    json
+}
+
 impl Config {
     pub fn load_from_file(path: &str) -> Result<Self> {
         let file = File::open(path)?;
         let reader = BufReader::new(file);
-        let config: Config = serde_saphyr::from_reader(reader)?;
+        let mut config: Config = serde_saphyr::from_reader(reader)?;
+        config.romkan = migrate_yaml_path(config.romkan);
+        config.keymap = migrate_yaml_path(config.keymap);
         Ok(config)
     }
 
@@ -571,6 +592,34 @@ engine:
             config.engine.reranking_weights.single_token_unk_discount,
             0.5
         );
+    }
+
+    /// `.yml` を指す古い設定は、同じ場所に `.json` があるときだけ読み替えること。
+    #[test]
+    fn test_load_config_with_legacy_yaml_paths() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = |name: &str| dir.path().join(name).to_string_lossy().to_string();
+        std::fs::write(path("default.json"), "{}")?;
+
+        let load = |romkan: &str, keymap: &str| -> Result<Config> {
+            let yml = format!(
+                "romkan: {}\nkeymap: {}\nengine:\n  dicts: []\n  model: /x/model\n",
+                path(romkan),
+                path(keymap)
+            );
+            std::fs::write(path("config.yml"), yml)?;
+            Config::load_from_file(&path("config.yml"))
+        };
+
+        let config = load("default.yml", "default.yaml")?;
+        assert_eq!(config.romkan, path("default.json"));
+        assert_eq!(config.keymap, path("default.json"));
+
+        // 対応する .json がない自作テーブルと、もともと .json のものは変えない
+        let config = load("custom.yml", "default.json")?;
+        assert_eq!(config.romkan, path("custom.yml"));
+        assert_eq!(config.keymap, path("default.json"));
+        Ok(())
     }
 
     /// 設定ファイルが読めなかったときに使う空ドキュメントからデフォルト値が作れること。

@@ -1,6 +1,6 @@
 PREFIX ?= /usr
 DATADIR ?= $(PREFIX)/share
-MODEL_VERSION ?= v2026.218.0
+MODEL_VERSION ?= v2026.1222.0
 
 build:
 	cargo build --release -p ibus-akaza -p akaza-conf -p akaza-dict -p akaza-data
