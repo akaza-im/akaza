@@ -8,8 +8,11 @@ use std::path::Path;
 
 use libakaza::config::{DictConfig, DictEncoding, DictType, DictUsage};
 use libakaza::dict::cache_process;
-use libakaza::dict::system_dicts::SystemDicts;
+use libakaza::dict::system_dicts::{DictSources, SystemDicts};
 use libakaza::kana_kanji::base::KanaKanjiDict;
+use libakaza::kana_trie::base::KanaTrie;
+use libakaza::lm::base::SystemUnigramLM;
+use libakaza::lm::system_unigram_lm::{MarisaSystemUnigramLM, MarisaSystemUnigramLMBuilder};
 
 /// 子プロセスが起動するたびに 1 行追記するファイル
 const CHILD_LOG_ENV: &str = "TEST_CHILD_LOG";
@@ -49,16 +52,25 @@ fn main() {
     set_env(CHILD_LOG_ENV, &log);
     set_env("XDG_CACHE_HOME", dir.path().join("cache"));
 
-    let load = |normal: &DictConfig, single_term: &DictConfig| {
-        SystemDicts::load(
-            std::slice::from_ref(normal),
-            std::slice::from_ref(single_term),
-        )
-        .unwrap()
+    let unigram = dir.path().join("unigram.model");
+    let unigram = unigram.to_str().unwrap();
+    let write_model = |words: &[&str]| {
+        let mut builder = MarisaSystemUnigramLMBuilder::default();
+        for word in words {
+            builder.add(word, 1.0);
+        }
+        builder.set_total_words(1).set_unique_words(1);
+        builder.save(unigram).unwrap();
     };
-    let prefixes = |dicts: &SystemDicts, query: &str| {
-        let kana_trie = dicts.kana_trie.lock().unwrap();
-        kana_trie.common_prefix_search(query)
+    write_model(&["凧/たこ"]);
+
+    let load = |normal: &DictConfig, single_term: &DictConfig| {
+        SystemDicts::load(&DictSources {
+            normal: vec![normal.clone()],
+            single_term: vec![single_term.clone()],
+            unigram_model: unigram.to_string(),
+        })
+        .unwrap()
     };
 
     let tako = write_dict(&dir.path().join("tako"), "たこ /凧/");
@@ -79,19 +91,29 @@ fn main() {
     // 設定が変わったら、子プロセスで作り直す
     let dicts = load(&ika, &ebi);
     assert_eq!(dicts.normal.get("いか"), Some(vec!["烏賊".to_string()]));
-    assert_eq!(prefixes(&dicts, "いかだ"), vec!["いか"]);
+    assert_eq!(dicts.normal.common_prefix_search("いかだ"), vec!["いか"]);
     assert_eq!(children(), 1);
 
-    // 単漢字辞書だけが変わったときも、読みの索引まで作り直す
     let dicts = load(&ika, &tako);
     assert_eq!(dicts.single_term.get("たこ"), Some(vec!["凧".to_string()]));
-    assert_eq!(prefixes(&dicts, "たこやき"), vec!["たこ"]);
     assert_eq!(children(), 2);
+
+    // 辞書はそのままでも、モデルが変わったら単語 ID を引き直す。更新日時が古い場合も同じ
+    write_model(&["あ/あ", "凧/たこ"]);
+    let model_file = fs::File::options().write(true).open(unigram).unwrap();
+    model_file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    let dicts = load(&ika, &tako);
+    assert_eq!(children(), 3);
+    let lm = MarisaSystemUnigramLM::load(unigram).unwrap();
+    assert_eq!(
+        dicts.single_term.get_scored("たこ", &lm)[0].word_id_and_score,
+        lm.find("凧/たこ")
+    );
 
     // 子プロセスが失敗したら、このプロセス内で作る
     set_env(CHILD_FAIL_ENV, "1");
     let dicts = load(&ebi, &tako);
     assert_eq!(dicts.normal.get("えび"), Some(vec!["海老".to_string()]));
-    assert_eq!(children(), 3);
+    assert_eq!(children(), 4);
     println!("dict_cache_process: ok");
 }

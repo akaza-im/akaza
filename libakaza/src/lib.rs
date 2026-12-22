@@ -12,6 +12,7 @@ pub mod graph;
 pub mod kana_kanji;
 pub mod kana_trie;
 pub mod kansuji;
+mod katakana;
 pub mod keymap;
 pub mod lm;
 pub mod numeric_counter;

@@ -19,10 +19,10 @@ use ibus_sys::glib::guint;
 use ibus_sys::property::IBusPropState_PROP_STATE_CHECKED;
 use ibus_sys::text::StringExt;
 use libakaza::config::{Config, SpaceStyle};
+use libakaza::dict::lexicon::Lexicon;
 use libakaza::engine::base::HenkanEngine;
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngine;
 use libakaza::graph::candidate::Candidate;
-use libakaza::kana_kanji::marisa_kana_kanji_dict::MarisaKanaKanjiDict;
 use libakaza::keymap::Keymap;
 use libakaza::lm::system_bigram::MarisaSystemBigramLM;
 use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLM;
@@ -54,11 +54,7 @@ pub struct AkazaContext {
 impl AkazaContext {
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn new(
-        engine: BigramWordViterbiEngine<
-            MarisaSystemUnigramLM,
-            MarisaSystemBigramLM,
-            MarisaKanaKanjiDict,
-        >,
+        engine: BigramWordViterbiEngine<MarisaSystemUnigramLM, MarisaSystemBigramLM, Lexicon>,
         config: Config,
     ) -> Result<Self> {
         let input_mode = INPUT_MODE_HIRAGANA;

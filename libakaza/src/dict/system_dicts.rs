@@ -1,40 +1,53 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use log::{info, warn};
+use serde::{Deserialize, Serialize};
 
+use crate::atomic_file::replace_file;
 use crate::config::DictConfig;
 use crate::dict::cache_process;
-use crate::dict::loader::{cache_path, load_dicts, load_dicts_with_cache, open_fresh_cache};
-use crate::kana_kanji::marisa_kana_kanji_dict::MarisaKanaKanjiDict;
-use crate::kana_trie::base::KanaTrie;
-use crate::kana_trie::cedarwood_kana_trie::CedarwoodKanaTrie;
-use crate::kana_trie::marisa_kana_trie::MarisaKanaTrie;
+use crate::dict::lexicon::{self, Lexicon};
+use crate::dict::loader::load_dicts;
+use crate::lm::system_unigram_lm::MarisaSystemUnigramLM;
+use crate::xdg_dirs::BaseDirectories;
 
-const NORMAL_CACHE: &str = "kana_kanji_cache.marisa";
-const SINGLE_TERM_CACHE: &str = "single_term_cache.marisa";
-const KANA_TRIE_CACHE: &str = "kana_trie_cache.marisa";
+const NORMAL_CACHE: &str = "lexicon.cache";
+const SINGLE_TERM_CACHE: &str = "single_term_lexicon.cache";
+/// 以前のバージョンが作っていたキャッシュ。使わなくなったので、見つけたら消す。
+const OBSOLETE_CACHES: [&str; 3] = [
+    "kana_kanji_cache.marisa",
+    "single_term_cache.marisa",
+    "kana_trie_cache.marisa",
+];
+
+/// システム辞書の作成元
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DictSources {
+    pub normal: Vec<DictConfig>,
+    /// 変換範囲の全体と一致するときだけ使う辞書
+    pub single_term: Vec<DictConfig>,
+    /// 候補のコストを引く unigram モデルのパス
+    pub unigram_model: String,
+}
 
 /// 変換エンジンが使うシステム辞書一式
 pub struct SystemDicts {
-    pub normal: MarisaKanaKanjiDict,
-    pub single_term: MarisaKanaKanjiDict,
-    /// `normal` と `single_term` の読みの共通接頭辞探索に使う
-    pub kana_trie: Arc<Mutex<dyn KanaTrie>>,
+    pub normal: Lexicon,
+    pub single_term: Lexicon,
 }
 
 impl SystemDicts {
     /// キャッシュから読み込む。キャッシュが古ければ、先に作り直す。
     ///
     /// 作り直しは子プロセスで行う。子プロセスを使えないときは、このプロセス内で行う。
-    pub fn load(normal: &[DictConfig], single_term: &[DictConfig]) -> Result<Self> {
-        if let Some(dicts) = Self::open_fresh_cache(normal, single_term)? {
+    pub fn load(sources: &DictSources) -> Result<Self> {
+        if let Some(dicts) = Self::open_fresh_cache(sources)? {
             return Ok(dicts);
         }
-        match cache_process::build_cache(normal, single_term) {
+        match cache_process::build_cache(sources) {
             Ok(true) => {
-                if let Some(dicts) = Self::open_fresh_cache(normal, single_term)? {
+                if let Some(dicts) = Self::open_fresh_cache(sources)? {
                     return Ok(dicts);
                 }
                 warn!("Dictionary cache is still stale. Rebuilding in this process");
@@ -42,82 +55,108 @@ impl SystemDicts {
             Ok(false) => {}
             Err(err) => warn!("{err:?}. Rebuilding dictionary cache in this process"),
         }
-        Self::load_or_build_cache(normal, single_term)
+        Self::build_cache(sources)?;
+        match Self::open_fresh_cache(sources)? {
+            Some(dicts) => Ok(dicts),
+            // 作っている間に辞書ファイルが書き換わったとき。次の起動で作り直される
+            None => Self::build_in_memory(sources),
+        }
     }
 
     /// キャッシュを使わず、メモリ上に構築する
-    pub fn build_in_memory(normal: &[DictConfig], single_term: &[DictConfig]) -> Result<Self> {
-        let normal = MarisaKanaKanjiDict::build(load_dicts(normal)?)?;
-        let single_term = MarisaKanaKanjiDict::build(load_dicts(single_term)?)?;
-        let mut kana_trie = CedarwoodKanaTrie::default();
-        for yomi in normal.yomis().iter().chain(&single_term.yomis()) {
-            kana_trie.update(yomi);
-        }
+    pub fn build_in_memory(sources: &DictSources) -> Result<Self> {
+        let build = |dicts| Lexicon::from_bytes(build_lexicon(dicts, &sources.unigram_model)?);
         Ok(Self {
-            normal,
-            single_term,
-            kana_trie: Arc::new(Mutex::new(kana_trie)),
+            normal: build(&sources.normal)?,
+            single_term: build(&sources.single_term)?,
         })
     }
 
     /// すべてのキャッシュが最新なら読み込む。1 つでも古ければ `None`
-    fn open_fresh_cache(normal: &[DictConfig], single_term: &[DictConfig]) -> Result<Option<Self>> {
-        let Some(normal) = open_fresh_cache(normal, NORMAL_CACHE)? else {
+    fn open_fresh_cache(sources: &DictSources) -> Result<Option<Self>> {
+        let open = |dicts, name| open_if_fresh(dicts, &sources.unigram_model, name);
+        let Some(normal) = open(&sources.normal, NORMAL_CACHE)? else {
             return Ok(None);
         };
-        let Some(single_term) = open_fresh_cache(single_term, SINGLE_TERM_CACHE)? else {
-            return Ok(None);
-        };
-        let Some(kana_trie) = Self::open_fresh_kana_trie()? else {
+        let Some(single_term) = open(&sources.single_term, SINGLE_TERM_CACHE)? else {
             return Ok(None);
         };
         Ok(Some(Self {
             normal,
             single_term,
-            kana_trie: Arc::new(Mutex::new(kana_trie)),
         }))
     }
 
-    /// 古いキャッシュを、このプロセス内で作り直して読み込む
-    pub(crate) fn load_or_build_cache(
-        normal: &[DictConfig],
-        single_term: &[DictConfig],
-    ) -> Result<Self> {
-        let normal = load_dicts_with_cache(normal, NORMAL_CACHE)?;
-        let single_term = load_dicts_with_cache(single_term, SINGLE_TERM_CACHE)?;
-        let kana_trie = match Self::open_fresh_kana_trie()? {
-            Some(kana_trie) => kana_trie,
-            None => {
-                let mut yomis = normal.yomis();
-                yomis.extend(single_term.yomis());
-                MarisaKanaTrie::build_and_save(yomis, &cache_path(KANA_TRIE_CACHE)?)?
+    /// 古いキャッシュを、このプロセス内で作り直す
+    pub(crate) fn build_cache(sources: &DictSources) -> Result<()> {
+        for (dicts, name) in [
+            (&sources.normal, NORMAL_CACHE),
+            (&sources.single_term, SINGLE_TERM_CACHE),
+        ] {
+            if open_if_fresh(dicts, &sources.unigram_model, name)?.is_none() {
+                let bytes = build_lexicon(dicts, &sources.unigram_model)?;
+                replace_file(&cache_path(name)?, |path| std::fs::write(path, bytes))?;
             }
-        };
-        Ok(Self {
-            normal,
-            single_term,
-            kana_trie: Arc::new(Mutex::new(kana_trie)),
-        })
+        }
+        for name in OBSOLETE_CACHES {
+            let _ = std::fs::remove_file(cache_path(name)?);
+        }
+        Ok(())
     }
+}
 
-    /// kana_trie は辞書の読みだけで決まるので、どちらの辞書キャッシュよりも新しければ最新とみなす
-    fn open_fresh_kana_trie() -> Result<Option<MarisaKanaTrie>> {
-        let path = cache_path(KANA_TRIE_CACHE)?;
-        let mtime = |path: &str| Path::new(path).metadata().and_then(|m| m.modified()).ok();
-        let Some(kana_trie_mtime) = mtime(&path) else {
+fn open_if_fresh(
+    dicts: &[DictConfig],
+    unigram_model: &str,
+    cache_name: &str,
+) -> Result<Option<Lexicon>> {
+    let path = cache_path(cache_name)?;
+    let lexicon = match Lexicon::open(&path) {
+        Ok(lexicon) => lexicon,
+        Err(err) => {
+            info!("Cannot use dictionary cache: {err:?}");
             return Ok(None);
-        };
-        for dict_cache in [NORMAL_CACHE, SINGLE_TERM_CACHE] {
-            if mtime(&cache_path(dict_cache)?).is_none_or(|it| kana_trie_mtime < it) {
-                return Ok(None);
-            }
         }
-        match MarisaKanaTrie::load(&path) {
-            Ok(kana_trie) => Ok(Some(kana_trie)),
-            Err(err) => {
-                info!("Cannot load {path}: {err}");
-                Ok(None)
-            }
-        }
+    };
+    if lexicon.source_key() != source_key(dicts, unigram_model)?.as_bytes() {
+        info!("Dictionaries or models were modified. {path} is stale");
+        return Ok(None);
     }
+    Ok(Some(lexicon))
+}
+
+fn build_lexicon(dicts: &[DictConfig], unigram_model: &str) -> Result<Vec<u8>> {
+    // 読み込んでいる間にファイルが変わったら次回作り直せるように、先に取得する
+    let source_key = source_key(dicts, unigram_model)?;
+    let lm = MarisaSystemUnigramLM::load(unigram_model)?;
+    lexicon::build(load_dicts(dicts)?, &lm, &source_key)
+}
+
+/// キャッシュの作成元を表す文字列。これが一致する間だけ、キャッシュを使い続ける。
+///
+/// 更新日時の新旧は比べない。パッケージで配布されるファイルの更新日時は作成時のものなので、
+/// 更新してもキャッシュより古いことがある。モデルと食い違うキャッシュを使うと、単語 ID がずれて
+/// 変換結果が壊れる。
+fn source_key(dicts: &[DictConfig], unigram_model: &str) -> Result<String> {
+    // 数字の正規化などのロジックも結果に影響するので、バージョンも含める
+    let mut key = format!("{}\n", env!("CARGO_PKG_VERSION"));
+    key.push_str(&serde_saphyr::to_string(&dicts)?);
+    let paths = dicts.iter().map(|dict| dict.path.as_str());
+    for path in paths.chain([unigram_model]) {
+        let stat = std::fs::metadata(path).ok().map(|metadata| {
+            let mtime = metadata.modified().unwrap_or(UNIX_EPOCH);
+            let mtime = mtime.duration_since(UNIX_EPOCH).unwrap_or_default();
+            (metadata.len(), mtime.as_nanos())
+        });
+        key.push_str(&format!("\n{path}: {stat:?}"));
+    }
+    Ok(key)
+}
+
+/// `~/.cache/akaza/<name>` を返す。キャッシュディレクトリがなければ作る。
+fn cache_path(name: &str) -> Result<String> {
+    let base_dirs = BaseDirectories::with_prefix("akaza")
+        .context("Cannot find xdg directory with 'akaza' prefix")?;
+    base_dirs.create_cache_directory("")?;
+    Ok(base_dirs.get_cache_file(name).to_string_lossy().to_string())
 }

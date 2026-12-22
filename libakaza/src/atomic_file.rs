@@ -1,7 +1,6 @@
 use std::io;
 
 use anyhow::{Context, Result};
-use rsmarisa::Trie;
 
 /// `write` で別名のファイルに書き出してから、rename で `path` を置き換える。
 ///
@@ -17,48 +16,26 @@ pub(crate) fn replace_file(path: &str, write: impl FnOnce(&str) -> io::Result<()
     result.with_context(|| format!("Cannot write {path}"))
 }
 
-/// trie をキャッシュファイルとして保存する。
-pub(crate) fn save_trie_cache(trie: &Trie, path: &str) -> Result<()> {
-    replace_file(path, |tmp_path| trie.save(tmp_path))
-}
-
 #[cfg(test)]
 mod tests {
-    use rsmarisa::{Agent, Keyset};
+    use memmap2::Mmap;
 
     use super::*;
 
-    fn build(key: &str) -> Trie {
-        let mut keyset = Keyset::new();
-        keyset.push_back_str(key).unwrap();
-        let mut trie = Trie::new();
-        trie.build(&mut keyset, 0);
-        trie
-    }
-
-    fn contains(trie: &Trie, key: &str) -> bool {
-        let mut agent = Agent::new();
-        agent.set_query_str(key);
-        trie.lookup(&mut agent)
-    }
-
-    /// mmap 中のキャッシュを作り直しても、読み込み済みの trie は壊れない
+    /// 使用中のファイルを置き換えても、mmap している側の内容は変わらない
     #[test]
-    fn replacing_cache_keeps_mapped_trie_valid() -> Result<()> {
+    fn replacing_file_keeps_mapping_valid() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("cache.marisa");
+        let path = dir.path().join("cache");
         let path = path.to_str().unwrap();
 
-        save_trie_cache(&build("old"), path)?;
-        let mut mapped = Trie::new();
-        mapped.mmap(path)?;
+        replace_file(path, |tmp| std::fs::write(tmp, "old content"))?;
+        // SAFETY: 置き換えは rename で行うので、map したファイルは変わらない
+        let mapped = unsafe { Mmap::map(&std::fs::File::open(path)?) }?;
 
-        save_trie_cache(&build("new"), path)?;
-        assert!(contains(&mapped, "old"));
-
-        let mut reloaded = Trie::new();
-        reloaded.mmap(path)?;
-        assert!(contains(&reloaded, "new"));
+        replace_file(path, |tmp| std::fs::write(tmp, "new"))?;
+        assert_eq!(&mapped[..], b"old content");
+        assert_eq!(std::fs::read(path)?, b"new");
 
         // 一時ファイルが残っていないこと
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);

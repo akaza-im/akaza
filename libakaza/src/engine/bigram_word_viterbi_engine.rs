@@ -7,7 +7,8 @@ use anyhow::Result;
 use log::{error, info};
 
 use crate::config::{DictConfig, DictEncoding, DictType, DictUsage, EngineConfig};
-use crate::dict::system_dicts::SystemDicts;
+use crate::dict::lexicon::Lexicon;
+use crate::dict::system_dicts::{DictSources, SystemDicts};
 use crate::engine::base::HenkanEngine;
 use crate::graph::candidate::Candidate;
 use crate::graph::graph_builder::GraphBuilder;
@@ -16,7 +17,6 @@ use crate::graph::lattice_graph::LatticeGraph;
 use crate::graph::reranking::ReRankingWeights;
 use crate::graph::segmenter::Segmenter;
 use crate::kana_kanji::base::KanaKanjiDict;
-use crate::kana_kanji::marisa_kana_kanji_dict::MarisaKanaKanjiDict;
 use crate::lm::base::{SystemBigramLM, SystemSkipBigramLM, SystemUnigramLM};
 use crate::lm::system_bigram::MarisaSystemBigramLM;
 use crate::lm::system_skip_bigram::MarisaSystemSkipBigramLM;
@@ -119,14 +119,12 @@ impl BigramWordViterbiEngineBuilder {
 
     pub fn build(
         &self,
-    ) -> Result<
-        BigramWordViterbiEngine<MarisaSystemUnigramLM, MarisaSystemBigramLM, MarisaKanaKanjiDict>,
-    > {
+    ) -> Result<BigramWordViterbiEngine<MarisaSystemUnigramLM, MarisaSystemBigramLM, Lexicon>> {
         let model_name = self.config.model.clone();
 
         let t = std::time::Instant::now();
-        let system_unigram_lm =
-            MarisaSystemUnigramLM::load(Self::try_load(&model_name, "unigram.model")?.as_str())?;
+        let unigram_model = Self::try_load(&model_name, "unigram.model")?;
+        let system_unigram_lm = MarisaSystemUnigramLM::load(&unigram_model)?;
         info!("[startup] unigram.model loaded in {:?}", t.elapsed());
 
         let t = std::time::Instant::now();
@@ -171,30 +169,32 @@ impl BigramWordViterbiEngineBuilder {
             encoding: DictEncoding::Utf8,
             usage: DictUsage::Normal,
         });
-        let single_term = dicts_for(DictUsage::SingleTerm);
+        let sources = DictSources {
+            normal,
+            single_term: dicts_for(DictUsage::SingleTerm),
+            unigram_model,
+        };
         let dicts = if self.config.dict_cache {
-            SystemDicts::load(&normal, &single_term)?
+            SystemDicts::load(&sources)?
         } else {
-            SystemDicts::build_in_memory(&normal, &single_term)?
+            SystemDicts::build_in_memory(&sources)?
         };
         info!("[startup] dictionaries ready in {:?}", t.elapsed());
 
         let segmenter = Segmenter::new(vec![
-            dicts.kana_trie,
+            Arc::new(Mutex::new(dicts.normal.clone())),
+            Arc::new(Mutex::new(dicts.single_term.clone())),
             user_data.lock().unwrap().kana_trie.clone(),
         ]);
 
-        let graph_builder: GraphBuilder<
-            MarisaSystemUnigramLM,
-            MarisaSystemBigramLM,
-            MarisaKanaKanjiDict,
-        > = GraphBuilder::new(
-            dicts.normal,
-            dicts.single_term,
-            user_data.clone(),
-            Rc::new(system_unigram_lm),
-            Rc::new(system_bigram_lm),
-        );
+        let graph_builder: GraphBuilder<MarisaSystemUnigramLM, MarisaSystemBigramLM, Lexicon> =
+            GraphBuilder::new(
+                dicts.normal,
+                dicts.single_term,
+                user_data.clone(),
+                Rc::new(system_unigram_lm),
+                Rc::new(system_bigram_lm),
+            );
 
         let reranking_weights = self.config.reranking_weights.clone();
 
