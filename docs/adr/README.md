@@ -20,3 +20,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0006](0006-build-dict-cache-in-child-process.md) | 辞書キャッシュを子プロセスで作る | Accepted |
 | [0007](0007-merge-dictionary-and-unigram.md) | システム辞書の索引に unigram のコストをまとめる | Accepted |
 | [0008](0008-compact-ngram-blocks.md) | n-gram テーブルのブロックを Elias-Fano 符号と可変幅のスコアで詰める | Accepted |
+| [0009](0009-deb-packages.md) | .deb を本体とモデルの 2 つに分けてリリースに添付する | Accepted |

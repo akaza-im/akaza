@@ -29,3 +29,14 @@ corpus-stats/work/
 corpus-stats/dist/
 corpus-stats/dist-full/
 corpus-stats/*.tar.gz
+
+# .deb の生成物 (scripts/build-deb.sh)
+debian/changelog
+debian/files
+debian/*.substvars
+debian/*.debhelper
+debian/*.debhelper.log
+debian/debhelper-build-stamp
+debian/.debhelper/
+debian/ibus-akaza/
+debian/akaza-default-model/
