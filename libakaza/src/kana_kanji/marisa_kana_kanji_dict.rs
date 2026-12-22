@@ -4,9 +4,9 @@ use log::trace;
 
 use rsmarisa::{Agent, Keyset, Trie};
 
+use crate::atomic_file::save_trie_cache;
 use crate::kana_kanji::base::KanaKanjiDict;
 use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
-use crate::trie_cache::save_trie_cache;
 
 pub struct MarisaKanaKanjiDict {
     trie: Trie,

@@ -1,176 +1,80 @@
-use std::cell::RefCell;
-use std::fs::File;
-use std::io::{BufWriter, Write as _};
-
+use anyhow::{Context, Result};
+use log::info;
 use rustc_hash::FxHashMap;
 
-use anyhow::{Result, bail};
-use half::f16;
-use log::{info, warn};
-
-use rsmarisa::{Agent, Keyset, Trie};
-
 use crate::lm::base::SystemBigramLM;
-use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
-use crate::lm::score_file::Scores;
+use crate::lm::model_metadata::ModelMetadata;
+use crate::lm::pair_costs::{PairCosts, PairCostsBuilder};
 
-/*
-   trie key:
-   {word1 ID}    # 3 bytes
-   {word2 ID}    # 3 bytes
-
-   scores file (separate):
-   [4B] num_entries (u32 LE)
-   [2B × num_entries] f16 scores (LE)
-*/
-
-const DEFAULT_COST_KEY: &str = "__DEFAULT_EDGE_COST__";
+/// 旧形式の trie でデフォルトコストを格納しているキー
+const LEGACY_DEFAULT_COST_KEY: &str = "__DEFAULT_EDGE_COST__";
 
 /**
  * bigram 言語モデル。
  * unigram の生成のときに得られた単語IDを利用することで、圧縮している。
+ * ファイル形式は `ngram_table` を参照。
  */
+#[derive(Default)]
 pub struct MarisaSystemBigramLMBuilder {
-    keyset: Keyset,
-    metadata: ModelMetadata,
-    entries: Vec<(i32, i32, f32)>,
-}
-
-impl Default for MarisaSystemBigramLMBuilder {
-    fn default() -> Self {
-        Self {
-            keyset: Keyset::new(),
-            metadata: ModelMetadata::default(),
-            entries: Vec::new(),
-        }
-    }
+    costs: PairCostsBuilder,
 }
 
 impl MarisaSystemBigramLMBuilder {
     pub fn add(&mut self, word_id1: i32, word_id2: i32, score: f32) {
-        let id1_bytes = word_id1.to_le_bytes();
-        let id2_bytes = word_id2.to_le_bytes();
-
-        assert_eq!(id1_bytes[3], 0);
-        assert_eq!(id2_bytes[3], 0);
-
-        let key: [u8; 6] = [
-            id1_bytes[0],
-            id1_bytes[1],
-            id1_bytes[2],
-            id2_bytes[0],
-            id2_bytes[1],
-            id2_bytes[2],
-        ];
-        self.keyset.push_back_bytes(&key, 1.0).unwrap();
-        self.entries.push((word_id1, word_id2, score));
+        self.costs.add(word_id1, word_id2, score);
     }
 
     pub fn set_default_edge_cost(&mut self, score: f32) -> &mut Self {
-        let key = format!("{DEFAULT_COST_KEY}\t{score}");
-        self.keyset.push_back_str(&key).unwrap();
+        self.costs.default_cost = Some(score);
         self
     }
 
     pub fn set_metadata(&mut self, metadata: ModelMetadata) -> &mut Self {
-        self.metadata = metadata;
+        self.costs.metadata = metadata;
         self
     }
 
-    fn build_scores(trie: &Trie, entries: &[(i32, i32, f32)]) -> Vec<f16> {
-        // エントリの (id1, id2) → score マップを構築
-        let mut entry_map: FxHashMap<(i32, i32), f32> = FxHashMap::default();
-        for &(id1, id2, score) in entries {
-            entry_map.insert((id1, id2), score);
-        }
-
-        // trie の全キーを走査して key_id 順に scores を構築
-        let num_keys = trie.num_keys();
-        let mut scores = vec![f16::ZERO; num_keys];
-
-        let mut agent = Agent::new();
-        agent.set_query_str("");
-        while trie.predictive_search(&mut agent) {
-            let key_bytes = agent.key().as_bytes();
-            let key_id = agent.key().id();
-            if key_bytes.len() == 6 {
-                let word_id1 = i32::from_le_bytes([key_bytes[0], key_bytes[1], key_bytes[2], 0]);
-                let word_id2 = i32::from_le_bytes([key_bytes[3], key_bytes[4], key_bytes[5], 0]);
-                if let Some(&score) = entry_map.get(&(word_id1, word_id2)) {
-                    scores[key_id] = f16::from_f32(score);
-                }
-            }
-        }
-
-        scores
+    fn default_edge_cost(&self) -> Result<f32> {
+        self.costs
+            .default_cost
+            .context("default edge cost is not set")
     }
 
     pub fn build(&mut self) -> Result<MarisaSystemBigramLM> {
-        add_metadata_to_keyset(&mut self.keyset, &self.metadata);
-        let mut trie = Trie::new();
-        trie.build(&mut self.keyset, 0);
-        let default_edge_cost = MarisaSystemBigramLM::read_default_edge_cost(&trie)?;
-        let scores = Self::build_scores(&trie, &self.entries);
+        let default_edge_cost = self.default_edge_cost()?;
         Ok(MarisaSystemBigramLM {
-            trie,
+            costs: self.costs.build(default_edge_cost)?,
             default_edge_cost,
-            scores: Scores::Owned(scores),
-            agent: RefCell::new(Agent::new()),
         })
     }
 
     pub fn save(&mut self, ofname: &str) -> Result<()> {
-        add_metadata_to_keyset(&mut self.keyset, &self.metadata);
-        let mut trie = Trie::new();
-        trie.build(&mut self.keyset, 0);
-        trie.save(ofname)?;
-
-        // scores ファイルを書き出す
-        let scores = Self::build_scores(&trie, &self.entries);
-        let scores_path = format!("{ofname}.scores");
-        let mut writer = BufWriter::new(File::create(&scores_path)?);
-        let num_entries = scores.len() as u32;
-        writer.write_all(&num_entries.to_le_bytes())?;
-        for s in &scores {
-            writer.write_all(&s.to_le_bytes())?;
-        }
-        writer.flush()?;
-        info!("Saved {} score entries to {}", num_entries, scores_path);
-
-        Ok(())
+        self.costs.save(self.default_edge_cost()?, ofname)
     }
 }
 
 pub struct MarisaSystemBigramLM {
-    trie: Trie,
+    costs: PairCosts,
     default_edge_cost: f32,
-    scores: Scores,
-    /// 検索用 Agent の再利用（毎回のアロケーションを避ける）
-    agent: RefCell<Agent>,
 }
 
 impl MarisaSystemBigramLM {
     pub fn load(filename: &str) -> Result<MarisaSystemBigramLM> {
         info!("Loading system-bigram: {}", filename);
-        let mut trie = Trie::new();
-        trie.mmap(filename)?;
-        let default_edge_cost = Self::read_default_edge_cost(&trie)?;
-
-        // scores ファイルを読み込む
-        let scores_path = format!("{filename}.scores");
-        let scores = Scores::mmap(&scores_path)?;
-        info!("Loaded {} score entries from {}", scores.len(), scores_path);
+        let costs = PairCosts::open(filename)?;
+        let default_edge_cost = costs
+            .default_cost(LEGACY_DEFAULT_COST_KEY)
+            .context("Cannot read default cost from bigram model")?;
+        info!("Loaded {} entries from {}", costs.len(), filename);
 
         Ok(MarisaSystemBigramLM {
-            trie,
+            costs,
             default_edge_cost,
-            scores,
-            agent: RefCell::new(Agent::new()),
         })
     }
 
     pub fn num_keys(&self) -> usize {
-        self.trie.num_keys()
+        self.costs.len()
     }
 
     /// bigram に (word_id1, word_id2) のエントリが含まれているか検索する。
@@ -180,21 +84,7 @@ impl MarisaSystemBigramLM {
     }
 
     pub fn metadata(&self) -> ModelMetadata {
-        read_metadata_from_trie(&self.trie)
-    }
-
-    fn read_default_edge_cost(trie: &Trie) -> Result<f32> {
-        let mut agent = Agent::new();
-        agent.set_query_str(DEFAULT_COST_KEY);
-
-        if trie.predictive_search(&mut agent) {
-            let key = agent.key().as_str();
-            if let Some((_, score)) = key.split_once('\t') {
-                return Ok(score.parse::<f32>()?);
-            }
-        }
-
-        bail!("Cannot read default cost from bigram-trie");
+        self.costs.metadata()
     }
 }
 
@@ -208,53 +98,14 @@ impl SystemBigramLM for MarisaSystemBigramLM {
      * この ID は、unigram の trie でふられたもの。
      */
     fn get_edge_cost(&self, word_id1: i32, word_id2: i32) -> Option<f32> {
-        let id1_bytes = word_id1.to_le_bytes();
-        let id2_bytes = word_id2.to_le_bytes();
-        let key: [u8; 6] = [
-            id1_bytes[0],
-            id1_bytes[1],
-            id1_bytes[2],
-            id2_bytes[0],
-            id2_bytes[1],
-            id2_bytes[2],
-        ];
-
-        let mut agent = self.agent.borrow_mut();
-        agent.set_query_bytes(&key);
-
-        if self.trie.lookup(&mut agent) {
-            let key_id = agent.key().id();
-            if key_id < self.scores.len() {
-                return Some(self.scores[key_id].to_f32());
-            } else {
-                warn!(
-                    "Bigram key_id {} out of bounds (scores len={})",
-                    key_id,
-                    self.scores.len()
-                );
-            }
-        }
-
-        None
+        self.costs.get(word_id1, word_id2)
     }
 
     fn as_hash_map(&self) -> FxHashMap<(i32, i32), f32> {
         let mut map: FxHashMap<(i32, i32), f32> = FxHashMap::default();
-        let mut agent = Agent::new();
-        agent.set_query_str("");
-
-        while self.trie.predictive_search(&mut agent) {
-            let word = agent.key().as_bytes();
-            let key_id = agent.key().id();
-            if word.len() == 6 {
-                let word_id1 = i32::from_le_bytes([word[0], word[1], word[2], 0]);
-                let word_id2 = i32::from_le_bytes([word[3], word[4], word[5], 0]);
-                if key_id < self.scores.len() {
-                    let cost = self.scores[key_id].to_f32();
-                    map.insert((word_id1, word_id2), cost);
-                }
-            }
-        }
+        self.costs.for_each(|word_id1, word_id2, cost| {
+            map.insert((word_id1, word_id2), cost);
+        });
         map
     }
 }
@@ -262,6 +113,7 @@ impl SystemBigramLM for MarisaSystemBigramLM {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lm::pair_costs::tests::save_legacy_model;
     use tempfile::NamedTempFile;
 
     #[test]
@@ -316,9 +168,27 @@ mod tests {
         assert_eq!(map.len(), 3);
         assert!(map.contains_key(&(100, 200)));
 
-        // cleanup scores file
-        let _ = std::fs::remove_file(format!("{path}.scores"));
+        Ok(())
+    }
 
+    #[test]
+    fn load_legacy_model() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bigram.model");
+        let path = path.to_str().unwrap();
+        save_legacy_model(
+            path,
+            &[(100, 200, 3.5)],
+            Some((LEGACY_DEFAULT_COST_KEY, 14.3)),
+        );
+
+        let lm = MarisaSystemBigramLM::load(path)?;
+        assert_eq!(lm.get_default_edge_cost(), 14.3);
+        assert_eq!(lm.get_edge_cost(100, 200), Some(3.5));
+
+        // デフォルトコストがないモデルはエラー
+        save_legacy_model(path, &[(100, 200, 3.5)], None);
+        assert!(MarisaSystemBigramLM::load(path).is_err());
         Ok(())
     }
 }

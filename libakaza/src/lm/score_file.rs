@@ -8,16 +8,16 @@ use memmap2::Mmap;
 /// ヘッダ (エントリ数, u32 LE) のバイト数
 const HEADER_LEN: usize = 4;
 
-/// bigram / skip-bigram のスコア列。trie の key_id で引く。
+/// 旧形式の bigram / skip-bigram のスコア列。trie の key_id で引く。
 ///
-/// ファイルから読むときはコピーせず mmap した領域を直接参照する。
+/// コピーせず mmap した領域を直接参照する。
 ///
 /// ファイルフォーマット:
 /// - [4B] num_entries (u32 LE)
 /// - [2B × num_entries] f16 scores (LE)
-pub(crate) enum Scores {
-    Owned(Vec<f16>),
-    Mapped { mmap: Mmap, len: usize },
+pub(crate) struct Scores {
+    mmap: Mmap,
+    len: usize,
 }
 
 impl Scores {
@@ -34,7 +34,7 @@ impl Scores {
         if (mmap.len() - HEADER_LEN) / size_of::<f16>() < len {
             bail!("Score file is truncated: {path} (num_entries={len})");
         }
-        Ok(Scores::Mapped { mmap, len })
+        Ok(Scores { mmap, len })
     }
 }
 
@@ -43,14 +43,11 @@ impl Deref for Scores {
 
     #[inline]
     fn deref(&self) -> &[f16] {
-        match self {
-            Scores::Owned(scores) => scores,
-            // SAFETY: 長さは mmap() で検証済み。map の先頭はページ境界なので HEADER_LEN の位置は
-            // f16 (2 バイト) 境界に揃う。f16 は u16 の repr(transparent) で任意のビット列が有効。
-            // 値の解釈は LE プラットフォームを前提とする。
-            Scores::Mapped { mmap, len } => unsafe {
-                std::slice::from_raw_parts(mmap.as_ptr().add(HEADER_LEN).cast::<f16>(), *len)
-            },
+        // SAFETY: 長さは mmap() で検証済み。map の先頭はページ境界なので HEADER_LEN の位置は
+        // f16 (2 バイト) 境界に揃う。f16 は u16 の repr(transparent) で任意のビット列が有効。
+        // 値の解釈は LE プラットフォームを前提とする。
+        unsafe {
+            std::slice::from_raw_parts(self.mmap.as_ptr().add(HEADER_LEN).cast::<f16>(), self.len)
         }
     }
 }

@@ -182,13 +182,15 @@ rerank_cost = 1.0 × Σ unigram_cost
 
 ## 言語モデル
 
-変換エンジンが使用する言語モデルは MARISA Trie 形式で格納される。
+unigram は MARISA Trie 形式、bigram と skip-bigram は前単語ごとに後続語をまとめた専用形式（n-gram テーブル）で格納される。どちらも mmap で読み込む。
 
 | モデル | 格納形式 | 内容 |
 |---|---|---|
-| `unigram.model` | `{surface}/{yomi}\xff{score}` | 単語出現コスト |
-| `bigram.model` | `[3B word_id1][3B word_id2][4B score]` | 単語間遷移コスト |
-| `skip_bigram.model` | `[3B word_id1][3B word_id2][2B score]` | 1語スキップ遷移コスト |
+| `unigram.model` | MARISA Trie: `{surface}/{yomi}\xff{score}` | 単語出現コスト |
+| `bigram.model` | n-gram テーブル: word_id1 → (word_id2, 8bit score) の列 | 単語間遷移コスト |
+| `skip_bigram.model` | n-gram テーブル: 同上 | 1語スキップ遷移コスト |
+
+n-gram テーブルのファイルフォーマットは `libakaza/src/lm/ngram_table.rs`、採用の経緯は [ADR 0005](https://github.com/akaza-im/akaza/blob/main/docs/adr/0005-row-oriented-ngram-table.md) を参照。v2026.1219.0 以前のモデル（MARISA Trie と `.scores` の組）も読み込める。
 
 ユーザー言語モデルはプレインテキスト形式で保存され、システム言語モデルより優先して参照される。詳細は[ユーザーデータ](user-data.md)を参照。
 
