@@ -82,12 +82,12 @@ akaza-corpus-stats の統計データ (wordcnt trie)
   ↓
 learn-corpus (may → should → must の順にカウント調整)
   ↓
-unigram.model / bigram.model / skip_bigram.model (MARISA Trie)
+unigram.model (MARISA Trie) / bigram.model / skip_bigram.model (n-gram テーブル)
 ```
 
 1. wordcnt trie をオンメモリの HashMap にロード
 2. 教師コーパスに含まれるがモデルに未登録の単語を追加（初期カウント 1）
 3. may → should → must の順に学習ループを実行
-4. 調整後のカウントから MARISA Trie 形式のモデルファイルを生成
+4. 調整後のカウントからモデルファイルを生成
 
 **実装**: `akaza-data/src/subcmd/learn_corpus.rs`

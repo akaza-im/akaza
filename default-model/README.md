@@ -91,9 +91,9 @@ corpus.4.txt は誤変換を収めたものなので評価には使いません�
 
 ### bigram.model, unigram.model (生成物)
 
-marisa-trie 形式のデータです。1gram, 2gram のデータが素直に格納されています。
+1gram, 2gram のデータです。unigram.model は marisa-trie 形式、bigram.model は前の単語ごとに後続の単語をまとめた専用形式（`libakaza/src/lm/ngram_table.rs`）で格納されています。
 
-フォーマットは、2gram の場合は以下のようになっています。
+2gram の内容は、以下のような対応になっています。
 
 ```
 愛/あい\tは/は => -0.525252
@@ -103,7 +103,7 @@ marisa-trie 形式のデータです。1gram, 2gram のデータが素直に格�
 
 ### skip_bigram.model (生成物)
 
-marisa-trie 形式の skip-bigram（1語飛ばし bigram）データです。隣接する2単語ではなく、1語飛ばした単語ペア (w_{i-2}, w_i) の共起頻度を格納しています。
+bigram.model と同じ形式の skip-bigram（1語飛ばし bigram）データです。隣接する2単語ではなく、1語飛ばした単語ペア (w_{i-2}, w_i) の共起頻度を格納しています。
 
 Viterbi DP の段階で grandparent ノードを参照し、skip-bigram コストを加算することで、隣接 bigram だけでは判別できない同音異義語の解消を補助します。例えば「夏は暑い」と「板は厚い」のように、助詞を挟んだ共起関係を捉えることができます。
 

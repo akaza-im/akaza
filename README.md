@@ -145,7 +145,7 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
 
 **言語モデル**:
 - `unigram.model`: 各単語の出現コスト。MARISA Trie に `(単語ID 24bit, スコア f32)` を格納。
-- `bigram.model`: 単語間の遷移コスト。MARISA Trie に `(単語ID1 3byte + 単語ID2 3byte + スコア f16)` を格納。スコアは `-log10(確率)` で表現。
+- `bigram.model`: 単語間の遷移コスト。前の単語ごとに後続の単語 ID とスコア (8bit) をまとめた専用形式で格納（[ADR 0005](docs/adr/0005-row-oriented-ngram-table.md)）。スコアは `-log10(確率)` で表現。
 - 学習コーパスは日本語 Wikipedia と青空文庫を [Vibrato](https://github.com/daac-tools/vibrato) で形態素解析して構築。
 - 加法スムージング（α=0.00001）でゼロ頻度問題に対応。
 

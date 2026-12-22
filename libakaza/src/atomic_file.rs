@@ -1,20 +1,25 @@
+use std::io;
+
 use anyhow::{Context, Result};
 use rsmarisa::Trie;
 
-/// trie をキャッシュファイルとして保存する。
+/// `write` で別名のファイルに書き出してから、rename で `path` を置き換える。
 ///
-/// キャッシュは他の akaza プロセスが mmap している可能性がある。その場で上書きすると、
-/// 切り詰められた領域を読んだプロセスが SIGBUS で落ちるため、別名で書いてから rename する。
-/// 既存のファイルを mmap しているプロセスは、古い内容を参照し続ける。
-pub(crate) fn save_trie_cache(trie: &Trie, path: &str) -> Result<()> {
+/// モデルやキャッシュは他の akaza プロセスが mmap している可能性がある。その場で上書きすると、
+/// 切り詰められた領域を読んだプロセスが SIGBUS で落ちる。rename なら、既存のファイルを
+/// mmap しているプロセスは古い内容を参照し続ける。
+pub(crate) fn replace_file(path: &str, write: impl FnOnce(&str) -> io::Result<()>) -> Result<()> {
     let tmp_path = format!("{path}.{}.tmp", std::process::id());
-    let result = trie
-        .save(&tmp_path)
-        .and_then(|()| std::fs::rename(&tmp_path, path));
+    let result = write(&tmp_path).and_then(|()| std::fs::rename(&tmp_path, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp_path);
     }
-    result.with_context(|| format!("Cannot save cache file: {path}"))
+    result.with_context(|| format!("Cannot write {path}"))
+}
+
+/// trie をキャッシュファイルとして保存する。
+pub(crate) fn save_trie_cache(trie: &Trie, path: &str) -> Result<()> {
+    replace_file(path, |tmp_path| trie.save(tmp_path))
 }
 
 #[cfg(test)]

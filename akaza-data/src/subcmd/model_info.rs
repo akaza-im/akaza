@@ -5,13 +5,22 @@ use anyhow::Result;
 use rsmarisa::Trie;
 
 use libakaza::lm::model_metadata::read_metadata_from_trie;
+use libakaza::lm::ngram_table::NgramTable;
 
 /// モデルファイルのメタデータを表示する。
-/// marisa-trie 形式 (.model) とテキスト形式 (SKK-JISYO.*) の両方に対応。
+/// n-gram テーブル形式 (bigram / skip-bigram)、marisa-trie 形式 (unigram)、テキスト形式 (SKK-JISYO.*) に対応。
 pub fn model_info(path: &str) -> Result<()> {
     println!("File: {}", path);
 
-    // まず marisa-trie として読み込みを試みる
+    if NgramTable::is_ngram_table(path)? {
+        let table = NgramTable::open(path)?;
+        println!("Type: ngram-table");
+        println!("Entries: {}", table.len());
+        print!("{}", table.metadata());
+        return Ok(());
+    }
+
+    // marisa-trie として読み込みを試みる
     let mut trie = Trie::new();
     if trie.load(path).is_ok() {
         println!("Type: marisa-trie");

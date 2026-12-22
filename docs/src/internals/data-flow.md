@@ -132,8 +132,8 @@ IPAdic はコーパス（Wikipedia・青空文庫）のトーカナイズに使�
 | ファイル | 内容 |
 |---|---|
 | `unigram.model` | 単語出現コスト (MARISA Trie) |
-| `bigram.model` | 単語間遷移コスト (MARISA Trie) |
-| `skip_bigram.model` | 1語スキップ遷移コスト (MARISA Trie) |
+| `bigram.model` | 単語間遷移コスト (n-gram テーブル) |
+| `skip_bigram.model` | 1語スキップ遷移コスト (n-gram テーブル) |
 | `SKK-JISYO.akaza` | システム辞書 (SKK-JISYO.L に含まれない語彙) |
 
 ## 3. ユーザー言語モデル

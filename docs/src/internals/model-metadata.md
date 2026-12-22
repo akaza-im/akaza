@@ -23,9 +23,13 @@ akaza-data model-info data/unigram.model
 # AKAZA_DATA_VERSION: 0.1.7
 # BUILD_TIMESTAMP: 2026-02-20T12:34:56Z
 
-# bigram, skip_bigram も同様
+# n-gram テーブル形式のモデルファイル（skip_bigram も同様）
 akaza-data model-info data/bigram.model
-akaza-data model-info data/skip_bigram.model
+# File: data/bigram.model
+# Type: ngram-table
+# Entries: 18333488
+# AKAZA_DATA_VERSION: 0.1.7
+# BUILD_TIMESTAMP: 2026-02-20T12:34:56Z
 
 # SKK 辞書ファイル（テキスト形式）
 akaza-data model-info data/SKK-JISYO.akaza
@@ -37,7 +41,7 @@ akaza-data model-info data/SKK-JISYO.akaza
 
 ## 格納形式
 
-### marisa-trie 形式（.model ファイル）
+### marisa-trie 形式（unigram.model）
 
 既存のメタデータキー（`__TOTAL_WORDS__`、`__DEFAULT_EDGE_COST__` 等）と同じパターンで、
 特殊キーとして trie に格納される。
@@ -47,10 +51,11 @@ __BUILD_TIMESTAMP__\t2026-02-20T12:34:56Z
 __AKAZA_DATA_VERSION__\t0.1.7
 ```
 
-対象ファイル:
-- `unigram.model`
-- `bigram.model`
-- `skip_bigram.model`
+v2026.1219.0 以前の `bigram.model` / `skip_bigram.model` もこの形式で格納されている。
+
+### n-gram テーブル形式（bigram.model / skip_bigram.model）
+
+ヘッダの直後に、`キー\t値` の行として格納される。キーは marisa-trie 形式と同じ。
 
 ### テキスト形式（SKK-JISYO.akaza）
 

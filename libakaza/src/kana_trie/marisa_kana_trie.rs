@@ -5,8 +5,8 @@ use log::info;
 
 use rsmarisa::{Agent, Keyset, Trie};
 
+use crate::atomic_file::save_trie_cache;
 use crate::kana_trie::base::KanaTrie;
-use crate::trie_cache::save_trie_cache;
 
 /// marisa-trie ベースの kana_trie（システム辞書向け read-only 実装）。
 ///
