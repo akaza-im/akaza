@@ -1251,6 +1251,7 @@ dependencies = [
  "jiff",
  "kelp",
  "log",
+ "memmap2",
  "rand 0.10.5",
  "regex",
  "rsmarisa",
@@ -1647,9 +1648,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rsmarisa"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfec69d39cd745fa4acd6cf1fbb4eca9a0fc2da594fd1d1fc7e99cb0ce36d3bd"
+checksum = "6309ef3af580bf0c636fb638638519e414eb6545443c521aa1332c131db4a019"
 dependencies = [
  "clap",
  "memmap2",

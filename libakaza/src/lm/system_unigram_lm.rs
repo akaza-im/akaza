@@ -126,7 +126,7 @@ impl MarisaSystemUnigramLM {
     pub fn load(fname: &str) -> Result<MarisaSystemUnigramLM> {
         info!("Reading {}", fname);
         let mut trie = Trie::new();
-        trie.load(fname)?;
+        trie.mmap(fname)?;
         let Some((_, total_words)) = Self::find_from_trie(&trie, TOTAL_WORDS_KEY) else {
             bail!("Missing key for {}", TOTAL_WORDS_KEY);
         };

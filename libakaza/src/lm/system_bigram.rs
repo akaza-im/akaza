@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::fs::File;
-use std::io::{BufWriter, Read as _, Write as _};
+use std::io::{BufWriter, Write as _};
 
 use rustc_hash::FxHashMap;
 
@@ -12,6 +12,7 @@ use rsmarisa::{Agent, Keyset, Trie};
 
 use crate::lm::base::SystemBigramLM;
 use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
+use crate::lm::score_file::Scores;
 
 /*
    trie key:
@@ -113,7 +114,7 @@ impl MarisaSystemBigramLMBuilder {
         Ok(MarisaSystemBigramLM {
             trie,
             default_edge_cost,
-            scores,
+            scores: Scores::Owned(scores),
             agent: RefCell::new(Agent::new()),
         })
     }
@@ -143,7 +144,7 @@ impl MarisaSystemBigramLMBuilder {
 pub struct MarisaSystemBigramLM {
     trie: Trie,
     default_edge_cost: f32,
-    scores: Vec<f16>,
+    scores: Scores,
     /// 検索用 Agent の再利用（毎回のアロケーションを避ける）
     agent: RefCell<Agent>,
 }
@@ -152,12 +153,12 @@ impl MarisaSystemBigramLM {
     pub fn load(filename: &str) -> Result<MarisaSystemBigramLM> {
         info!("Loading system-bigram: {}", filename);
         let mut trie = Trie::new();
-        trie.load(filename)?;
+        trie.mmap(filename)?;
         let default_edge_cost = Self::read_default_edge_cost(&trie)?;
 
         // scores ファイルを読み込む
         let scores_path = format!("{filename}.scores");
-        let scores = Self::load_scores(&scores_path)?;
+        let scores = Scores::mmap(&scores_path)?;
         info!("Loaded {} score entries from {}", scores.len(), scores_path);
 
         Ok(MarisaSystemBigramLM {
@@ -166,32 +167,6 @@ impl MarisaSystemBigramLM {
             scores,
             agent: RefCell::new(Agent::new()),
         })
-    }
-
-    fn load_scores(path: &str) -> Result<Vec<f16>> {
-        // 旧実装は 2 バイトずつ read_exact + push する loop だった。
-        // bigram で 18M, skip_bigram で 30M entry あるので syscall/branch のオーバーヘッドが
-        // 起動時間にそのまま乗っていた。Vec<f16> を必要長で確保し、その underlying bytes
-        // に対して 1 回の read_exact で埋める形に変更。
-        let mut file = File::open(path)?;
-        let mut buf4 = [0u8; 4];
-        file.read_exact(&mut buf4)?;
-        let num_entries = u32::from_le_bytes(buf4) as usize;
-
-        let mut scores: Vec<f16> = vec![f16::ZERO; num_entries];
-        // SAFETY: f16 は `#[repr(transparent)]` over u16 の Copy 型なので任意ビット列が
-        // 有効。ファイルフォーマットは LE 2 バイト/entry で、x86_64 はリトルエンディアン
-        // のため、underlying バイト列にそのまま read_exact できる。
-        // 他 arch (big endian) でも、半精度の生ビット列を読み込むだけなので未定義動作
-        // にはならない (値の解釈は別問題だが、現状 akaza は LE プラットフォームのみ想定)。
-        let bytes_len = num_entries * std::mem::size_of::<f16>();
-        if bytes_len > 0 {
-            let bytes: &mut [u8] = unsafe {
-                std::slice::from_raw_parts_mut(scores.as_mut_ptr() as *mut u8, bytes_len)
-            };
-            file.read_exact(bytes)?;
-        }
-        Ok(scores)
     }
 
     pub fn num_keys(&self) -> usize {
