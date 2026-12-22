@@ -13,6 +13,7 @@ use crate::graph::candidate::Candidate;
 use crate::graph::word_node::WordNode;
 use crate::kana_trie::cedarwood_kana_trie::CedarwoodKanaTrie;
 use crate::user_side_data::bigram_user_stats::BiGramUserStats;
+use crate::user_side_data::pair_index::PairWord;
 use crate::user_side_data::skip_bigram_user_stats::SkipBigramUserStats;
 use crate::user_side_data::unigram_user_stats::UniGramUserStats;
 use crate::user_side_data::user_stats_utils::{
@@ -160,6 +161,13 @@ fn build_skip_bigram_stats(dat: Vec<(String, u32)>) -> SkipBigramUserStats {
         words_count.insert(words, count);
     }
     SkipBigramUserStats::new(unique_count, total_count, words_count)
+}
+
+/// 学習データでの単語の番号。[`UserData::pair_words`] で得る。
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PairWords {
+    bigram: PairWord,
+    skip_bigram: PairWord,
 }
 
 impl UserData {
@@ -380,12 +388,27 @@ impl UserData {
     }
 
     pub fn get_bigram_cost(&self, node1: &WordNode, node2: &WordNode) -> Option<f32> {
-        self.bigram_user_stats.get_cost(node1.key(), node2.key())
+        self.bigram_cost(self.pair_words(node1), self.pair_words(node2))
     }
 
-    pub fn get_skip_bigram_cost(&self, node1: &WordNode, node2: &WordNode) -> Option<f32> {
+    /// 単語ペアのコストを引くための番号を調べる。同じ単語を何度も引くときは、結果を使い回す。
+    pub(crate) fn pair_words(&self, node: &WordNode) -> PairWords {
+        PairWords {
+            bigram: self.bigram_user_stats.word(node.key()),
+            skip_bigram: self.skip_bigram_user_stats.word(node.key()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn bigram_cost(&self, words1: PairWords, words2: PairWords) -> Option<f32> {
+        self.bigram_user_stats
+            .get_cost(words1.bigram, words2.bigram)
+    }
+
+    #[inline]
+    pub(crate) fn skip_bigram_cost(&self, words1: PairWords, words2: PairWords) -> Option<f32> {
         self.skip_bigram_user_stats
-            .get_cost(node1.key(), node2.key())
+            .get_cost(words1.skip_bigram, words2.skip_bigram)
     }
 }
 

@@ -1,5 +1,6 @@
 mod bigram_user_stats;
 pub mod encryption_key;
+pub(crate) mod pair_index;
 mod skip_bigram_user_stats;
 mod unigram_user_stats;
 // 調整めんどくさいのでいったんオフ。

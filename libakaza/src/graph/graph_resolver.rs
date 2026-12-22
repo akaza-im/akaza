@@ -13,7 +13,7 @@ use crate::graph::candidate::Candidate;
 use crate::graph::lattice_graph::LatticeGraph;
 use crate::graph::word_node::WordNode;
 use crate::lm::base::{SystemBigramLM, SystemSkipBigramLM, SystemUnigramLM};
-use crate::user_side_data::user_data::UserData;
+use crate::user_side_data::user_data::{PairWords, UserData};
 
 /// k-best の1パス分の結果。分節パターンと真のパスコスト（BOSからEOSまでの累積コスト）を保持する。
 #[derive(Debug)]
@@ -63,10 +63,10 @@ impl Default for GraphResolver {
 
 /// k-best のエントリ。各ノードにおいて上位 k 個の経路を保持するために使う。
 #[derive(Debug, Clone)]
-struct KBestEntry<'a> {
+struct KBestEntry {
     cost: f32,
-    prev_node: &'a WordNode,
-    prev_rank: usize, // prev_node の k-best リストの何番目から来たか
+    prev_index: u32, // 前ノードが、その終了位置のノード一覧の何番目か
+    prev_rank: u32,  // 前ノードの k-best リストの何番目から来たか
     // リランキング用の内訳
     unigram_cost_sum: f32,
     known_bigram_cost_sum: f32,
@@ -75,6 +75,62 @@ struct KBestEntry<'a> {
     token_count: u32,
     /// Σ skip-bigram コスト（重み適用前の生値）
     skip_bigram_cost_sum: f32,
+}
+
+/// ある位置で終わるノードの一覧と、ビタビの途中結果。
+///
+/// ノードは「終了位置」と「一覧の中の番号」で特定する。ノードの前に来るのは
+/// 終了位置が `node.start_pos` のノードなので、経路には番号だけを記録すればよい。
+struct Position<'a> {
+    nodes: &'a [WordNode],
+    infos: Vec<NodeInfo>,
+    /// 全ノードの通し番号での、最初のノードの番号
+    first_id: usize,
+    /// ノードごとの k-best エントリ (コスト昇順)。BOS は空
+    entries: Vec<Vec<KBestEntry>>,
+}
+
+/// ノードごとに 1 回だけ計算しておく値
+struct NodeInfo {
+    cost: f32,
+    user_words: PairWords,
+}
+
+impl Position<'_> {
+    /// ノードまでの最小コスト。BOS では `None`
+    fn best_cost(&self, index: usize) -> Option<f32> {
+        Some(self.entries.get(index)?.first()?.cost)
+    }
+}
+
+/// 終了位置 → [`Position`]。その位置で終わるノードがなければ `None`
+type Positions<'a> = Vec<Option<Position<'a>>>;
+
+/// 同じ範囲・表記のノードが重複しているとき、(番号, 最後に現れる番号) を返す。
+///
+/// 数字を含む読みでは、「１００えん」のように、自動生成した候補と辞書から作った候補が重なる。
+/// 言語モデルにあるかどうかだけが違い、コストは最後のものにそろえて扱う。
+fn duplicated_nodes(nodes: &[WordNode]) -> Vec<(usize, usize)> {
+    let mut last_index: FxHashMap<&WordNode, usize> =
+        FxHashMap::with_capacity_and_hasher(nodes.len(), Default::default());
+    for (index, node) in nodes.iter().enumerate() {
+        last_index.insert(node, index);
+    }
+    if last_index.len() == nodes.len() {
+        return Vec::new();
+    }
+    let indexes = nodes.iter().enumerate();
+    indexes
+        .map(|(index, node)| (index, last_index[node]))
+        .filter(|(index, last)| index != last)
+        .collect()
+}
+
+fn position_at<'a, 'b>(
+    positions: &'b [Option<Position<'a>>],
+    end_pos: i32,
+) -> Option<&'b Position<'a>> {
+    positions.get(usize::try_from(end_pos).ok()?)?.as_ref()
 }
 
 /// `entries` を `less` の昇順・最大 `k` 件に保ったまま `entry` を追加する。
@@ -116,12 +172,14 @@ impl GraphResolver {
     /// LM が未設定または word_id がない場合は 0.0。
     fn skip_bigram_cost(
         &self,
-        grandparent: &WordNode,
-        node: &WordNode,
+        (grandparent, grandparent_info): (&WordNode, &NodeInfo),
+        (node, node_info): (&WordNode, &NodeInfo),
         user_data: &UserData,
     ) -> f32 {
         // 1. ユーザー skip-bigram を優先
-        if let Some(cost) = user_data.get_skip_bigram_cost(grandparent, node) {
+        if let Some(cost) =
+            user_data.skip_bigram_cost(grandparent_info.user_words, node_info.user_words)
+        {
             return cost;
         }
         // 2. システム skip-bigram LM にフォールバック
@@ -161,103 +219,83 @@ impl GraphResolver {
         k: usize,
     ) -> anyhow::Result<Vec<KBestPath>> {
         let yomi = &lattice.yomi;
-        // 各ノードに対して上位 k 個のエントリを保持する
-        let mut kbest_map: FxHashMap<&WordNode, Vec<KBestEntry>> =
-            FxHashMap::with_capacity_and_hasher(yomi.len() * 2, Default::default());
 
-        // user_data のロックを一度だけ取得し、ループ中は保持する
+        // user_data のロックを一度だけ取得し、処理が終わるまで保持する
         let user_data = lattice.lock_user_data();
 
+        let mut num_nodes = 0;
+        let mut positions: Positions = (0..yomi.len() + 2)
+            .map(|end_pos| {
+                let nodes = lattice.node_list(end_pos as i32)?;
+                let infos = nodes.iter().map(|node| NodeInfo {
+                    cost: lattice.get_node_cost_with_user_data(node, &user_data),
+                    user_words: user_data.pair_words(node),
+                });
+                let first_id = num_nodes;
+                num_nodes += nodes.len();
+                Some(Position {
+                    nodes,
+                    infos: infos.collect(),
+                    first_id,
+                    entries: Vec::with_capacity(nodes.len()),
+                })
+            })
+            .collect();
+
         // skip-bigram コストのメモ化キャッシュ。skip_cost は (祖父, 現ノード) のみに依存し、
-        // 現ノードは外側ループで固定なので、祖父ノードのポインタをキーにすればよい。
-        // 各ノードの処理開始時に clear する。
-        // k-best では1つの prev の k 本のパスが同じ祖父を共有することが多く、
-        // ここで String 構築・数字正規化・trie lookup の重複を排除できる。
-        let mut skip_cache: FxHashMap<usize, f32> = FxHashMap::default();
+        // 現ノードは外側ループで固定なので、祖父ノードの通し番号で引ける。
+        // k-best では1つの prev の k 本のパスが同じ祖父を共有することが多い。
+        // 値と一緒に、どの現ノードのときに計算したかを記録し、現ノードが変わったら無効とみなす。
+        let mut skip_cache: Vec<(usize, f32)> = vec![(usize::MAX, 0.0); num_nodes];
 
         // 前向きに動的計画法でたどる
-        for i in 1..yomi.len() + 2 {
-            let Some(nodes) = &lattice.node_list(i as i32) else {
+        for end_pos in 1..positions.len() {
+            // ノードは必ず 1 文字以上あるので、前ノードの位置は end_pos より前にある
+            let (done, rest) = positions.split_at_mut(end_pos);
+            let Some(position) = &mut rest[0] else {
                 continue;
             };
-            for node in *nodes {
-                let node_cost = lattice.get_node_cost_with_user_data(node, &user_data);
+            for (node_index, node) in position.nodes.iter().enumerate() {
+                let node_id = position.first_id + node_index;
+                let node_info = &position.infos[node_index];
+                let node_cost = node_info.cost;
                 trace!("kanji={}, Cost={}", node, node_cost);
 
-                let prev_nodes = lattice.get_prev_nodes(node).with_context(|| {
-                    format!(
-                        "Cannot get prev nodes for '{}' start={} lattice={:?}",
-                        node.surface, node.start_pos, lattice
-                    )
-                })?;
+                let prev = usize::try_from(node.start_pos)
+                    .ok()
+                    .and_then(|start_pos| done.get(start_pos)?.as_ref())
+                    .with_context(|| {
+                        format!(
+                            "Cannot get prev nodes for '{}' start={} lattice={:?}",
+                            node.surface, node.start_pos, lattice
+                        )
+                    })?;
 
                 // 各前ノードの k-best エントリそれぞれについて候補を生成
                 let is_eos = node.surface == "__EOS__";
                 let compute_skip = !is_eos && self.skip_bigram_weight != 0.0;
-                skip_cache.clear();
                 // 上位 k 件だけをコスト昇順で保持する（全件を集めてソートするより速い）。
                 let mut entries: Vec<KBestEntry> = Vec::with_capacity(k);
-                for prev in prev_nodes {
+                for (prev_index, prev_node) in prev.nodes.iter().enumerate() {
+                    let user_cost = user_data
+                        .bigram_cost(prev.infos[prev_index].user_words, node_info.user_words);
                     let (edge_cost, is_known_bigram) =
-                        lattice.get_edge_cost_detail_with_user_data(prev, node, &user_data);
-
-                    if let Some(prev_entries) = kbest_map.get(prev) {
-                        for (rank, prev_entry) in prev_entries.iter().enumerate() {
-                            // skip-bigram: 祖父ノード (prev_entry.prev_node) と現在ノード (node)
-                            // 重みが 0 のときは DP・rerank 双方への寄与が 0 なので trie lookup を省略する
-                            let skip_cost = if compute_skip {
-                                let gp_key = prev_entry.prev_node as *const WordNode as usize;
-                                *skip_cache.entry(gp_key).or_insert_with(|| {
-                                    self.skip_bigram_cost(prev_entry.prev_node, node, &user_data)
-                                })
-                            } else {
-                                0.0
-                            };
-                            let weighted_skip = self.skip_bigram_weight * skip_cost;
-                            let tmp_cost = prev_entry.cost + edge_cost + node_cost + weighted_skip;
-                            let tmp_token_count =
-                                prev_entry.token_count + if is_eos { 0 } else { 1 };
-                            let (known_add, unknown_add, unknown_count_add) = if is_known_bigram {
-                                (edge_cost, 0.0, 0)
-                            } else {
-                                (0.0, edge_cost, 1)
-                            };
-                            push_top_k(
-                                &mut entries,
-                                k,
-                                KBestEntry {
-                                    cost: tmp_cost,
-                                    prev_node: prev,
-                                    prev_rank: rank,
-                                    unigram_cost_sum: prev_entry.unigram_cost_sum
-                                        + if is_eos { 0.0 } else { node_cost },
-                                    known_bigram_cost_sum: prev_entry.known_bigram_cost_sum
-                                        + known_add,
-                                    unknown_bigram_cost_sum: prev_entry.unknown_bigram_cost_sum
-                                        + unknown_add,
-                                    unknown_bigram_count: prev_entry.unknown_bigram_count
-                                        + unknown_count_add,
-                                    token_count: tmp_token_count,
-                                    skip_bigram_cost_sum: prev_entry.skip_bigram_cost_sum
-                                        + skip_cost,
-                                },
-                                kbest_entry_less,
-                            );
-                        }
+                        lattice.get_edge_cost_detail(prev_node, node, user_cost);
+                    let (known_add, unknown_add, unknown_count_add) = if is_known_bigram {
+                        (edge_cost, 0.0, 0)
                     } else {
-                        // BOS ノードなど: コスト 0 として扱う（skip-bigram 対象外）
-                        let tmp_cost = edge_cost + node_cost;
-                        let (known_add, unknown_add, unknown_count_add) = if is_known_bigram {
-                            (edge_cost, 0.0, 0)
-                        } else {
-                            (0.0, edge_cost, 1)
-                        };
+                        (0.0, edge_cost, 1)
+                    };
+
+                    let prev_entries = prev.entries.get(prev_index).map_or(&[][..], Vec::as_slice);
+                    if prev_entries.is_empty() {
+                        // BOS ノード: コスト 0 として扱う（skip-bigram 対象外）
                         push_top_k(
                             &mut entries,
                             k,
                             KBestEntry {
-                                cost: tmp_cost,
-                                prev_node: prev,
+                                cost: edge_cost + node_cost,
+                                prev_index: prev_index as u32,
                                 prev_rank: 0,
                                 unigram_cost_sum: if is_eos { 0.0 } else { node_cost },
                                 known_bigram_cost_sum: known_add,
@@ -265,6 +303,57 @@ impl GraphResolver {
                                 unknown_bigram_count: unknown_count_add,
                                 token_count: if is_eos { 0 } else { 1 },
                                 skip_bigram_cost_sum: 0.0,
+                            },
+                            kbest_entry_less,
+                        );
+                        continue;
+                    }
+
+                    // 祖父ノードがある位置
+                    let grandparents = position_at(done, prev_node.start_pos);
+                    for (rank, prev_entry) in prev_entries.iter().enumerate() {
+                        // skip-bigram: 祖父ノードと現在ノード (node)
+                        // 重みが 0 のときは DP・rerank 双方への寄与が 0 なので lookup を省略する
+                        let skip_cost = match grandparents {
+                            Some(grandparents) if compute_skip => {
+                                let index = prev_entry.prev_index as usize;
+                                let cache = &mut skip_cache[grandparents.first_id + index];
+                                if cache.0 != node_id {
+                                    let grandparent =
+                                        (&grandparents.nodes[index], &grandparents.infos[index]);
+                                    let cost = self.skip_bigram_cost(
+                                        grandparent,
+                                        (node, node_info),
+                                        &user_data,
+                                    );
+                                    *cache = (node_id, cost);
+                                }
+                                cache.1
+                            }
+                            _ => 0.0,
+                        };
+                        let weighted_skip = self.skip_bigram_weight * skip_cost;
+                        let cost = prev_entry.cost + edge_cost + node_cost + weighted_skip;
+                        // 大半はここで落ちるので、エントリを組み立てる前に確かめる
+                        if entries.len() >= k && entries.last().is_some_and(|it| cost >= it.cost) {
+                            continue;
+                        }
+                        push_top_k(
+                            &mut entries,
+                            k,
+                            KBestEntry {
+                                cost,
+                                prev_index: prev_index as u32,
+                                prev_rank: rank as u32,
+                                unigram_cost_sum: prev_entry.unigram_cost_sum
+                                    + if is_eos { 0.0 } else { node_cost },
+                                known_bigram_cost_sum: prev_entry.known_bigram_cost_sum + known_add,
+                                unknown_bigram_cost_sum: prev_entry.unknown_bigram_cost_sum
+                                    + unknown_add,
+                                unknown_bigram_count: prev_entry.unknown_bigram_count
+                                    + unknown_count_add,
+                                token_count: prev_entry.token_count + if is_eos { 0 } else { 1 },
+                                skip_bigram_cost_sum: prev_entry.skip_bigram_cost_sum + skip_cost,
                             },
                             kbest_entry_less,
                         );
@@ -280,39 +369,28 @@ impl GraphResolver {
                     );
                 }
 
-                kbest_map.insert(node, entries);
+                position.entries.push(entries);
+            }
+            for (index, last) in duplicated_nodes(position.nodes) {
+                position.entries[index] = position.entries[last].clone();
             }
         }
-
-        // costmap を構築（get_candidates で使用。1-best のコストを使う）
-        let mut costmap: FxHashMap<&WordNode, f32> =
-            FxHashMap::with_capacity_and_hasher(kbest_map.len(), Default::default());
-        for (node, entries) in &kbest_map {
-            if let Some(best) = entries.first() {
-                costmap.insert(node, best.cost);
-            }
-        }
-
-        // ロックを解放
-        drop(user_data);
 
         // 後ろ向きに候補を探していく
         let eos_pos = (yomi.len() + 1) as i32;
-        let eos = lattice
-            .get(eos_pos)
-            .with_context(|| format!("EOS node not found at position {}", eos_pos))?
+        let eos_position = position_at(&positions, eos_pos)
+            .with_context(|| format!("EOS node not found at position {}", eos_pos))?;
+        let eos = eos_position
+            .nodes
             .first()
             .with_context(|| format!("EOS node list is empty at position {}", eos_pos))?;
-        let bos = lattice
-            .get(0)
-            .with_context(|| "BOS node not found at position 0")?
-            .first()
-            .with_context(|| "BOS node list is empty at position 0")?;
-
         // EOS の k-best エントリからそれぞれパスを抽出
-        let eos_entries = kbest_map
-            .get(eos)
-            .with_context(|| format!("k-best entries not found for EOS at position {}", eos_pos))?;
+        let eos_entries = &eos_position.entries[0];
+        let breakdown = BreakdownContext {
+            lattice,
+            user_data: &user_data,
+            positions: &positions,
+        };
 
         let mut all_paths: Vec<KBestPath> = Vec::with_capacity(k);
         let mut seen_patterns: FxHashSet<Vec<(i32, usize)>> =
@@ -322,34 +400,19 @@ impl GraphResolver {
             let mut path: Vec<Vec<Candidate>> = Vec::new();
             let mut word_ids: Vec<Option<i32>> = Vec::new();
             let path_cost = eos_entry.cost; // EOS エントリの累積コスト = 真のパスコスト
-            let mut cur_node = eos_entry.prev_node;
-            let mut cur_rank = eos_entry.prev_rank;
+            let mut end_pos = eos.start_pos;
+            let mut entry = eos_entry;
 
-            while cur_node != bos {
-                if cur_node.surface != "__EOS__" {
-                    let end_pos = cur_node.start_pos + (cur_node.yomi.len() as i32);
-                    let candidates = self.get_candidates(cur_node, lattice, &costmap, end_pos);
-                    path.push(candidates);
-                    word_ids.push(cur_node.word_id_and_score.map(|(id, _)| id));
-                }
-
-                // cur_node の kbest_map から cur_rank 番目のエントリを辿る
-                let entries = match kbest_map.get(cur_node) {
-                    Some(e) => e,
-                    None => break,
-                };
-                let entry = match entries.get(cur_rank) {
-                    Some(e) => e,
-                    None => {
-                        // rank が範囲外の場合は 0 番目にフォールバック
-                        match entries.first() {
-                            Some(e) => e,
-                            None => break,
-                        }
-                    }
-                };
-                cur_node = entry.prev_node;
-                cur_rank = entry.prev_rank;
+            // BOS (位置 0) に着くまで戻る
+            while end_pos != 0 {
+                let position = position_at(&positions, end_pos)
+                    .with_context(|| format!("Node list not found at position {end_pos}"))?;
+                let index = entry.prev_index as usize;
+                let node = &position.nodes[index];
+                path.push(breakdown.get_candidates(node, position, end_pos));
+                word_ids.push(node.word_id_and_score.map(|(id, _)| id));
+                entry = &position.entries[index][entry.prev_rank as usize];
+                end_pos = node.start_pos;
             }
             path.reverse();
             word_ids.reverse();
@@ -399,47 +462,38 @@ impl GraphResolver {
 
         Ok(all_paths)
     }
+}
 
-    fn get_candidates<U: SystemUnigramLM, B: SystemBigramLM>(
-        &self,
-        node: &WordNode,
-        lattice: &LatticeGraph<U, B>,
-        costmap: &FxHashMap<&WordNode, f32>,
-        end_pos: i32,
-    ) -> Vec<Candidate> {
-        // end_pos で終わる単語を得る。
-        let Some(node_list) = lattice.node_list(end_pos) else {
-            error!(
-                "Node list not found at end_pos={} for node '{}'",
-                end_pos, node.surface
-            );
-            return Vec::new();
-        };
+/// 文節の候補を集めるときに参照するもの
+struct BreakdownContext<'a, U: SystemUnigramLM, B: SystemBigramLM> {
+    lattice: &'a LatticeGraph<U, B>,
+    user_data: &'a UserData,
+    positions: &'a Positions<'a>,
+}
 
-        let mut strict_results: Vec<Candidate> = node_list
+impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
+    /// `node` と同じ範囲の候補を返す。`position` は `end_pos` で終わるノードの一覧。
+    fn get_candidates(&self, node: &WordNode, position: &Position, end_pos: i32) -> Vec<Candidate> {
+        let mut strict_results: Vec<Candidate> = position
+            .nodes
             .iter()
-            .filter(|alt_node| {
+            .enumerate()
+            .filter(|(_, alt_node)| {
                 alt_node.start_pos == node.start_pos // 同じ位置かそれより前から始まっている
                     && alt_node.yomi.len() == node.yomi.len() // 同じ長さの単語を得る
             })
-            .map(|f| Candidate {
+            .map(|(index, f)| Candidate {
                 surface: f.surface.clone(),
                 yomi: f.yomi.clone(),
-                cost: *costmap.get(f).unwrap_or_else(|| {
-                    error!(
-                        "Cost not found for node '{}' at pos {}",
-                        f.surface, f.start_pos
-                    );
-                    &f32::MAX
-                }),
+                cost: position.best_cost(index).unwrap_or(f32::MAX),
                 compound_word: false,
             })
             .collect();
         strict_results.sort();
 
         // Viterbi パス上のノードを先頭に配置する。
-        // costmap はノード単体の 1-best コストなので、bigram を考慮した最適パス上のノードと
-        // costmap でのソート順が一致しない場合がある。パス上のノードを優先表示する。
+        // 各候補のコストはノード単体の 1-best コストなので、bigram を考慮した最適パス上のノードと
+        // コストでのソート順が一致しない場合がある。パス上のノードを優先表示する。
         let path_surface = &node.surface;
         if let Some(pos) = strict_results
             .iter()
@@ -457,17 +511,15 @@ impl GraphResolver {
         // そのほか、ここより深い階層のハードコードされているものは、すべて、ヒューリスティック。
         if strict_results.len() < 5 {
             let mut candidates: Vec<Candidate> = Vec::new();
-            Self::collect_breakdown_results(
+            self.collect_breakdown_results(
                 &node.yomi,
                 node.yomi.len(),
                 node.start_pos,
                 &mut candidates,
                 String::new(),
                 String::new(),
-                lattice,
                 end_pos,
                 0,
-                &costmap,
                 0_f32,
                 None,
             );
@@ -482,19 +534,18 @@ impl GraphResolver {
 
     /// - `tail_cost`: 末尾から辿った場合のコスト
     #[allow(clippy::too_many_arguments)]
-    fn collect_breakdown_results<U: SystemUnigramLM, B: SystemBigramLM>(
+    fn collect_breakdown_results(
+        &self,
         node_yomi: &str,
         required_len: usize,
         min_start_pos: i32,
         strict_results: &mut Vec<Candidate>,
         cur_surface: String,
         cur_yomi: String,
-        lattice: &LatticeGraph<U, B>,
         end_pos: i32,
         depth: i32,
-        cost_map: &&FxHashMap<&WordNode, f32>,
         tail_cost: f32,
-        next_node: Option<&WordNode>,
+        next_node: Option<(&WordNode, PairWords)>,
     ) {
         if depth > 4 {
             // depth が深過ぎたら諦める。
@@ -516,44 +567,39 @@ impl GraphResolver {
             return;
         }
 
-        let Some(targets) = lattice.node_list(end_pos) else {
+        let Some(targets) = position_at(self.positions, end_pos) else {
             // 直前のノードはない場合ある。
             return;
         };
-        trace!("Targets: {:?}", targets);
+        trace!("Targets: {:?}", targets.nodes);
         // ここの 3、はヒューリスティックな値。
         // たとえば、3単語までブレーくダウンするとすれば、3**3 辿ることになるわけだから
         // 相当気を塚うひつようがあるだろう。
         // 上位 3 件だけあればよいので、全件を集めてソートせずに上位だけを保持する。
         const MAX_TARGETS: usize = 3;
         let mut top_targets: Vec<BreakDown> = Vec::with_capacity(MAX_TARGETS);
-        for breakdown in targets
-            .iter()
-            .filter(|cur| {
-                // 単語の開始位置が、node の表示範囲内に収まっているもののみをリストアップする
-                min_start_pos <= cur.start_pos
-                    // 元々の候補と完全に一致しているものは除外。
-                    && cur.yomi != node_yomi
-            })
-            .map(|f| {
-                let head_cost = cost_map.get(f).copied().unwrap_or_else(|| {
-                    error!(
-                        "Cost not found in breakdown for node '{}' at pos {}",
-                        f.surface, f.start_pos
-                    );
-                    f32::MAX
-                });
-                BreakDown {
-                    node: f,
-                    head_cost, // 先頭から辿った場合のコスト
-                    tail_cost: tail_cost
-                        + lattice.get_node_cost(f)
-                        + next_node
-                            .map(|nn| lattice.get_edge_cost(f, nn))
-                            .unwrap_or_else(|| lattice.get_default_edge_cost()),
+        for (index, node) in targets.nodes.iter().enumerate() {
+            // 単語の開始位置が、node の表示範囲内に収まっているもののみをリストアップする。
+            // 元々の候補と完全に一致しているものは除外。
+            if node.start_pos < min_start_pos || node.yomi == node_yomi {
+                continue;
+            }
+            let info = &targets.infos[index];
+            let edge_cost = match next_node {
+                Some((next_node, next_words)) => {
+                    let user_cost = self.user_data.bigram_cost(info.user_words, next_words);
+                    self.lattice
+                        .get_edge_cost_detail(node, next_node, user_cost)
+                        .0
                 }
-            })
-        {
+                None => self.lattice.get_default_edge_cost(),
+            };
+            let breakdown = BreakDown {
+                node,
+                user_words: info.user_words,
+                head_cost: targets.best_cost(index).unwrap_or(f32::MAX),
+                tail_cost: tail_cost + info.cost + edge_cost,
+            };
             push_top_k(&mut top_targets, MAX_TARGETS, breakdown, |a, b| {
                 a.cmp(b) == Ordering::Less
             });
@@ -580,31 +626,36 @@ impl GraphResolver {
                 );
                 continue; // Skip this breakdown candidate
             }
-            Self::collect_breakdown_results(
+            self.collect_breakdown_results(
                 node_yomi,
                 required_len - target.node.yomi.len(),
                 min_start_pos,
                 strict_results,
                 target.node.surface.clone() + cur_surface.as_str(),
                 target.node.yomi.clone() + cur_yomi.as_str(),
-                lattice,
                 end_pos - (target.node.yomi.len() as i32),
                 depth + 1,
-                cost_map,
                 tail_cost + target.tail_cost,
-                Some(target.node),
+                Some((target.node, target.user_words)),
             )
         }
     }
 }
 
-#[derive(PartialEq, Debug)]
+#[derive(Debug)]
 struct BreakDown<'a> {
     node: &'a WordNode,
+    user_words: PairWords,
     /// 先頭から辿った場合のコスト
     pub head_cost: f32,
     /// 末尾から辿った場合のコスト
     pub tail_cost: f32,
+}
+
+impl PartialEq for BreakDown<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
 }
 
 impl Eq for BreakDown<'_> {}
@@ -659,6 +710,14 @@ mod tests {
             push_top_k(&mut v, k, item, |a, b| a.0 < b.0);
         }
         v
+    }
+
+    #[test]
+    fn test_duplicated_nodes() {
+        let node = |surface| WordNode::new(0, surface, "１えん", None, true);
+        let nodes = [node("１円"), node("一円"), node("１円"), node("１円")];
+        assert_eq!(duplicated_nodes(&nodes), vec![(0, 3), (2, 3)]);
+        assert!(duplicated_nodes(&nodes[..2]).is_empty());
     }
 
     #[test]
