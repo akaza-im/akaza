@@ -190,7 +190,7 @@ unigram は MARISA Trie 形式、bigram と skip-bigram は前単語ごとに後
 | `bigram.model` | n-gram テーブル: word_id1 → (word_id2, 8bit score) の列 | 単語間遷移コスト |
 | `skip_bigram.model` | n-gram テーブル: 同上 | 1語スキップ遷移コスト |
 
-n-gram テーブルのファイルフォーマットは `libakaza/src/lm/ngram_table.rs`、採用の経緯は [ADR 0005](https://github.com/akaza-im/akaza/blob/main/docs/adr/0005-row-oriented-ngram-table.md) を参照。v2026.1219.0 以前のモデル（MARISA Trie と `.scores` の組）も読み込める。
+n-gram テーブルのファイルフォーマットは `libakaza/src/lm/ngram_table.rs`、採用の経緯は [ADR 0005](https://github.com/akaza-im/akaza/blob/main/docs/adr/0005-row-oriented-ngram-table.md) と [ADR 0008](https://github.com/akaza-im/akaza/blob/main/docs/adr/0008-compact-ngram-blocks.md) を参照。v2026.1219.0 以前のモデル（MARISA Trie と `.scores` の組）も読み込める。
 
 ユーザー言語モデルはプレインテキスト形式で保存され、システム言語モデルより優先して参照される。詳細は[ユーザーデータ](user-data.md)を参照。
 

@@ -53,7 +53,7 @@ use crate::kana_kanji::base::{KanaKanjiDict, ScoredSurface};
 use crate::kana_trie::base::KanaTrie;
 use crate::katakana::to_katakana;
 use crate::lm::base::SystemUnigramLM;
-use crate::lm::ngram_table::{Bytes, read_bits};
+use crate::lm::ngram_table::{BitWriter, Bytes, bit_width, read_bits};
 use crate::lm::word_lookup::find_word;
 
 const MAGIC: [u8; 8] = *b"AKZLEXI\x01";
@@ -433,31 +433,8 @@ fn trie_bytes(trie: &Trie) -> Result<Vec<u8>> {
     Ok(writer.into_inner()?)
 }
 
-fn bit_width(max: u32) -> usize {
-    (u32::BITS - max.leading_zeros()) as usize
-}
-
 fn u32_at(bytes: &[u8], pos: usize) -> u32 {
     u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap())
-}
-
-/// [`read_bits`] で読める形で、下位ビットから詰めて書く
-#[derive(Default)]
-struct BitWriter {
-    bytes: Vec<u8>,
-    len: usize,
-}
-
-impl BitWriter {
-    fn push(&mut self, value: u32, width: usize) {
-        for i in 0..width {
-            if self.len.is_multiple_of(8) {
-                self.bytes.push(0);
-            }
-            *self.bytes.last_mut().unwrap() |= ((value >> i & 1) as u8) << (self.len % 8);
-            self.len += 1;
-        }
-    }
 }
 
 #[cfg(test)]

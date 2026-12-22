@@ -8,32 +8,45 @@
 //! 整数はすべてリトルエンディアン。u24 は 3 バイト。
 //!
 //! ```text
-//! magic          [8]  "AKZNGRM\x01" (末尾の 1 バイトがバージョン)
+//! magic          [8]  "AKZNGRM\x02" (末尾の 1 バイトがバージョン)
 //! num_words      u32  単語 ID の上限 + 1
 //! num_entries    u32  ペアの数
 //! default_cost   f32  表にないペアのコスト
-//! min_cost       f32  スコア 0 のコスト
-//! cost_step      f32  スコア 1 あたりのコスト
 //! metadata_len   u32
+//! costs          f32 × 256  スコア → コスト
 //! metadata       [metadata_len]  "キー\t値\n" の繰り返し
-//! ranks          u24 × num_words        単語 ID → 内部 ID
-//! row_offsets    u32 × (num_words + 1)  内部 ID → rows 内の行の範囲
-//! rows           行の並び
+//! ranks          単語 ID → 内部 ID。num_words - 1 を表せるビット幅で詰める
+//! group_offsets  u32 × (グループ数 + 1)  groups 内の各グループの範囲
+//! groups         グループの並び
 //! ```
 //!
 //! 内部 ID は後続語として現れる種類数の多い順に振る。よく使う語の ID が小さくなり、差分が縮む。
 //!
+//! グループは、内部 ID の順に [`ROWS_PER_GROUP`] 行ずつまとめたもの。
+//!
+//! ```text
+//! width          u8                         row_ends のビット幅
+//! row_ends       width bit × ROWS_PER_GROUP  各行の終わりの位置 (先頭の行基準)
+//! rows           行の並び
+//! ```
+//!
 //! 行は、後続語の内部 ID を昇順に並べて [`BLOCK_LEN`] 件ずつのブロックに分けたもの。
 //!
 //! ```text
-//! len            u24                    後続語の数。後続語がない行は 0 バイト
+//! len            LEB128                 後続語の数。後続語がない行は 0 バイト
 //! first_ids      u24 × ブロック数        各ブロックの先頭の内部 ID
 //! block_offsets  u24 × (ブロック数 - 1)  2 番目以降のブロックの位置 (先頭ブロック基準)
 //! blocks:
-//!   width        u8                     差分のビット幅
-//!   deltas       width bit × (件数 - 1)  直前の ID との差 - 1。バイト境界まで 0 で埋める
-//!   scores       u8 × 件数               コスト = min_cost + cost_step × スコア
+//!   widths       u8                     下位 5 bit: low_width、上位 3 bit: score_width (7 は 8 bit)
+//!   min_score    u8                     ブロック内のスコアの最小値
+//!   scores       score_width bit × 件数        スコア - min_score
+//!   lows         low_width bit × (件数 - 1)    gap の下位ビット
+//!   highs        gap の上位ビット。値 0, 1, 2, … ごとに、件数だけ 1 を並べて 0 で区切る
 //! ```
+//!
+//! gap は「後続語の内部 ID - ブロックの先頭の内部 ID - 1」で、2 件目以降について記録する
+//! (Elias-Fano 符号)。上位ビットの値が同じものだけを比べればよいので、先頭から順に復号しなくても
+//! 目的の ID を探せる。ビット列は下位ビットから隙間なく詰め、ブロックの終わりだけバイト境界に揃える。
 
 use std::fs::File;
 use std::ops::{Deref, Range};
@@ -43,10 +56,14 @@ use memmap2::Mmap;
 
 use crate::lm::model_metadata::{AKAZA_DATA_VERSION_KEY, BUILD_TIMESTAMP_KEY, ModelMetadata};
 
-const MAGIC: [u8; 8] = *b"AKZNGRM\x01";
-const HEADER_LEN: usize = 32;
+const MAGIC: [u8; 8] = *b"AKZNGRM\x02";
+const HEADER_LEN: usize = 24;
+const NUM_SCORES: usize = 256;
 const BLOCK_LEN: usize = 64;
+const ROWS_PER_GROUP: usize = 16;
 const U24_MAX: usize = 0xff_ffff;
+/// 行の len のバイト数の上限。内部 ID は 24 bit なので 4 バイトに収まる
+const MAX_LEN_BYTES: usize = 4;
 
 /// ファイルの中身。メモリ上に作ったものか、mmap したもの
 pub(crate) enum Bytes {
@@ -72,12 +89,12 @@ pub struct NgramTable {
     num_words: usize,
     num_entries: usize,
     default_cost: f32,
-    min_cost: f32,
-    cost_step: f32,
+    costs: Box<[f32; NUM_SCORES]>,
     metadata: Range<usize>,
+    rank_width: usize,
     ranks: Range<usize>,
-    row_offsets: Range<usize>,
-    rows: Range<usize>,
+    group_offsets: Range<usize>,
+    groups: Range<usize>,
 }
 
 impl NgramTable {
@@ -118,17 +135,22 @@ impl NgramTable {
         let num_words = u32_at(8) as usize;
         let num_entries = u32_at(12) as usize;
         let default_cost = f32::from_bits(u32_at(16));
-        let min_cost = f32::from_bits(u32_at(20));
-        let cost_step = f32::from_bits(u32_at(24));
         ensure!(num_words <= U24_MAX + 1, "too many words: {num_words}");
 
-        let metadata = HEADER_LEN..HEADER_LEN + u32_at(28) as usize;
-        let ranks = metadata.end..metadata.end + 3 * num_words;
-        let row_offsets = ranks.end..ranks.end + 4 * (num_words + 1);
-        ensure!(row_offsets.end <= bytes.len(), "file is truncated");
-        let rows = row_offsets.end..bytes.len();
+        let costs_range = HEADER_LEN..HEADER_LEN + 4 * NUM_SCORES;
+        ensure!(costs_range.end <= bytes.len(), "file is truncated");
+        let costs = Box::new(std::array::from_fn(|score| {
+            f32::from_bits(u32_at(costs_range.start + 4 * score))
+        }));
+        let metadata = costs_range.end..costs_range.end + u32_at(20) as usize;
+        let rank_width = rank_width(num_words);
+        let ranks = metadata.end..metadata.end + (rank_width * num_words).div_ceil(8);
+        let num_groups = num_words.div_ceil(ROWS_PER_GROUP);
+        let group_offsets = ranks.end..ranks.end + 4 * (num_groups + 1);
+        ensure!(group_offsets.end <= bytes.len(), "file is truncated");
+        let groups = group_offsets.end..bytes.len();
         ensure!(
-            u32_at(row_offsets.end - 4) as usize == rows.len(),
+            u32_at(group_offsets.end - 4) as usize == groups.len(),
             "file is truncated"
         );
 
@@ -137,12 +159,12 @@ impl NgramTable {
             num_words,
             num_entries,
             default_cost,
-            min_cost,
-            cost_step,
+            costs,
             metadata,
+            rank_width,
             ranks,
-            row_offsets,
-            rows,
+            group_offsets,
+            groups,
         })
     }
 
@@ -177,7 +199,7 @@ impl NgramTable {
         let row = self.row(self.rank(word_id1)?)?;
         let block = row.find_block(target)?;
         let index = block.position(target)?;
-        Some(self.cost(*block.scores.get(index)?))
+        Some(self.costs[block.score(index) as usize])
     }
 
     /// 全ペアを (word_id1, word_id2, cost) で列挙する。順序は不定。
@@ -199,9 +221,10 @@ impl NgramTable {
                 for block in row.iter().flat_map(|row| {
                     (0..row.num_blocks()).filter_map(|block_index| row.block(block_index))
                 }) {
-                    entries.extend(block.ids().zip(block.scores).filter_map(|(rank, &score)| {
+                    entries.extend(block.ids().enumerate().filter_map(|(index, rank)| {
                         let word_id2 = *word_ids.get(rank as usize)?;
-                        Some((word_ids[next_rank], word_id2, self.cost(score)))
+                        let cost = self.costs[block.score(index) as usize];
+                        Some((word_ids[next_rank], word_id2, cost))
                     }));
                 }
                 next_rank += 1;
@@ -211,39 +234,67 @@ impl NgramTable {
     }
 
     #[inline]
-    fn cost(&self, score: u8) -> f32 {
-        self.min_cost + self.cost_step * score as f32
-    }
-
-    #[inline]
     fn rank(&self, word_id: i32) -> Option<u32> {
         let word_id = usize::try_from(word_id).ok()?;
         if word_id >= self.num_words {
             return None;
         }
-        read_u24(&self.bytes[self.ranks.clone()], 3 * word_id)
+        let ranks = &self.bytes[self.ranks.clone()];
+        Some(read_bits(ranks, self.rank_width * word_id, self.rank_width))
     }
 
     #[inline]
     fn row(&self, rank: u32) -> Option<Row<'_>> {
-        let offsets = &self.bytes[self.row_offsets.clone()];
-        let pos = 4 * rank as usize;
-        let start = u32::from_le_bytes(offsets.get(pos..pos + 4)?.try_into().ok()?) as usize;
-        let end = u32::from_le_bytes(offsets.get(pos + 4..pos + 8)?.try_into().ok()?) as usize;
-        let bytes = self.bytes[self.rows.clone()].get(start..end)?;
-        // 後続語がない行は 0 バイトなので、ここで None になる
-        let len = read_u24(bytes, 0)? as usize;
-        Some(Row { bytes, len })
+        let rank = rank as usize;
+        let offsets = &self.bytes[self.group_offsets.clone()];
+        let offset = offsets.get(4 * (rank / ROWS_PER_GROUP)..)?.first_chunk()?;
+        let group = self.bytes[self.groups.clone()].get(u32::from_le_bytes(*offset) as usize..)?;
+
+        let (&width, group) = group.split_first()?;
+        let width = width as usize;
+        let row_end = |index: usize| read_bits(group, width * index, width) as usize;
+        let index = rank % ROWS_PER_GROUP;
+        let start = if index == 0 { 0 } else { row_end(index - 1) };
+        if start == row_end(index) {
+            return None;
+        }
+        Row::parse(group.get(row_ends_len(width) + start..)?)
     }
+}
+
+/// 内部 ID を格納するビット幅
+fn rank_width(num_words: usize) -> usize {
+    bit_width(num_words.saturating_sub(1) as u32)
+}
+
+/// グループの row_ends のバイト数
+#[inline]
+fn row_ends_len(width: usize) -> usize {
+    (width * ROWS_PER_GROUP).div_ceil(8)
 }
 
 /// 1 つの前単語に対する後続語の並び
 struct Row<'a> {
+    /// 行の len の直後からファイルの末尾まで。まとめて 8 バイト読むため、あえて行の終わりで切らない
     bytes: &'a [u8],
     len: usize,
 }
 
 impl<'a> Row<'a> {
+    /// `bytes` は行の先頭からファイルの末尾まで。
+    #[inline]
+    fn parse(bytes: &'a [u8]) -> Option<Row<'a>> {
+        let mut len = 0;
+        for (index, &byte) in bytes.iter().take(MAX_LEN_BYTES).enumerate() {
+            len |= ((byte & 0x7f) as usize) << (7 * index);
+            if byte < 0x80 {
+                let bytes = &bytes[index + 1..];
+                return (len > 0).then_some(Row { bytes, len });
+            }
+        }
+        None
+    }
+
     #[inline]
     fn num_blocks(&self) -> usize {
         self.len.div_ceil(BLOCK_LEN)
@@ -251,7 +302,7 @@ impl<'a> Row<'a> {
 
     #[inline]
     fn first_id(&self, block_index: usize) -> Option<u32> {
-        read_u24(self.bytes, 3 + 3 * block_index)
+        read_u24(self.bytes, 3 * block_index)
     }
 
     /// target を含みうるブロックを探す
@@ -274,7 +325,7 @@ impl<'a> Row<'a> {
     #[inline]
     fn block(&self, block_index: usize) -> Option<Block<'a>> {
         let num_blocks = self.num_blocks();
-        let offsets = 3 + 3 * num_blocks;
+        let offsets = 3 * num_blocks;
         let blocks = offsets + 3 * (num_blocks - 1);
         let start = match block_index {
             0 => 0,
@@ -282,48 +333,124 @@ impl<'a> Row<'a> {
         };
         let len = (self.len - block_index * BLOCK_LEN).min(BLOCK_LEN);
 
-        let (&width, bytes) = self.bytes.get(blocks + start..)?.split_first()?;
-        let deltas_len = ((len - 1) * width as usize).div_ceil(8);
+        let (&[widths, min_score], bits) = self.bytes.get(blocks + start..)?.split_first_chunk()?;
+        let score_width = match widths >> 5 {
+            7 => 8,
+            width => width as usize,
+        };
+        let low_width = (widths & 31) as usize;
+        let lows = score_width * len;
         Some(Block {
             first_id: self.first_id(block_index)?,
-            width: width as usize,
             len,
-            deltas: bytes,
-            scores: bytes.get(deltas_len..deltas_len + len)?,
+            min_score,
+            score_width,
+            low_width,
+            bits,
+            lows,
+            highs: lows + low_width * (len - 1),
         })
     }
 }
 
 struct Block<'a> {
     first_id: u32,
-    width: usize,
     len: usize,
-    /// 差分の先頭から行末まで。1 回で 8 バイト読むため、あえて差分の終わりで切らない
-    deltas: &'a [u8],
-    scores: &'a [u8],
+    min_score: u8,
+    score_width: usize,
+    low_width: usize,
+    /// scores, lows, highs を並べたビット列の先頭からファイルの末尾まで
+    bits: &'a [u8],
+    /// bits 内の lows の位置 (ビット)
+    lows: usize,
+    /// bits 内の highs の位置 (ビット)
+    highs: usize,
 }
 
 impl Block<'_> {
     #[inline]
-    fn ids(&self) -> impl Iterator<Item = u32> + '_ {
-        let mut id = self.first_id;
-        (0..self.len).map(move |index| {
-            if index > 0 {
-                id = id
-                    .wrapping_add(read_bits(self.deltas, (index - 1) * self.width, self.width))
-                    .wrapping_add(1);
-            }
-            id
-        })
+    fn score(&self, index: usize) -> u8 {
+        let score = read_bits(self.bits, self.score_width * index, self.score_width);
+        self.min_score.wrapping_add(score as u8)
     }
 
+    /// `index` 番目の gap の下位ビット
+    #[inline]
+    fn low(&self, index: usize) -> u32 {
+        read_bits(
+            self.bits,
+            self.lows + self.low_width * index,
+            self.low_width,
+        )
+    }
+
+    /// 全ブロックの ID を昇順に列挙する。
+    fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        let mut pos = self.highs;
+        let gaps = (0..self.len - 1).map(move |index| {
+            while pos < self.bits.len() * 8 && read_bits(self.bits, pos, 1) == 0 {
+                pos += 1;
+            }
+            // ここまでの 0 の数が上位ビットの値になる
+            let high = (pos - self.highs - index) as u32;
+            pos += 1;
+            high.wrapping_shl(self.low_width as u32) | self.low(index)
+        });
+        std::iter::once(self.first_id)
+            .chain(gaps.map(|gap| self.first_id.wrapping_add(gap).wrapping_add(1)))
+    }
+
+    /// 上位ビットが `high` 以上の最初の gap について、(highs での位置, 番号) を返す。
+    ///
+    /// highs の中で、`high` 個目の 0 の直後を探す。それより前にある 1 の数が番号になる。
+    #[inline]
+    fn find_high(&self, high: usize) -> Option<(usize, usize)> {
+        let num_gaps = self.len - 1;
+        let mut pos = self.highs;
+        let mut index = 0;
+        let mut rest = high;
+        // 最後の gap を過ぎた後は別のデータなので、そこまでに見つからなければ打ち切る
+        while index < num_gaps {
+            if rest == 0 {
+                return Some((pos, index));
+            }
+            let word = !read_word(self.bits, pos) & ((1 << WORD_BITS) - 1);
+            let zeros = word.count_ones() as usize;
+            let skipped = if zeros < rest {
+                rest -= zeros;
+                index += WORD_BITS - zeros;
+                WORD_BITS
+            } else {
+                let last_zero = (1..rest).fold(word, |word, _| word & (word - 1));
+                let skipped = last_zero.trailing_zeros() as usize + 1;
+                index += skipped - rest;
+                rest = 0;
+                skipped
+            };
+            pos += skipped;
+        }
+        None
+    }
+
+    /// `target` が何番目にあるかを探す。`target` は先頭の ID 以上であること。
     #[inline]
     fn position(&self, target: u32) -> Option<usize> {
-        self.ids()
-            .enumerate()
-            .find(|&(_, id)| id >= target)
-            .filter(|&(_, id)| id == target)
-            .map(|(index, _)| index)
+        let Some(gap) = (target - self.first_id).checked_sub(1) else {
+            return Some(0);
+        };
+        let high = (gap >> self.low_width) as usize;
+        let low = gap & ((1 << self.low_width) - 1);
+
+        let (mut pos, mut index) = self.find_high(high)?;
+        while index < self.len - 1 && read_bits(self.bits, pos, 1) == 1 {
+            let found = self.low(index);
+            if found >= low {
+                return (found == low).then_some(index + 1);
+            }
+            pos += 1;
+            index += 1;
+        }
+        None
     }
 }
 
@@ -333,9 +460,12 @@ fn read_u24(bytes: &[u8], pos: usize) -> Option<u32> {
     Some(u32::from_le_bytes([b[0], b[1], b[2], 0]))
 }
 
-/// bit_pos から width (24 以下) ビットを読む。範囲外は 0 とみなす。
+/// [`read_word`] で必ず読めるビット数
+const WORD_BITS: usize = 56;
+
+/// bit_pos から [`WORD_BITS`] ビット以上を読む。範囲外は 0 とみなす。
 #[inline]
-pub(crate) fn read_bits(bytes: &[u8], bit_pos: usize, width: usize) -> u32 {
+fn read_word(bytes: &[u8], bit_pos: usize) -> u64 {
     let rest = bytes.get(bit_pos / 8..).unwrap_or(&[]);
     let word = match rest.first_chunk::<8>() {
         Some(chunk) => u64::from_le_bytes(*chunk),
@@ -345,7 +475,13 @@ pub(crate) fn read_bits(bytes: &[u8], bit_pos: usize, width: usize) -> u32 {
             u64::from_le_bytes(chunk)
         }
     };
-    ((word >> (bit_pos % 8)) & ((1 << (width & 31)) - 1)) as u32
+    word >> (bit_pos % 8)
+}
+
+/// bit_pos から width (31 以下) ビットを読む。範囲外は 0 とみなす。
+#[inline]
+pub(crate) fn read_bits(bytes: &[u8], bit_pos: usize, width: usize) -> u32 {
+    (read_word(bytes, bit_pos) & ((1 << (width & 31)) - 1)) as u32
 }
 
 /// [`NgramTable`] のバイト列を組み立てる。
@@ -399,14 +535,27 @@ impl NgramTableBuilder {
             _ => ((cost - min_cost) / cost_step).round() as u8,
         };
 
-        let mut rows = Vec::new();
-        let mut row_offsets = vec![0u32];
+        let mut groups = Vec::new();
+        let mut group_offsets = vec![0u32];
         let mut rest = &entries[..];
-        for rank in 0..num_words as u32 {
-            let (row, next) = rest.split_at(rest.partition_point(|e| e.0 == rank));
-            rest = next;
-            write_row(&mut rows, row, to_score)?;
-            row_offsets.push(u32::try_from(rows.len()).context("n-gram table is too large")?);
+        for first_rank in (0..num_words as u32).step_by(ROWS_PER_GROUP) {
+            let mut rows = Vec::new();
+            let mut row_ends = Vec::new();
+            for rank in first_rank..first_rank + ROWS_PER_GROUP as u32 {
+                let (row, next) = rest.split_at(rest.partition_point(|e| e.0 == rank));
+                rest = next;
+                write_row(&mut rows, row, to_score)?;
+                row_ends.push(u32::try_from(rows.len())?);
+            }
+            let width = bit_width(rows.len() as u32);
+            // read_bits が一度に読める幅
+            ensure!(width <= 31, "n-gram table is too large");
+            let mut writer = BitWriter::default();
+            row_ends.iter().for_each(|&end| writer.push(end, width));
+            groups.push(width as u8);
+            groups.extend(writer.bytes);
+            groups.extend(rows);
+            group_offsets.push(u32::try_from(groups.len()).context("n-gram table is too large")?);
         }
 
         let mut metadata_text = String::new();
@@ -423,16 +572,19 @@ impl NgramTableBuilder {
         out.extend((num_words as u32).to_le_bytes());
         out.extend(u32::try_from(entries.len())?.to_le_bytes());
         out.extend(default_cost.to_le_bytes());
-        out.extend(min_cost.to_le_bytes());
-        out.extend(cost_step.to_le_bytes());
         out.extend(u32::try_from(metadata_text.len())?.to_le_bytes());
         debug_assert_eq!(out.len(), HEADER_LEN);
-        out.extend(metadata_text.as_bytes());
-        for rank in ranks {
-            push_u24(&mut out, rank as usize)?;
+        for score in 0..NUM_SCORES {
+            out.extend((min_cost + cost_step * score as f32).to_le_bytes());
         }
-        out.extend(row_offsets.iter().flat_map(|offset| offset.to_le_bytes()));
-        out.extend(rows);
+        out.extend(metadata_text.as_bytes());
+        let mut writer = BitWriter::default();
+        for rank in ranks {
+            writer.push(rank, rank_width(num_words));
+        }
+        out.extend(writer.bytes);
+        out.extend(group_offsets.iter().flat_map(|offset| offset.to_le_bytes()));
+        out.extend(groups);
         Ok(out)
     }
 
@@ -468,18 +620,65 @@ fn write_row(
         if !blocks.is_empty() {
             push_u24(&mut offsets, blocks.len())?;
         }
-        let deltas: Vec<u32> = block.windows(2).map(|w| w[1].1 - w[0].1 - 1).collect();
-        let max_delta = deltas.iter().copied().max().unwrap_or(0);
-        let width = (u32::BITS - max_delta.leading_zeros()) as usize;
-        blocks.push(width as u8);
-        push_bits(&mut blocks, &deltas, width);
-        blocks.extend(block.iter().map(|&(_, _, cost)| to_score(cost)));
+        write_block(&mut blocks, block, &to_score);
     }
-    push_u24(out, row.len())?;
+    push_len(out, row.len());
     out.extend(first_ids);
     out.extend(offsets);
     out.extend(blocks);
     Ok(())
+}
+
+fn write_block(out: &mut Vec<u8>, block: &[(u32, u32, f32)], to_score: impl Fn(f32) -> u8) {
+    let scores: Vec<u8> = block.iter().map(|&(_, _, cost)| to_score(cost)).collect();
+    let min_score = scores.iter().copied().min().unwrap_or(0);
+    let max_score = scores.iter().copied().max().unwrap_or(0);
+    // 上位 3 bit に収めるため、7 bit で足りるときも 8 bit にする
+    let score_width = match bit_width((max_score - min_score) as u32) {
+        7 => 8,
+        width => width,
+    };
+
+    let first_id = block[0].1;
+    let gaps: Vec<u32> = block[1..].iter().map(|e| e.1 - first_id - 1).collect();
+    let max_gap = gaps.last().copied().unwrap_or(0);
+    // lows と highs の合計が最も短くなる分け方を選ぶ
+    let low_width = (0..=bit_width(max_gap))
+        .min_by_key(|&width| width * gaps.len() + (max_gap >> width) as usize)
+        .unwrap_or(0);
+
+    out.push((score_width.min(7) << 5 | low_width) as u8);
+    out.push(min_score);
+    let mut writer = BitWriter::default();
+    for score in scores {
+        writer.push((score - min_score) as u32, score_width);
+    }
+    for gap in &gaps {
+        writer.push(gap & ((1 << low_width) - 1), low_width);
+    }
+    let mut high = 0;
+    for gap in &gaps {
+        for _ in high..gap >> low_width {
+            writer.push(0, 1);
+        }
+        writer.push(1, 1);
+        high = gap >> low_width;
+    }
+    out.extend(writer.bytes);
+}
+
+/// LEB128 で書く
+fn push_len(out: &mut Vec<u8>, mut len: usize) {
+    while len >= 0x80 {
+        out.push(len as u8 | 0x80);
+        len >>= 7;
+    }
+    out.push(len as u8);
+}
+
+/// `max` を表せるビット幅
+pub(crate) fn bit_width(max: u32) -> usize {
+    (u32::BITS - max.leading_zeros()) as usize
 }
 
 fn push_u24(out: &mut Vec<u8>, value: usize) -> Result<()> {
@@ -490,20 +689,27 @@ fn push_u24(out: &mut Vec<u8>, value: usize) -> Result<()> {
     Ok(())
 }
 
-fn push_bits(out: &mut Vec<u8>, values: &[u32], width: usize) {
-    let mut buffer = 0u64;
-    let mut filled = 0;
-    for &value in values {
-        buffer |= (value as u64) << filled;
-        filled += width;
-        while filled >= 8 {
-            out.push(buffer as u8);
-            buffer >>= 8;
-            filled -= 8;
+/// [`read_bits`] で読める形で、下位ビットから詰めて書く
+#[derive(Default)]
+pub(crate) struct BitWriter {
+    pub(crate) bytes: Vec<u8>,
+    /// 書いたビット数
+    pub(crate) len: usize,
+}
+
+impl BitWriter {
+    pub(crate) fn push(&mut self, value: u32, width: usize) {
+        let shift = self.len % 8;
+        let mut value = (value as u64) << shift;
+        if shift > 0 && width > 0 {
+            *self.bytes.last_mut().unwrap() |= value as u8;
+            value >>= 8;
         }
-    }
-    if filled > 0 {
-        out.push(buffer as u8);
+        self.len += width;
+        while self.bytes.len() < self.len.div_ceil(8) {
+            self.bytes.push(value as u8);
+            value >>= 8;
+        }
     }
 }
 
@@ -575,6 +781,35 @@ mod tests {
         );
     }
 
+    /// 後続語の密度とコストの幅を変えて、ブロックの各ビット幅の組み合わせを通す
+    #[test]
+    fn lookup_with_various_widths() {
+        for stride in [1, 2, 3, 17, 400] {
+            for num_costs in [1, 2, 5, 64, 65, 100, 256] {
+                let ids: Vec<i32> = (0..150).map(|i| i * stride + i % stride.min(3)).collect();
+                let mut entries: Vec<(i32, i32, f32)> = ids
+                    .iter()
+                    .map(|&id2| (0, id2, (id2 % num_costs) as f32))
+                    .collect();
+                // どの条件でも 1 段階がちょうど 1.0 になるようにする
+                entries.extend([(1, ids[0], 0.0), (1, ids[1], 255.0)]);
+                // 内部 ID が詰まらないように、間の単語も別の行の後続語にする
+                let others = (0..150 * stride).filter(|id2| ids.binary_search(id2).is_err());
+                entries.extend(others.map(|id2| (2, id2, 1.0)));
+                let table = NgramTable::from_bytes(build(&entries)).unwrap();
+
+                for &(id1, id2, cost) in &entries {
+                    assert_eq!(table.get(id1, id2), Some(cost), "{stride} {num_costs}");
+                }
+                // 後続語の前後にある、表にない ID は見つからない
+                for id2 in ids.iter().flat_map(|id| [id - 1, id + 1, id + stride / 2]) {
+                    assert_eq!(table.get(0, id2).is_some(), ids.contains(&id2));
+                }
+                assert_eq!(table.iter().count(), entries.len());
+            }
+        }
+    }
+
     #[test]
     fn unknown_word_ids() {
         let table = NgramTable::from_bytes(build(&[(1, 2, 3.0)])).unwrap();
@@ -626,7 +861,7 @@ mod tests {
     #[test]
     fn unsupported_version_is_error() {
         let mut bytes = build(&[(1, 2, 3.0)]);
-        bytes[7] = 2;
+        bytes[7] = 1;
         let err = NgramTable::from_bytes(bytes).err().unwrap();
         assert!(err.to_string().contains("version"), "{err}");
     }
