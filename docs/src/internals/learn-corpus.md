@@ -41,7 +41,7 @@ new_count = old_count - delta
 
 ### 運用パラメータ
 
-実際の運用（akaza-default-model）では以下のパラメータが使用されている:
+実際の運用（`default-model/`）では以下のパラメータが使用されている:
 
 | パラメータ | 値 | 意味 |
 |---|---|---|

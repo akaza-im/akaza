@@ -22,7 +22,7 @@
 
 ## 1. セグメンテーション
 
-入力ひらがな列を辞書に存在する単語単位に分割する。内部では **KanaTrie**（かな → 漢字候補のマッピング）を使い、各位置から始まる共通接頭辞をすべて列挙する。
+入力ひらがな列を辞書に存在する単語単位に分割する。内部では **KanaTrie**（読みの共通接頭辞を探すインターフェース）を使い、各位置から始まる共通接頭辞をすべて列挙する。システム辞書では[辞書の索引](#システム辞書の索引)が、ユーザーの学習データではメモリ上の trie が、この検索を受け持つ。
 
 例: `わたしはがっこう` の場合
 
@@ -72,6 +72,8 @@ BOS → [わたし: 私, 渡し, ...] → [は: は, 葉, ...] → [がっこう
 | `word_id` | 言語モデル内の単語 ID |
 | `unigram_cost` | ユニグラムコスト |
 
+システム辞書の候補の単語 ID とコストは、[辞書の索引](#システム辞書の索引)に候補と一緒に入っている。それ以外の候補は、`unigram.model` を引いて求める。
+
 **実装**: `libakaza/src/graph/graph_builder.rs` — `GraphBuilder::construct()`
 
 ## 3. ビタビアルゴリズム（前向き DP）
@@ -85,7 +87,7 @@ BOS → [わたし: 私, 渡し, ...] → [は: は, 葉, ...] → [がっこう
 単語の出現しやすさを表すコスト。加法スムージングを適用した対数確率:
 
 ```
-unigram_cost(word) = -log₁₀((count(word) + α) / (N + α × V))
+unigram_cost(word) = -log₁₀((count(word) + α) / (N + α + V))
 ```
 
 - `count(word)`: コーパスでの出現回数
@@ -103,7 +105,7 @@ unigram_cost(word) = -log₁₀((count(word) + α) / (N + α × V))
 bigram_cost(w_{n-1}, w_n) = -log₁₀(P(w_n | w_{n-1}))
 ```
 
-MARISA Trie に格納されたバイグラム言語モデルから取得する。該当ペアが存在しない場合はデフォルトのフォールバックコストが使用される（**未知バイグラム**）。
+バイグラム言語モデル（[n-gram テーブル](#言語モデル)）から取得する。該当ペアが存在しない場合はデフォルトのフォールバックコストが使用される（**未知バイグラム**）。
 
 #### スキップバイグラムコスト
 
@@ -122,18 +124,20 @@ skip_bigram_cost(w_{n-2}, w_n)
 | フィールド | 内容 |
 |---|---|
 | `cost` | BOS からの累積コスト |
-| `prev_node` | 前のノード |
-| `prev_rank` | 前ノードの何番目のエントリか |
+| `prev_index` | 前のノードが、その終了位置のノード一覧の何番目か |
+| `prev_rank` | 前のノードの何番目のエントリか |
 | コスト内訳 | ユニグラム / バイグラム / 未知バイグラム / スキップバイグラムの各合計 |
 | `token_count` | パス内のトークン数 |
 
 前向き DP では、各ノードについてすべての前ノード × 前ノードの k エントリの組み合わせからコストを計算し、上位 k 個を残す。
 
+この計算は組み合わせの数だけ繰り返すので、文字列での検索を避けている。ノードは終了位置と一覧の中の番号で特定する。ユーザーの学習データも、単語ごとに 1 回だけ番号を引いておき、単語ペアの頻度は番号の組で引く。
+
 **実装**: `libakaza/src/graph/graph_resolver.rs` — `GraphResolver::resolve_k_best()`
 
 ## 4. パス抽出
 
-EOS ノードの k エントリから、`(prev_node, prev_rank)` チェーンを逆向きにたどって k 本のパスを取り出す。
+EOS ノードの k エントリから、`(prev_index, prev_rank)` のチェーンを逆向きにたどって k 本のパスを取り出す。
 
 ### 重複排除
 
@@ -192,9 +196,26 @@ unigram は MARISA Trie 形式、bigram と skip-bigram は前単語ごとに後
 
 n-gram テーブルのファイルフォーマットは `libakaza/src/lm/ngram_table.rs`、採用の経緯は [ADR 0005](https://github.com/akaza-im/akaza/blob/main/docs/adr/0005-row-oriented-ngram-table.md) と [ADR 0008](https://github.com/akaza-im/akaza/blob/main/docs/adr/0008-compact-ngram-blocks.md) を参照。v2026.1219.0 以前のモデル（MARISA Trie と `.scores` の組）も読み込める。
 
-ユーザー言語モデルはプレインテキスト形式で保存され、システム言語モデルより優先して参照される。詳細は[ユーザーデータ](user-data.md)を参照。
+ユーザー言語モデルは暗号化したバイナリ形式で保存され、システム言語モデルより優先して参照される。詳細は[ユーザーデータ](user-data.md)と[ユーザーデータの保護](data-protection.md)を参照。
 
 言語モデルの構築パイプラインについては[データフロー](data-flow.md)を参照。
+
+## システム辞書の索引
+
+SKK 形式の辞書ファイルは、そのままでは検索できない。起動時に辞書と `unigram.model` を突き合わせて索引を作り、`~/.cache/akaza/` にキャッシュする。2 回目以降の起動では、キャッシュを mmap するだけで済む。
+
+| ファイル | 内容 |
+|---|---|
+| `lexicon.cache` | 通常の辞書の索引 |
+| `single_term_lexicon.cache` | 変換範囲の全体と一致するときだけ使う辞書の索引 |
+
+索引は、読みごとに候補と、その単語 ID とユニグラムコストをまとめて持つ。1 回の検索で、読みの共通接頭辞、候補、コストのすべてが得られる。
+
+辞書やモデルのファイル、辞書の設定、akaza のバージョンのどれかが変わると、キャッシュを作り直す。作成中は一時的に数百 MB のメモリを使うため、子プロセスで行い、IME のプロセスにメモリが残らないようにしている。
+
+索引は手元で作るキャッシュで、配布物には含まれない。経緯は [ADR 0006](https://github.com/akaza-im/akaza/blob/main/docs/adr/0006-build-dict-cache-in-child-process.md) と [ADR 0007](https://github.com/akaza-im/akaza/blob/main/docs/adr/0007-merge-dictionary-and-unigram.md) を参照。
+
+**実装**: `libakaza/src/dict/lexicon.rs`, `libakaza/src/dict/system_dicts.rs`, `libakaza/src/dict/cache_process.rs`
 
 ## エンジンの呼び出し
 

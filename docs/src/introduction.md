@@ -14,4 +14,4 @@ Akaza は、Rust で書かれた統計的かな漢字変換エンジンを搭載
 ## リンク
 
 - [GitHub リポジトリ](https://github.com/akaza-im/akaza)
-- [デフォルトモデル](https://github.com/akaza-im/akaza-default-model)
+- [デフォルトモデル](https://github.com/akaza-im/akaza/tree/main/default-model)

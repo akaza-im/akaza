@@ -80,7 +80,7 @@ anthy-unicode プロジェクトおよびコーパスの作成者に感謝する
 
 ## 評価の実行
 
-`akaza-data evaluate` コマンドで評価を実行する。[akaza-default-model](https://github.com/akaza-im/akaza-default-model) リポジトリ内で以下のように使用する:
+`akaza-data evaluate` コマンドで評価を実行する。[`default-model/`](https://github.com/akaza-im/akaza/tree/main/default-model) ディレクトリで以下のように使用する:
 
 ```bash
 akaza-data evaluate \

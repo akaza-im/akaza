@@ -43,7 +43,7 @@ akaza-data model-info data/SKK-JISYO.akaza
 
 ### marisa-trie 形式（unigram.model）
 
-既存のメタデータキー（`__TOTAL_WORDS__`、`__DEFAULT_EDGE_COST__` 等）と同じパターンで、
+既存のメタデータキー（`__TOTAL_WORDS__`、`__UNIQUE_WORDS__`）と同じパターンで、
 特殊キーとして trie に格納される。
 
 ```
@@ -55,7 +55,7 @@ v2026.1219.0 以前の `bigram.model` / `skip_bigram.model` もこの形式で�
 
 ### n-gram テーブル形式（bigram.model / skip_bigram.model）
 
-ヘッダの直後に、`キー\t値` の行として格納される。キーは marisa-trie 形式と同じ。
+ヘッダとコスト表の後に、`キー\t値` の行として格納される。キーは marisa-trie 形式と同じ。
 
 ### テキスト形式（SKK-JISYO.akaza）
 
