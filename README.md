@@ -115,7 +115,7 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
               ▼              ▼              ▼
      ┌────────────┐  ┌────────────┐  ┌────────────┐
      │システム辞書│  │ユーザー辞書│  │ SKK 辞書   │
-     │(MARISA)    │  │(Cedarwood) │  │(複数読込)  │
+     │(索引)      │  │(Cedarwood) │  │(複数読込)  │
      └─────┬──────┘  └─────┬──────┘  └─────┬──────┘
            └───────────┬───┘───────────────┘
                        ▼
@@ -128,7 +128,7 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
     ┌───────────┐ ┌────────┐ ┌────────────────┐
     │ unigram   │ │bigram  │ │ユーザー学習    │
     │ .model    │ │.model  │ │(unigram/bigram)│
-    │(MARISA)   │ │(MARISA)│ │(.txt)          │
+    │(MARISA)   │ │(専用)  │ │(.v2.bin)       │
     └─────┬─────┘ └───┬────┘ └───────┬────────┘
           └────────┬───┘──────────────┘
                    ▼
@@ -141,16 +141,16 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
           └─────────────────┘
 ```
 
-**システム辞書** (`SKK-JISYO.akaza`): 日本語 Wikipedia・青空文庫から抽出した読み→漢字の対応表。MARISA Trie で格納。SKK-JISYO.L に含まれない語彙を補完する役割で、SKK-JISYO.L などと併用することを想定しています。
+**システム辞書** (`SKK-JISYO.akaza`): 日本語 Wikipedia・青空文庫から抽出した読み→漢字の対応表。SKK 辞書形式のテキストで、起動時に unigram のコストとまとめた索引を作り、`~/.cache/akaza/` にキャッシュします（[ADR 0007](docs/adr/0007-merge-dictionary-and-unigram.md)）。SKK-JISYO.L に含まれない語彙を補完する役割で、SKK-JISYO.L などと併用することを想定しています。
 
 **言語モデル**:
 - `unigram.model`: 各単語の出現コスト。MARISA Trie に `(単語ID 24bit, スコア f32)` を格納。
-- `bigram.model`: 単語間の遷移コスト。前の単語ごとに後続の単語 ID とスコア (8bit) をまとめた専用形式で格納（[ADR 0005](docs/adr/0005-row-oriented-ngram-table.md)）。スコアは `-log10(確率)` で表現。
+- `bigram.model`: 単語間の遷移コスト。前の単語ごとに後続の単語 ID とスコア (8bit) をまとめた専用形式で格納（[ADR 0005](docs/adr/0005-row-oriented-ngram-table.md)、[ADR 0008](docs/adr/0008-compact-ngram-blocks.md)）。スコアは `-log10(確率)` で表現。
 - 学習コーパスは日本語 Wikipedia と青空文庫を [Vibrato](https://github.com/daac-tools/vibrato) で形態素解析して構築。
 - 加法スムージング（α=0.00001）でゼロ頻度問題に対応。
 
 **ユーザー学習データ** (`~/.local/share/akaza/`):
-- `unigram.v1.txt` / `bigram.v1.txt`: ユーザーが確定した変換結果の頻度統計
+- `unigram.v2.bin` / `bigram.v2.bin` / `skip_bigram.v2.bin`: ユーザーが確定した変換結果の頻度統計（暗号化したバイナリ形式）
 - `SKK-JISYO.user`: ユーザー定義の読み→漢字辞書
 - 変換確定時に自動更新され、次回変換時にシステムモデルより優先されます
 

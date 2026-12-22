@@ -1,13 +1,13 @@
 # データフロー
 
-Akaza の言語モデルとシステム辞書は、2つのリポジトリに分かれたパイプラインで構築される。
+Akaza の言語モデルとシステム辞書は、2つのディレクトリに分かれたパイプラインで構築される。
 
 | ディレクトリ | 役割 |
 |---|---|
-| [`corpus-stats/`](../../../corpus-stats/) | コーパスの収集・トーカナイズ・統計データ生成 |
-| [`default-model/`](../../../default-model/) | 統計データからモデルと辞書を構築 |
+| [`corpus-stats/`](https://github.com/akaza-im/akaza/tree/main/corpus-stats) | コーパスの収集・トーカナイズ・統計データ生成 |
+| [`default-model/`](https://github.com/akaza-im/akaza/tree/main/default-model) | 統計データからモデルと辞書を構築 |
 
-## 1. コーパス統計の生成 (akaza-corpus-stats)
+## 1. コーパス統計の生成 (corpus-stats)
 
 オープンなコーパスからトーカナイズ済みの n-gram 統計データを生成する。
 わかちがき処理及びよみがな処理には [Vibrato](https://github.com/daac-tools/vibrato) (ipadic) を利用している。
@@ -80,9 +80,9 @@ graph TD
 
 ※ 破線は `-full` バリアントのみで使用される CC-100 のフローを示す。
 
-## 2. モデル構築 (akaza-default-model)
+## 2. モデル構築 (default-model)
 
-akaza-corpus-stats の成果物をダウンロードし、コーパス補正を加えてモデルと辞書を構築する。
+[akaza-corpus-stats](https://github.com/akaza-im/akaza-corpus-stats/releases) のリリースから成果物をダウンロードし、コーパス補正を加えてモデルと辞書を構築する。
 
 ### コーパス補正
 
@@ -102,6 +102,7 @@ graph TD
         corpus_stats[akaza-corpus-stats<br/>GitHub Releases]
         training[training-corpus/<br/>must/should/may.txt]
         unidic[UniDic]
+        sudachi[SudachiDict]
         skk_base[dict/SKK-JISYO.akaza]
     end
 
@@ -115,6 +116,7 @@ graph TD
     corpus_stats --> |vocab| make_dict[akaza-data make-dict]
     training --> make_dict
     unidic --> make_dict
+    sudachi --> make_dict
     skk_base --> make_dict
     make_dict --> system_dict[SKK-JISYO.akaza<br/>システム辞書]
 ```
@@ -139,5 +141,5 @@ IPAdic はコーパス（Wikipedia・青空文庫）のトーカナイズに使�
 ## 3. ユーザー言語モデル
 
 Akaza はユーザーごとに学習が可能なように設計されている。
-シンプルに実装するために、ユーザー言語モデルはプレインテキスト形式で保存される。
-プレインテキスト形式なので、ユーザーは自分の好きなようにファイルを変更することが可能である。
+学習データは、変換履歴をそのまま読めないように、暗号化したバイナリ形式で保存される。
+詳細は[ユーザーデータ](user-data.md)と[ユーザーデータの保護](data-protection.md)を参照。

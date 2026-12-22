@@ -1,5 +1,7 @@
 # 性能調査ノート (2026-02-25)
 
+> このノートは調査した時点の記録。その後、モデルの mmap 化、n-gram の専用形式（[ADR 0005](https://github.com/akaza-im/akaza/blob/main/docs/adr/0005-row-oriented-ngram-table.md)、[ADR 0008](https://github.com/akaza-im/akaza/blob/main/docs/adr/0008-compact-ngram-blocks.md)）、辞書の索引への統合（[ADR 0007](https://github.com/akaza-im/akaza/blob/main/docs/adr/0007-merge-dictionary-and-unigram.md)）を行ったので、モデルの形式、キャッシュのファイル名、計測値は現在と異なる。現在の構成は[変換エンジンの仕組み](../conversion-engine.md)を参照。
+
 ## ベースライン (release build, akaza-data bench 50文)
 
 ```
