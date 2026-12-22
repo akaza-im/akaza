@@ -1,5 +1,25 @@
 # Changelog
 
+## [v2026.1222.0](https://github.com/akaza-im/akaza/compare/v2026.1219.0...v2026.1222.0) - 2026-12-22
+
+- fix: Home/Endキーで確定してからカーソル移動する by @kanalia7355 in https://github.com/akaza-im/akaza/pull/598
+- feat: 句読点・記号・空白スタイルを設定できるようにする by @kanalia7355 in https://github.com/akaza-im/akaza/pull/597
+- feat: 助数詞テーブルに両・組・粒・株・隻を追加し、局・敗・棟を統合する by @kanalia7355 in https://github.com/akaza-im/akaza/pull/596
+- docs: 句読点・記号・空白スタイル設定のADRを追加 by @tokuhirom in https://github.com/akaza-im/akaza/pull/601
+- perf: モデルと辞書キャッシュを mmap で読み込む by @tokuhirom in https://github.com/akaza-im/akaza/pull/602
+- feat: bigram / skip-bigram を行指向の専用形式で格納する by @tokuhirom in https://github.com/akaza-im/akaza/pull/603
+- perf: 辞書キャッシュを子プロセスで作る by @tokuhirom in https://github.com/akaza-im/akaza/pull/604
+- perf: 辞書の索引に unigram のコストをまとめる by @tokuhirom in https://github.com/akaza-im/akaza/pull/605
+- perf: k-best 探索で単語と学習データを番号で引く by @tokuhirom in https://github.com/akaza-im/akaza/pull/606
+- perf: n-gram テーブルの詰め方を見直して 2 割小さくする by @tokuhirom in https://github.com/akaza-im/akaza/pull/607
+- docs: ドキュメントを現在の実装に合わせる by @tokuhirom in https://github.com/akaza-im/akaza/pull/608
+- docs: 将来計画と OSS 日本語 IME の動向調査を追加する by @tokuhirom in https://github.com/akaza-im/akaza/pull/609
+- AJIMEE-Bench で変換精度を評価できるようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/611
+- .deb を作ってリリースに添付する by @tokuhirom in https://github.com/akaza-im/akaza/pull/614
+- SKK 辞書の送りあり項目で読みが重なると候補が欠ける問題を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/612
+- fix: skip-bigram モデルを読めなかった理由をログに出す by @tokuhirom in https://github.com/akaza-im/akaza/pull/610
+- make evaluate で SKK-JISYO.L を読むようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/613
+
 ## [v2026.1219.0](https://github.com/akaza-im/akaza/compare/v2026.1218.0...v2026.1219.0) - 2026-12-19
 
 - ci: workflow に最小権限の permissions を明示 by @tokuhirom in https://github.com/akaza-im/akaza/pull/592
