@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod context;
 pub mod current_state;
+pub mod engine_host;
 pub mod input_mode;
 pub mod keymap;
 pub mod ui;

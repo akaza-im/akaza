@@ -8,7 +8,7 @@
 //! [`init`] が子としての処理を引き受ける。設計の経緯は `docs/adr/0006-build-dict-cache-in-child-process.md`。
 
 use std::io::{self, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
@@ -49,12 +49,38 @@ fn run_child() -> Result<()> {
     SystemDicts::build_cache(&sources)
 }
 
-/// 子プロセスでキャッシュを作り、終了を待つ。
+/// キャッシュを作っている子プロセス
 ///
-/// [`init`] が呼ばれていないときは何もせず `Ok(false)` を返す。
-pub(crate) fn build_cache(sources: &DictSources) -> Result<bool> {
+/// drop しても子プロセスは止まらず、キャッシュを作り終えるまで動き続ける。
+pub struct CacheProcess {
+    child: Child,
+}
+
+impl CacheProcess {
+    /// 終わっていれば `Some` を返す。終わるのを待たない。失敗していたらエラーを返す。
+    pub fn try_wait(&mut self) -> Result<Option<()>> {
+        self.child.try_wait()?.map(check_status).transpose()
+    }
+
+    /// 終わるまで待つ
+    pub(crate) fn wait(mut self) -> Result<()> {
+        check_status(self.child.wait()?)
+    }
+}
+
+fn check_status(status: ExitStatus) -> Result<()> {
+    if !status.success() {
+        bail!("Dictionary cache process failed: {status}");
+    }
+    Ok(())
+}
+
+/// 子プロセスでキャッシュを作り始める。
+///
+/// [`init`] が呼ばれていないときは何もせず `Ok(None)` を返す。
+pub(crate) fn spawn(sources: &DictSources) -> Result<Option<CacheProcess>> {
     if !INITIALIZED.load(Ordering::Relaxed) {
-        return Ok(false);
+        return Ok(None);
     }
 
     let request = serde_saphyr::to_string(sources)?;
@@ -69,16 +95,16 @@ pub(crate) fn build_cache(sources: &DictSources) -> Result<bool> {
         .context("Cannot spawn dictionary cache process")?;
     info!("Building dictionary cache in process {}", child.id());
 
-    // stdin はここで drop して閉じる。書き込みに失敗しても、子プロセスの終了は必ず待つ。
+    // stdin はここで drop して閉じる。書き込みに失敗したら、子プロセスも入力を読めずに失敗する。
+    // そのときも終了は必ず待つ。
     let written = child
         .stdin
         .take()
         .context("Cannot open stdin of dictionary cache process")
         .and_then(|mut stdin| Ok(stdin.write_all(request.as_bytes())?));
-    let status = child.wait()?;
-    if !status.success() {
-        bail!("Dictionary cache process failed: {status}");
+    if let Err(err) = written {
+        child.wait()?;
+        return Err(err);
     }
-    written?;
-    Ok(true)
+    Ok(Some(CacheProcess { child }))
 }

@@ -40,7 +40,7 @@ unsafe extern "C" {
     pub fn ibus_bus_new() -> *mut IBusBus;
     pub fn ibus_init();
     pub fn ibus_main();
-
+    pub fn ibus_quit();
 }
 
 pub fn to_gboolean(b: bool) -> gboolean {
