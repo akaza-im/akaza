@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use super::ibus_client::IBusClient;
 
-/// ibus-daemon が接続を受け付けるまで待つ上限
+/// ibus-daemon やエンジンの準備ができるまで待つ上限
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// キー入力の結果が届くまで待つ上限
 const RECEIVE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -106,7 +106,9 @@ impl IBusTestHarness {
         )?;
         wait_for_file(&ibus_socket)?;
 
-        self.client = Some(IBusClient::connect(&ibus_address)?);
+        let client = IBusClient::connect(&ibus_address)?;
+        wait_for_engine(&client)?;
+        self.client = Some(client);
         Ok(())
     }
 
@@ -181,6 +183,21 @@ fn wait_for_file(path: &Path) -> Result<()> {
     while !path.exists() {
         if Instant::now() >= deadline {
             bail!("Timed out waiting for {}", path.display());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+/// エンジンがキーを受け取れるようになるまで待つ
+///
+/// 辞書キャッシュを作っている間、エンジンがキーをアプリケーションに素通しすることがある。
+/// ひらがなモードへの切り替えは最初の状態を変えないので、これを消費するかどうかで見分ける。
+fn wait_for_engine(client: &IBusClient) -> Result<()> {
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while !client.send_key("Henkan") {
+        if Instant::now() >= deadline {
+            bail!("Timed out waiting for the engine to accept keys");
         }
         thread::sleep(Duration::from_millis(20));
     }
