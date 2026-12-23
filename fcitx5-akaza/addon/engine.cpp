@@ -2,17 +2,48 @@
 
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/key.h>
+#include <fcitx-utils/fs.h>
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/misc.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputpanel.h>
+#include <fcitx/statusarea.h>
 #include <fcitx/text.h>
 #include <fcitx/userinterface.h>
 
 namespace {
 
 constexpr uint64_t POLL_INTERVAL_USEC = 100000;
+
+struct InputMode {
+    AkazaInputMode mode;
+    const char *symbol;
+    const char *label;
+};
+
+// メニューに並べる順
+constexpr InputMode INPUT_MODES[] = {
+    {AKAZA_MODE_HIRAGANA, "あ", "ひらがな"},
+    {AKAZA_MODE_KATAKANA, "ア", "カタカナ"},
+    {AKAZA_MODE_HALFWIDTH_KATAKANA, "ｱ", "半角カタカナ"},
+    {AKAZA_MODE_FULLWIDTH_ALNUM, "Ａ", "全角英数"},
+    {AKAZA_MODE_ALNUM, "A", "半角英数"},
+};
+
+// 読み込みが終わるまでは nullptr
+const InputMode *currentInputMode(AkazaHost *host) {
+    if (host) {
+        const auto current = akaza_input_mode(host);
+        for (const auto &it : INPUT_MODES) {
+            if (it.mode == current) {
+                return &it;
+            }
+        }
+    }
+    return nullptr;
+}
 
 uint32_t keysymFromName(const char *name) {
     // 知らない名前には FcitxKey_None (0) が返る
@@ -64,8 +95,7 @@ public:
     // 切り替えは Rust から戻ったあとに反映されるので、最後に表示を更新する
     ~Ui() {
         if (modeChanged_) {
-            ic_->updateUserInterface(
-                fcitx::UserInterfaceComponent::StatusArea);
+            engine_->updateInputMode(ic_);
         }
     }
 
@@ -112,15 +142,120 @@ private:
 
 } // namespace
 
-AkazaEngine::AkazaEngine(fcitx::Instance *instance)
-    : instance_(instance),
-      host_(akaza_new(keysymFromName, AKAZA_CACHE_BUILDER)) {
-    if (host_) {
-        status_ = akaza_poll(host_.get());
-    }
+AkazaEngine::AkazaEngine(fcitx::Instance *instance) : instance_(instance) {
+    setupMenu();
+    load();
+}
+
+void AkazaEngine::load() {
+    // 古い方が学習データを保存し終えてから、新しい方で読む
+    host_.reset();
+    host_.reset(akaza_new(keysymFromName, AKAZA_CACHE_BUILDER));
+    status_ = host_ ? akaza_poll(host_.get()) : AKAZA_FAILED;
+    pollTimer_.reset();
     if (status_ == AKAZA_LOADING) {
         pollUntilLoaded();
     }
+    setupUserDictMenu();
+}
+
+void AkazaEngine::reloadConfig() {
+    auto *ic = instance_->inputContextManager().lastFocusedInputContext();
+    const bool active =
+        ic && ic->hasFocus() && instance_->inputMethodEngine(ic) == this;
+    if (active) {
+        ic->inputPanel().reset();
+    }
+    load();
+    if (active) {
+        showStatus(ic);
+        updateInputMode(ic);
+    }
+}
+
+void AkazaEngine::setupMenu() {
+    auto &ui = instance_->userInterfaceManager();
+
+    inputModeAction_.setLongText("入力モード");
+    inputModeAction_.registerAction("akaza-input-mode", &ui);
+    for (const auto &it : INPUT_MODES) {
+        auto action = std::make_unique<fcitx::SimpleAction>();
+        action->setShortText(it.label);
+        action->setCheckable(true);
+        action->connect<fcitx::SimpleAction::Activated>(
+            [this, mode = it.mode](fcitx::InputContext *ic) {
+                setInputMode(ic, mode);
+            });
+        action->registerAction("akaza-input-mode-" + std::to_string(it.mode),
+                               &ui);
+        inputModeMenu_.addAction(action.get());
+        inputModeActions_.push_back(std::move(action));
+    }
+    inputModeAction_.setMenu(&inputModeMenu_);
+
+    userDictAction_.setShortText("ユーザー辞書");
+    userDictAction_.registerAction("akaza-user-dict", &ui);
+    userDictAction_.setMenu(&userDictMenu_);
+
+    settingsAction_.setShortText("Akaza の設定");
+    settingsAction_.connect<fcitx::SimpleAction::Activated>(
+        [](fcitx::InputContext *) {
+            fcitx::startProcess({"akaza-conf", "--fcitx5"});
+        });
+    settingsAction_.registerAction("akaza-settings", &ui);
+}
+
+void AkazaEngine::setupUserDictMenu() {
+    for (const auto &action : userDictActions_) {
+        userDictMenu_.removeAction(action.get());
+    }
+    userDictActions_.clear();
+    if (!host_) {
+        return;
+    }
+    std::vector<std::string> paths;
+    akaza_user_dicts(host_.get(), &paths, [](void *context, const char *path) {
+        static_cast<std::vector<std::string> *>(context)->emplace_back(path);
+    });
+    for (const auto &path : paths) {
+        auto action = std::make_unique<fcitx::SimpleAction>();
+        action->setShortText(fcitx::fs::baseName(path));
+        action->connect<fcitx::SimpleAction::Activated>(
+            [path](fcitx::InputContext *) {
+                // 辞書の編集画面に不具合があっても、fcitx5 を巻き込まない
+                fcitx::startProcess({"akaza-dict", path});
+            });
+        action->registerAction(
+            "akaza-user-dict-" + std::to_string(userDictActions_.size()),
+            &instance_->userInterfaceManager());
+        userDictMenu_.addAction(action.get());
+        userDictActions_.push_back(std::move(action));
+    }
+}
+
+void AkazaEngine::setInputMode(fcitx::InputContext *ic, int mode) {
+    if (status_ != AKAZA_READY) {
+        return;
+    }
+    {
+        const Ui ui(this, ic);
+        akaza_set_input_mode(host_.get(), ui.get(), mode);
+    }
+    updateUi(ic);
+}
+
+// メニューと、パネルに出る入力モードの表示を今の状態に合わせる
+void AkazaEngine::updateInputMode(fcitx::InputContext *ic) {
+    const auto *current = currentInputMode(host_.get());
+    inputModeAction_.setShortText(
+        current ? std::string(current->symbol) + " " + current->label
+                : "入力モード");
+    for (size_t i = 0; i < inputModeActions_.size(); i++) {
+        inputModeActions_[i]->setChecked(&INPUT_MODES[i] == current);
+        inputModeActions_[i]->update(ic);
+    }
+    inputModeAction_.update(ic);
+    ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
 }
 
 // 辞書キャッシュができるまで待つ間も、fcitx5 のイベントループは止めない
@@ -137,8 +272,7 @@ void AkazaEngine::pollUntilLoaded() {
             auto *ic = instance_->inputContextManager().lastFocusedInputContext();
             if (ic && ic->hasFocus() && instance_->inputMethodEngine(ic) == this) {
                 showStatus(ic);
-                ic->updateUserInterface(
-                    fcitx::UserInterfaceComponent::StatusArea);
+                updateInputMode(ic);
             }
             return true;
         });
@@ -168,6 +302,12 @@ void AkazaEngine::keyEvent(const fcitx::InputMethodEntry &,
 void AkazaEngine::activate(const fcitx::InputMethodEntry &,
                            fcitx::InputContextEvent &event) {
     auto *ic = event.inputContext();
+    // この欄は、activate の前に fcitx5 が空にする
+    for (auto *action :
+         {&inputModeAction_, &userDictAction_, &settingsAction_}) {
+        ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, action);
+    }
+    updateInputMode(ic);
     // 入力中にアプリケーションが終わると deactivate が呼ばれないので、前の入力欄の
     // 内容が残っていることがある
     if (status_ == AKAZA_READY) {
@@ -202,23 +342,8 @@ void AkazaEngine::reset(const fcitx::InputMethodEntry &,
 
 std::string AkazaEngine::subModeLabelImpl(const fcitx::InputMethodEntry &,
                                           fcitx::InputContext &) {
-    if (!host_) {
-        return {};
-    }
-    switch (akaza_input_mode(host_.get())) {
-    case AKAZA_MODE_ALNUM:
-        return "A";
-    case AKAZA_MODE_HIRAGANA:
-        return "あ";
-    case AKAZA_MODE_KATAKANA:
-        return "ア";
-    case AKAZA_MODE_HALFWIDTH_KATAKANA:
-        return "ｱ";
-    case AKAZA_MODE_FULLWIDTH_ALNUM:
-        return "Ａ";
-    default:
-        return {};
-    }
+    const auto *current = currentInputMode(host_.get());
+    return current ? current->symbol : "";
 }
 
 void AkazaEngine::commitCandidate(fcitx::InputContext *ic, size_t index) {

@@ -41,6 +41,9 @@ void akaza_commit_candidate(AkazaHost *host, const AkazaUi *ui, size_t index);
 void akaza_commit(AkazaHost *host, const AkazaUi *ui);
 void akaza_reset(AkazaHost *host, const AkazaUi *ui);
 int32_t akaza_input_mode(AkazaHost *host);
+void akaza_set_input_mode(AkazaHost *host, const AkazaUi *ui, int32_t mode);
+void akaza_user_dicts(const AkazaHost *host, void *context,
+                      void (*callback)(void *context, const char *path));
 }
 
 #endif

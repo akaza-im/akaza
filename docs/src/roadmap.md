@@ -127,7 +127,7 @@ Karukan は同じ構成で、共通の crate に fcitx5 用と macOS 用のフ�
 
 4 で切り出した crate に C API を付け、薄い C++ のアドオンから呼ぶ（[ADR 0014](https://github.com/akaza-im/akaza/blob/main/docs/adr/0014-fcitx5-addon.md)）。IBus 版は、GNOME の標準なので続ける。
 
-入力・変換・確定までは `fcitx5-akaza` で動いている。入力モードと設定のメニュー、パッケージが残っている。
+入力・変換・確定とメニューは `fcitx5-akaza` で動いている。パッケージが残っている。
 
 パッケージ ([#291](https://github.com/akaza-im/akaza/issues/291)) も合わせて用意すると、試してもらいやすくなる。
 

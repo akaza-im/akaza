@@ -5,7 +5,7 @@ use anyhow::{Error, Result};
 use log::{error, warn};
 
 use akaza_session::Session;
-use akaza_session::user_dict::add_default_user_dict;
+use akaza_session::user_dict::{add_default_user_dict, find_user_dicts};
 use libakaza::config::Config;
 use libakaza::dict::cache_process::{self, CacheProcess};
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngineBuilder;
@@ -24,6 +24,7 @@ pub(crate) struct Host {
     state: State,
     user_data: Arc<Mutex<UserData>>,
     keysym_from_name: KeysymFromName,
+    user_dicts: Vec<String>,
     _saver: UserDataSaver,
 }
 
@@ -53,6 +54,11 @@ impl Host {
         let data_dir = xdg::BaseDirectories::with_prefix("akaza").create_data_directory("")?;
         add_default_user_dict(&mut config, &data_dir);
 
+        let user_dicts = find_user_dicts(&config, &data_dir)
+            .into_iter()
+            .map(|it| it.path)
+            .collect();
+
         let user_data = Arc::new(Mutex::new(load_user_data()));
         let process = BigramWordViterbiEngineBuilder::new(config.engine.clone())
             .start_cache_build()
@@ -65,6 +71,7 @@ impl Host {
             _saver: UserDataSaver::start(user_data.clone())?,
             user_data,
             keysym_from_name,
+            user_dicts,
         };
         host.state = match process {
             Some(process) => State::Loading { process, config },
@@ -113,6 +120,11 @@ impl Host {
             State::Ready(session) => Some(session),
             _ => None,
         }
+    }
+
+    /// メニューから編集できるユーザー辞書のパス
+    pub(crate) fn user_dicts(&self) -> &[String] {
+        &self.user_dicts
     }
 
     /// 以後のキー入力を受け取らないようにする

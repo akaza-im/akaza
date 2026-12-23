@@ -6,7 +6,7 @@ use std::ptr;
 
 use log::error;
 
-use akaza_session::input_mode::InputMode;
+use akaza_session::input_mode::{InputMode, get_all_input_modes};
 use akaza_session::{CandidateList, Frontend, Preedit, Session, key};
 
 use crate::host::{Host, Status};
@@ -215,6 +215,39 @@ pub unsafe extern "C" fn akaza_commit(host: *mut Host, ui: *const AkazaUi) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn akaza_reset(host: *mut Host, ui: *const AkazaUi) {
     unsafe { with_session(host, ui, (), |session, ui| session.reset(ui)) }
+}
+
+/// 入力中の内容を確定して、入力モードを切り替える。`mode` は `addon/akaza.h` の `AkazaInputMode` の値。
+///
+/// # Safety
+/// `akaza_press_key` と同じ。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn akaza_set_input_mode(host: *mut Host, ui: *const AkazaUi, mode: i32) {
+    let Some(mode) = get_all_input_modes().iter().find(|it| it.mode_code == mode) else {
+        error!("Unknown input mode: {mode}");
+        return;
+    };
+    unsafe {
+        with_session(host, ui, (), |session, ui| {
+            session.commit(ui);
+            session.set_input_mode(ui, mode);
+        })
+    }
+}
+
+/// 編集できるユーザー辞書のパスを、1 つずつ `callback` に渡す。読み込み中でも呼べる。
+///
+/// # Safety
+/// `host` は `akaza_new` が返したものであること。渡す文字列は、`callback` から戻るまで有効。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn akaza_user_dicts(
+    host: *const Host,
+    context: *mut c_void,
+    callback: unsafe extern "C" fn(*mut c_void, *const c_char),
+) {
+    for path in unsafe { &*host }.user_dicts() {
+        unsafe { callback(context, to_c_string(path).as_ptr()) };
+    }
 }
 
 /// 入力モードの番号を返す。値は `addon/akaza.h` の `AkazaInputMode` と同じ。読み込み中は -1 を返す。
