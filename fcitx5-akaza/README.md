@@ -1,10 +1,10 @@
 # fcitx5-akaza
 
-fcitx5 で akaza を使うためのアドオン。入力・変換・候補選択・確定・学習と、メニューが動く。開発中で、.deb パッケージはまだない。
+fcitx5 で akaza を使うためのアドオン。入力・変換・候補選択・確定・学習と、メニューが動く。.deb でのインストール方法は[リポジトリの README](../README.md#install-方法) を参照。
 
 設定ファイル、辞書、モデル、学習データは ibus-akaza と同じものを使う。**ibus-akaza と同時には使わないこと。** 学習データは全体を書き出すので、後から保存した方で上書きされる。
 
-## ビルドとインストール
+## ソースからのビルドとインストール
 
 fcitx5 5.0.11 以降が必要。
 
@@ -42,4 +42,4 @@ FCITX5_AKAZA_PREFIX=$PWD/target/fcitx5-prefix cargo test -p fcitx5-akaza --test 
 - `src/`: C API と、変換エンジンの読み込み。入力の処理は [`akaza-session`](../akaza-session) が行う
 - `src/bin/fcitx5-akaza-build-cache.rs`: アドオンが起動する、辞書キャッシュを作るコマンド
 
-設計の経緯は [ADR 0014](../docs/adr/0014-fcitx5-addon.md) を参照。
+設計の経緯は [ADR 0014](../docs/adr/0014-fcitx5-addon.md)、パッケージの分け方は [ADR 0015](../docs/adr/0015-split-common-deb.md) を参照。

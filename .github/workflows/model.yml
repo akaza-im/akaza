@@ -20,6 +20,9 @@ on:
       - 'scripts/build-deb.sh'
       - 'scripts/test-deb.sh'
       - 'scripts/test-deb-ibus.py'
+      - 'scripts/test-deb-fcitx5.py'
+      - 'fcitx5-akaza/CMakeLists.txt'
+      - 'fcitx5-akaza/addon/**'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
 

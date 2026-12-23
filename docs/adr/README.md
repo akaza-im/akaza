@@ -26,3 +26,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0012](0012-use-previous-commit-as-context.md) | 直前に確定した語を変換の文脈に使う | Accepted |
 | [0013](0013-extract-session-crate.md) | 入力状態の管理を IBus に依存しない crate に切り出す | Accepted |
 | [0014](0014-fcitx5-addon.md) | fcitx5 のアドオンは、fcitx5 のプロセスの中で変換する | Accepted |
+| [0015](0015-split-common-deb.md) | 共通のファイルを akaza-common に分けて fcitx5-akaza の .deb を足す | Accepted |

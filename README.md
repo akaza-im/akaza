@@ -224,7 +224,7 @@ BOS（文頭）と EOS（文末）に `word_id` を付与し、bigram モデル�
 
 ### Runtime dependencies
 
-* IBus 1.5+
+* IBus 1.5+ または fcitx5 5.0.11+
 * GTK 4 (設定ツール用)
 * SKK-JISYO.L (推奨。Ubuntu/Debian では `skkdic` パッケージ)
 
@@ -244,24 +244,30 @@ BOS（文頭）と EOS（文末）に `word_id` を付与し、bigram モデル�
 
 amd64 の Ubuntu 22.04 以降と、それをベースにしたディストリビューション向けです。
 
-1. [最新のリリース](https://github.com/akaza-im/akaza/releases/latest)から、次の 2 つをダウンロードします。
-    * `ibus-akaza_<バージョン>_amd64.deb`（本体と設定ツール）
+1. [最新のリリース](https://github.com/akaza-im/akaza/releases/latest)から、次の 3 つをダウンロードします。
+    * `ibus-akaza_<バージョン>_amd64.deb`（IBus 用の本体）。fcitx5 で使う場合は、代わりに `fcitx5-akaza_<バージョン>_amd64.deb`
+    * `akaza-common_<バージョン>_amd64.deb`（設定ツールとローマ字表など）
     * `akaza-default-model_<バージョン>_all.deb`（言語モデル）
-2. ダウンロードしたディレクトリで、2 つを一緒にインストールします。依存パッケージと SKK 辞書も入ります。
+2. ダウンロードしたディレクトリで、3 つを一緒にインストールします。依存パッケージと SKK 辞書も入ります。
 
     ```bash
-    sudo apt install ./ibus-akaza_*_amd64.deb ./akaza-default-model_*_all.deb
+    # IBus の場合
+    sudo apt install ./ibus-akaza_*_amd64.deb ./akaza-common_*_amd64.deb ./akaza-default-model_*_all.deb
+    # fcitx5 の場合
+    sudo apt install ./fcitx5-akaza_*_amd64.deb ./akaza-common_*_amd64.deb ./akaza-default-model_*_all.deb
     ```
 
-3. IBus を再起動して、有効にします。
+3. IBus の場合は、IBus を再起動して有効にします。
 
     ```bash
     ibus restart
     ibus engine akaza
     ```
 
+    fcitx5 の場合は、fcitx5 を起動し直し（`fcitx5 -rd`）、fcitx5-configtool で「Akaza」を追加します。IBus 版と fcitx5 版は、学習データが上書きされるので同時に使わないでください。
+
 更新するときも同じ手順です。古いバージョンの .deb が同じディレクトリに残っていると両方が対象になるので、先に消してください。
-削除するときは `sudo apt remove ibus-akaza akaza-default-model` を実行します。
+削除するときは `sudo apt remove ibus-akaza akaza-common akaza-default-model` を実行します（fcitx5 の場合は `ibus-akaza` を `fcitx5-akaza` に読み替えてください）。
 
 ### ソースからインストールする
 

@@ -1,8 +1,3 @@
 target/release/ibus-akaza usr/bin
-target/release/akaza-conf usr/bin
-target/release/akaza-dict usr/bin
-target/release/akaza-data usr/bin
 ibus-akaza/akaza.svg usr/share/ibus-akaza
 ibus-akaza/akaza.xml usr/share/ibus/component
-keymap/*.json usr/share/akaza/keymap
-romkan/*.json usr/share/akaza/romkan
