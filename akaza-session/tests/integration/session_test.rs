@@ -1,0 +1,192 @@
+use akaza_session::key;
+use libakaza::config::SpaceStyle;
+
+use super::test_harness::Harness;
+
+#[test]
+fn test_suggest_then_commit_hiragana() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    // サジェストの候補は出るが、選ぶまではひらがなのまま
+    assert_eq!(t.screen.preedit, "きしゃ");
+    assert_eq!(t.screen.highlight, 0..3);
+    assert_eq!(t.screen.candidates, ["記者", "木社"]);
+
+    t.press("Return");
+    assert_eq!(t.screen.committed, "きしゃ");
+    assert_eq!(t.screen.preedit, "");
+    assert!(t.screen.candidates.is_empty());
+    assert_eq!(t.screen.auxiliary_text, None);
+}
+
+#[test]
+fn test_backspace() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("BackSpace");
+    assert_eq!(t.screen.preedit, "き");
+    t.press("BackSpace");
+    assert_eq!(t.screen.preedit, "");
+    assert!(!t.send_key("BackSpace"), "空ならアプリケーションに渡す");
+}
+
+#[test]
+fn test_select_suggestion() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("Tab");
+    assert_eq!(t.screen.preedit, "木社");
+    assert_eq!(t.screen.cursor_pos, 1);
+    t.press("Return");
+    assert_eq!(t.screen.committed, "木社");
+    assert_eq!(t.learned(), ["木/社"]);
+}
+
+#[test]
+fn test_convert_and_select_candidate() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "記者");
+    assert_eq!(t.screen.candidates, ["記者", "汽車"]);
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("きしゃ"));
+
+    t.press("space");
+    assert_eq!(t.screen.preedit, "汽車");
+    assert_eq!(t.screen.cursor_pos, 1);
+    t.press("Return");
+    assert_eq!(t.screen.committed, "汽車");
+    assert_eq!(t.learned(), ["汽車"]);
+}
+
+#[test]
+fn test_typing_commits_conversion() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.type_text("a");
+    assert_eq!(t.screen.committed, "記者");
+    assert_eq!(t.screen.preedit, "あ");
+}
+
+#[test]
+fn test_escape_returns_to_hiragana() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.press("Escape");
+    assert_eq!(t.screen.preedit, "きしゃ");
+    assert_eq!(t.screen.committed, "");
+}
+
+#[test]
+fn test_move_between_clauses() {
+    let mut t = Harness::new();
+    t.type_text("watasino");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "私の");
+    t.press("Right");
+    assert_eq!(t.screen.candidates, ["の", "野"]);
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("の"));
+    t.press("space");
+    assert_eq!(t.screen.preedit, "私野");
+    t.press("Return");
+    assert_eq!(t.learned(), ["私/野"]);
+}
+
+#[test]
+fn test_change_clause_length() {
+    let mut t = Harness::new();
+    t.type_text("watasino");
+    t.press("space");
+    t.press("S-Left");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("わた"));
+    t.press("S-Right");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("わたし"));
+}
+
+/// 候補が 1 ページに収まらないときの選択
+#[test]
+fn test_candidate_pages() {
+    let mut t = Harness::new();
+    t.type_text("kazu");
+    t.press("space");
+    t.press("3");
+    assert_eq!(t.screen.preedit, "三");
+
+    t.press("Page_Down");
+    assert_eq!(t.screen.preedit, "千");
+    t.press("1");
+    assert_eq!(t.screen.preedit, "百");
+    // 2 ページ目に 3 番目はないので、選択は変わらない
+    t.session.click_candidate(&mut t.screen, 2);
+    assert_eq!(t.screen.committed, "");
+    t.session.click_candidate(&mut t.screen, 1);
+    assert_eq!(t.screen.committed, "千");
+}
+
+/// 選んだ候補が第 1 候補より短くても、強調の範囲が未確定文字列をはみ出さない
+#[test]
+fn test_highlight_stays_in_preedit() {
+    let mut t = Harness::new();
+    t.type_text("mijikai");
+    t.press("space");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "短");
+    assert_eq!(t.screen.highlight, 1..1);
+}
+
+#[test]
+fn test_convert_to_katakana() {
+    let mut t = Harness::new();
+    t.type_text("ka");
+    t.press("F7");
+    assert_eq!(t.screen.preedit, "カ");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "カ");
+}
+
+#[test]
+fn test_input_modes() {
+    let mut t = Harness::new();
+    t.type_text("a");
+    // 切り替えると、入力中の文字列は確定する
+    t.press("Muhenkan");
+    assert_eq!(t.screen.input_mode, Some("InputMode.Alphanumeric"));
+    assert!(!t.send_key("a"), "英数モードではアプリケーションに渡す");
+    t.press("Henkan");
+    assert_eq!(t.screen.input_mode, Some("InputMode.Hiragana"));
+    t.type_text("ka");
+    assert_eq!(t.screen.preedit, "か");
+}
+
+#[test]
+fn test_keys_passed_to_application() {
+    let mut t = Harness::new();
+    for name in ["Return", "BackSpace", "space", "Left", "C-a"] {
+        assert!(!t.send_key(name), "{name}");
+    }
+    let release = key::RELEASE_MASK;
+    let handled = t
+        .session
+        .process_key_event(&mut t.screen, 'a' as u32, 0, release);
+    assert!(!handled);
+    assert_eq!(t.screen.preedit, "");
+}
+
+#[test]
+fn test_fullwidth_space() {
+    let mut t = Harness::with_config(|config| config.space_style = SpaceStyle::Fullwidth);
+    t.press("space");
+    assert_eq!(t.screen.committed, "\u{3000}");
+}
+
+#[test]
+fn test_live_conversion() {
+    let mut t = Harness::with_config(|config| config.live_conversion = true);
+    t.type_text("kisya");
+    assert_eq!(t.screen.preedit, "記者");
+    assert!(t.screen.candidates.is_empty());
+    t.press("Return");
+    assert_eq!(t.screen.committed, "記者");
+}

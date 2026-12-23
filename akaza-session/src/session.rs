@@ -1,0 +1,786 @@
+use std::collections::HashMap;
+
+use anyhow::Result;
+use kelp::{ConvOption, h2z, hira2kata, z2h};
+use log::{error, info, trace, warn};
+
+use libakaza::config::{Config, SpaceStyle};
+use libakaza::engine::base::HenkanEngine;
+use libakaza::graph::candidate::Candidate;
+use libakaza::keymap::Keymap;
+use libakaza::romkan::RomKanConverter;
+
+use crate::commands::{Command, commands_map};
+use crate::frontend::Frontend;
+use crate::input_mode::INPUT_MODE_HIRAGANA;
+use crate::input_mode::InputMode;
+use crate::key;
+use crate::keymap::KeyvalMap;
+use crate::state::InputState;
+
+/// 入力中の 1 つの状態と、それに対する操作。
+///
+/// キー入力やクリックを受け取り、結果を [`Frontend`] に伝える。
+pub struct Session {
+    // ==== 設定 ====
+    keymap: KeyvalMap,
+    command_map: HashMap<&'static str, Command>,
+    space_style: SpaceStyle,
+
+    // ==== 現在の入力状態を保持 ====
+    state: InputState,
+}
+
+impl Session {
+    /// `keyval_from_name` は、キーマップに書かれた `Return` のような X11 のキー名を keyval に変換する。
+    /// 知らない名前には `None` を返す。
+    pub fn new(
+        engine: Box<dyn HenkanEngine>,
+        config: &Config,
+        keyval_from_name: impl Fn(&str) -> Option<u32>,
+    ) -> Result<Self> {
+        let romkan = RomKanConverter::new_with_styles(
+            config.romkan.as_str(),
+            config.punctuation_style,
+            config.symbol_style,
+        )?;
+        let keymap = Keymap::load(config.keymap.as_str())?;
+
+        Ok(Session {
+            state: InputState::new(INPUT_MODE_HIRAGANA, config.live_conversion, romkan, engine),
+            command_map: commands_map(),
+            space_style: config.space_style,
+            keymap: KeyvalMap::new(keymap, keyval_from_name),
+        })
+    }
+
+    pub fn input_mode(&self) -> InputMode {
+        self.state.input_mode
+    }
+}
+
+impl Session {
+    pub(crate) fn process_num_key(&mut self, nn: usize, ui: &mut dyn Frontend) -> bool {
+        let idx = if nn == 0 { 9 } else { nn - 1 };
+
+        if self.state.candidates_visible {
+            self.select_candidate_in_current_page(ui, idx)
+        } else {
+            info!("ignore process_num_key. candidates are not visible.");
+            false
+        }
+    }
+
+    /// 今のページの `index` 番目の候補を選ぶ。候補がなければ `false` を返す。
+    fn select_candidate_in_current_page(&mut self, ui: &mut dyn Frontend, index: usize) -> bool {
+        trace!("select_candidate_in_current_page: {}", index);
+
+        if !self.state.candidates.set_cursor_pos_in_current_page(index) {
+            info!("No candidate at {} in the current page", index);
+            return false;
+        }
+        self.state
+            .select_candidate(ui, self.state.candidates.cursor_pos());
+
+        true
+    }
+}
+
+impl Session {
+    pub fn process_key_event(
+        &mut self,
+        ui: &mut dyn Frontend,
+        keyval: u32,
+        keycode: u32,
+        modifiers: u32,
+    ) -> bool {
+        trace!(
+            "process_key_event: keyval={}, keycode={}, modifiers={}",
+            keyval, keycode, modifiers
+        );
+
+        // ignore key release event
+        if modifiers & key::RELEASE_MASK != 0 {
+            return false;
+        }
+        let key_state = self.state.get_key_state();
+
+        trace!("KeyState={:?}", key_state);
+        if let Some(callback) = self
+            .keymap
+            .get(
+                &key_state,
+                keyval,
+                modifiers
+                    & (key::CONTROL_MASK
+                        | key::SHIFT_MASK
+                        | key::META_MASK
+                        | key::HYPER_MASK
+                        | key::MOD1_MASK
+                        | key::MOD2_MASK
+                        | key::MOD3_MASK
+                        | key::MOD4_MASK
+                        | key::MOD5_MASK),
+            )
+            .cloned()
+            && self.run_callback_by_name(ui, callback.as_str())
+        {
+            return true;
+        }
+
+        // 空白スタイルが全角で、変換対象が無いときは全角空白を確定する。
+        // （変換対象があるときの Space はキーマップの変換操作が優先される）
+        if should_commit_fullwidth_space(
+            self.space_style,
+            keyval,
+            modifiers,
+            !self.state.get_raw_input().is_empty(),
+            self.state.input_mode.prop_name,
+        ) {
+            self.commit_string(ui, "\u{3000}");
+            return true;
+        }
+
+        match self.state.input_mode.prop_name {
+            "InputMode.Hiragana" | "InputMode.Katakana" | "InputMode.HalfWidthKatakana" => {
+                if modifiers & (key::CONTROL_MASK | key::MOD1_MASK) != 0 {
+                    return false;
+                }
+
+                if ('!' as u32) <= keyval && keyval <= ('~' as u32) {
+                    trace!(
+                        "Insert new character to preedit: '{}'",
+                        self.state.get_raw_input()
+                    );
+
+                    if self.state.candidates_visible
+                        && !self.state.suggest_active
+                        && !self.state.suggest_candidate_selected
+                    {
+                        // 変換の途中に別の文字が入力された。
+                        // よって、現在の preedit 文字列は確定させる。
+                        // （サジェスト中はまだ Composition なので確定しない）
+                        self.commit_candidate(ui);
+                    }
+
+                    // 文字列を追加する。
+                    let Some(ch) = keyval_to_char(keyval) else {
+                        warn!("Invalid keyval: 0x{:X}", keyval);
+                        return false;
+                    };
+                    self.state.append_raw_input(ui, ch);
+
+                    return true;
+                }
+            }
+            "InputMode.Alphanumeric" => return false,
+            "InputMode.FullWidthAlnum" => {
+                if ('!' as u32) <= keyval
+                    && keyval <= ('~' as u32)
+                    && (modifiers & (key::CONTROL_MASK | key::MOD1_MASK)) == 0
+                {
+                    let option = ConvOption {
+                        ascii: true,
+                        digit: true,
+                        ..Default::default()
+                    };
+                    let Some(ch) = keyval_to_char(keyval) else {
+                        warn!("Invalid keyval: 0x{:X}", keyval);
+                        return false;
+                    };
+                    let text = h2z(ch.to_string().as_str(), option);
+                    ui.commit_text(&text);
+                    return true;
+                }
+            }
+            _ => {
+                warn!("Unknown prop: {}", self.state.input_mode.prop_name);
+                return false;
+            }
+        }
+
+        false // not proceeded
+    }
+
+    pub(crate) fn erase_character_before_cursor(&mut self, ui: &mut dyn Frontend) {
+        if !self.state.live_conversion
+            && !self.state.suggest_active
+            && !self.state.clauses.is_empty()
+        {
+            // ライブ変換でもサジェスト中でもない時で変換フェーズな時に一文字消した場合は、変換状態から変換前の状態に戻す。
+
+            // 変換候補をクリアする
+            self.state.clear_clauses(ui);
+            return;
+        }
+
+        // サイゴの一文字をけずるが、子音が先行しているばあいは、子音もついでにとる。
+        self.state.set_raw_input(
+            ui,
+            self.state
+                .romkan
+                .remove_last_char(self.state.get_raw_input()),
+        )
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        warn!("Dropping Session");
+    }
+}
+
+impl Session {
+    /**
+     * 入力モードの変更
+     */
+    pub fn set_input_mode(&mut self, ui: &mut dyn Frontend, input_mode: &InputMode) {
+        info!("Changing input mode to : {:?}", input_mode);
+
+        // 変換候補をいったんコミットする。
+        self.commit_candidate(ui);
+
+        ui.update_input_mode(input_mode);
+
+        // 実際に input_mode を設定する
+        self.state.set_input_mode(ui, input_mode);
+    }
+
+    pub(crate) fn run_callback_by_name(
+        &mut self,
+        ui: &mut dyn Frontend,
+        function_name: &str,
+    ) -> bool {
+        if let Some(function) = self.command_map.get(function_name) {
+            info!("Calling function '{}'", function_name);
+            function(self, ui)
+        } else {
+            error!("Unknown function '{}'", function_name);
+            false
+        }
+    }
+
+    pub fn commit_string(&mut self, ui: &mut dyn Frontend, text: &str) {
+        if !self.state.clauses.is_empty() {
+            // 変換モードのときのみ学習を実施する
+            self.state
+                .engine
+                .learn(self.state.get_first_candidates().as_slice());
+        }
+
+        ui.commit_text(text);
+
+        self.state.clear_raw_input(ui);
+        self.state.update_candidates(ui, false);
+
+        self.state.set_auxiliary_text(ui, "");
+    }
+
+    pub fn commit_candidate(&mut self, ui: &mut dyn Frontend) {
+        self.commit_string(ui, self.state.build_string().as_str());
+    }
+
+    // space key を押して、最初に変換に入る時の処理。
+    pub(crate) fn update_candidates(&mut self, ui: &mut dyn Frontend) -> bool {
+        if self.state.get_raw_input().is_empty() {
+            return false;
+        }
+
+        if self.state.suggest_active {
+            // サジェスト中は既に clauses があるので、そのまま Conversion に遷移
+            self.state.suggest_active = false;
+            self.state.suggest_candidate_selected = false;
+        } else {
+            if let Err(e) = self.state.henkan(ui) {
+                error!("update_candidates: henkan failed: {}", e);
+                return false;
+            }
+        }
+        if self.state.clauses.is_empty() {
+            // たぶん到達しないはず
+            return true;
+        }
+
+        // Conversion 用の 候補の一覧 を再構築（文節内の候補一覧）
+        self.state.render_candidates_for_conversion();
+
+        // -- auxiliary text(ポップアップしてるやつのほう)
+        if let Some(clause) = self.state.clauses.get(self.state.current_clause)
+            && let Some(first) = clause.first()
+        {
+            let current_yomi = first.yomi.clone();
+            self.state.set_auxiliary_text(ui, &current_yomi);
+        }
+
+        // preedit を変換結果表示に更新
+        self.state.update_preedit(ui);
+
+        // 明示的に変換しているので、候補の一覧 を表示する。
+        self.state.update_candidates(ui, true);
+
+        true
+    }
+
+    /// 前の変換候補を選択する。
+    pub(crate) fn cursor_up(&mut self, ui: &mut dyn Frontend) -> bool {
+        if self.state.suggest_active {
+            return self.suggest_select_prev(ui);
+        }
+        if self.state.candidates.cursor_up() {
+            self.state
+                .select_candidate(ui, self.state.candidates.cursor_pos());
+
+            // 候補の一覧 の表示を更新する
+            self.state.update_candidates(ui, true);
+        }
+        true
+    }
+
+    /// 次の変換候補を選択する。
+    pub fn cursor_down(&mut self, ui: &mut dyn Frontend) -> bool {
+        if self.state.suggest_active {
+            return self.suggest_select_next(ui);
+        }
+        if self.state.candidates.cursor_down() {
+            self.state
+                .select_candidate(ui, self.state.candidates.cursor_pos());
+            // 候補の一覧 の表示を更新する
+            self.state.update_candidates(ui, true);
+        }
+        true
+    }
+
+    /// サジェスト中に次の k-best パターンを選択する
+    fn suggest_select_next(&mut self, ui: &mut dyn Frontend) -> bool {
+        self.state.suggest_select_next(ui)
+    }
+
+    /// サジェスト中に前の k-best パターンを選択する
+    fn suggest_select_prev(&mut self, ui: &mut dyn Frontend) -> bool {
+        self.state.suggest_select_prev(ui)
+    }
+
+    pub fn page_up(&mut self, ui: &mut dyn Frontend) -> bool {
+        if self.state.candidates.page_up() {
+            self.state
+                .select_candidate(ui, self.state.candidates.cursor_pos());
+            // 候補の一覧 の表示を更新する
+            self.state.update_candidates(ui, true);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn page_down(&mut self, ui: &mut dyn Frontend) -> bool {
+        if self.state.candidates.page_down() {
+            self.state
+                .select_candidate(ui, self.state.candidates.cursor_pos());
+            // 候補の一覧 の表示を更新する
+            self.state.update_candidates(ui, true);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 選択する分節を右にずらす。
+    pub(crate) fn cursor_right(&mut self, ui: &mut dyn Frontend) {
+        // 分節がない場合は、何もしない。
+        if self.state.clauses.is_empty() {
+            return;
+        }
+
+        self.state.select_right_clause(ui);
+    }
+
+    /// 選択する分節を左にずらす。
+    pub(crate) fn cursor_left(&mut self, ui: &mut dyn Frontend) {
+        // 分節がなければ何もしない
+        if self.state.clauses.is_empty() {
+            return;
+        }
+
+        self.state.select_left_clause(ui);
+    }
+
+    /// 文節の選択範囲を右方向に広げる
+    pub fn extend_clause_right(&mut self, ui: &mut dyn Frontend) -> Result<()> {
+        self.state.extend_right(ui);
+
+        // -- auxiliary text(ポップアップしてるやつのほう)
+        if let Some(clause) = self.state.clauses.get(self.state.current_clause)
+            && let Some(first) = clause.first()
+        {
+            let current_yomi = first.yomi.clone();
+            self.state.set_auxiliary_text(ui, &current_yomi);
+        }
+
+        Ok(())
+    }
+
+    /// 分節パターンを切り替える
+    /// 切り替え候補がない場合は false を返す（キーをアプリに渡す）
+    pub fn cycle_segmentation(&mut self, ui: &mut dyn Frontend) -> bool {
+        self.state.cycle_segmentation(ui)
+    }
+
+    /// 文節の選択範囲を左方向に広げる
+    pub fn extend_clause_left(&mut self, ui: &mut dyn Frontend) -> Result<()> {
+        self.state.extend_left(ui);
+
+        // -- auxiliary text(ポップアップしてるやつのほう)
+        if let Some(clause) = self.state.clauses.get(self.state.current_clause)
+            && let Some(first) = clause.first()
+        {
+            let current_yomi = first.yomi.clone();
+            self.state.set_auxiliary_text(ui, &current_yomi);
+        }
+
+        Ok(())
+    }
+
+    /// 今のページの `index` 番目の候補がクリックされた
+    pub fn click_candidate(&mut self, ui: &mut dyn Frontend, index: usize) {
+        info!("click_candidate: {}", index);
+        if self.select_candidate_in_current_page(ui, index) {
+            self.commit_candidate(ui)
+        }
+    }
+
+    /// convert selected word/characters to full-width hiragana (standard hiragana): ホワイト → ほわいと
+    pub fn convert_to_full_hiragana(&mut self, ui: &mut dyn Frontend) -> Result<()> {
+        info!("Convert to full hiragana");
+        let hira = self.state.romkan.to_hiragana(self.state.get_raw_input());
+        self.convert_to_single(ui, hira.as_str(), hira.as_str())
+    }
+
+    /// convert to full-width katakana (standard katakana): ほわいと → ホワイト
+    pub fn convert_to_full_katakana(&mut self, ui: &mut dyn Frontend) -> Result<()> {
+        let hira = self.state.romkan.to_hiragana(self.state.get_raw_input());
+        let kata = hira2kata(hira.as_str(), ConvOption::default());
+        self.convert_to_single(ui, hira.as_str(), kata.as_str())
+    }
+
+    /// convert to half-width katakana (standard katakana): ほわいと → ﾎﾜｲﾄ
+    pub fn convert_to_half_katakana(&mut self, ui: &mut dyn Frontend) -> Result<()> {
+        let hira = self.state.romkan.to_hiragana(self.state.get_raw_input());
+        let kata = z2h(
+            hira2kata(hira.as_str(), ConvOption::default()).as_str(),
+            ConvOption::default(),
+        );
+        self.convert_to_single(ui, hira.as_str(), kata.as_str())
+    }
+
+    /// convert to full-width romaji, all-capitals, proper noun capitalization (latin script inside
+    /// Japanese text): ホワイト → ｈｏｗａｉｔｏ → ＨＯＷＡＩＴＯ → Ｈｏｗａｉｔｏ
+    pub fn convert_to_full_romaji(&mut self, ui: &mut dyn Frontend) -> Result<()> {
+        let hira = self.state.romkan.to_hiragana(self.state.get_raw_input());
+        let romaji = h2z(
+            self.state.get_raw_input(),
+            ConvOption {
+                kana: true,
+                digit: true,
+                ascii: true,
+                ..Default::default()
+            },
+        );
+        self.convert_to_single(ui, hira.as_str(), romaji.as_str())
+    }
+
+    /// convert to half-width romaji, all-capitals, proper noun capitalization (latin script like
+    /// standard English): ホワイト → howaito → HOWAITO → Howaito
+    pub fn convert_to_half_romaji(&mut self, ui: &mut dyn Frontend) -> Result<()> {
+        let hira = self.state.romkan.to_hiragana(self.state.get_raw_input());
+        let romaji = z2h(
+            self.state.get_raw_input(),
+            ConvOption {
+                kana: true,
+                digit: true,
+                ascii: true,
+                ..Default::default()
+            },
+        );
+        self.convert_to_single(ui, hira.as_str(), romaji.as_str())
+    }
+
+    /// 特定の1文節の文章を候補として表示する。
+    /// F6 などを押した時用。
+    fn convert_to_single(
+        &mut self,
+        ui: &mut dyn Frontend,
+        yomi: &str,
+        surface: &str,
+    ) -> Result<()> {
+        // 候補を設定
+        let candidate = Candidate::new(yomi, surface, 0_f32);
+        self.state.clear_force_selected_clause(ui);
+        self.state
+            .set_clauses(ui, vec![Vec::from([candidate.clone()])]);
+
+        // 補助テキストに読みを設定
+        self.state.set_auxiliary_text(ui, &candidate.yomi);
+
+        // 候補の一覧 を表示させる
+        self.state.update_candidates(ui, true);
+
+        Ok(())
+    }
+
+    pub(crate) fn commit_preedit(&mut self, ui: &mut dyn Frontend) {
+        let (_, surface) = self.state.make_preedit_word_for_precomposition();
+        self.commit_string(ui, surface.as_str());
+    }
+
+    pub fn escape(&mut self, ui: &mut dyn Frontend) {
+        trace!("escape");
+
+        if self.state.live_conversion {
+            self.state.clear_raw_input(ui);
+        } else if self.state.suggest_active {
+            // サジェスト中は clauses をクリアして suggest_active をリセット
+            self.state.clear_clauses(ui);
+        } else {
+            // 変換候補の分節をクリアする。
+            self.state.clear_clauses(ui);
+        }
+    }
+}
+
+/// 全角空白を確定すべきキーイベントかどうか。
+///
+/// 空白スタイルが全角で、変換対象（未確定入力）が無く、かな入力モードで
+/// 修飾キーの付いていない通常の Space が押されたときだけ true になる。
+/// Super+Space などのショートカットや、変換中の Space（変換操作）は
+/// 消費しない。CapsLock（LOCK）と NumLock（MOD2）のロック状態だけは
+/// 修飾キーとして扱わない。
+fn should_commit_fullwidth_space(
+    space_style: SpaceStyle,
+    keyval: u32,
+    modifiers: u32,
+    has_composition: bool,
+    input_mode_prop_name: &str,
+) -> bool {
+    space_style == SpaceStyle::Fullwidth
+        && keyval == (' ' as u32)
+        && modifiers
+            & (key::SHIFT_MASK
+                | key::CONTROL_MASK
+                | key::MOD1_MASK
+                | key::MOD3_MASK
+                | key::MOD4_MASK
+                | key::MOD5_MASK
+                | key::SUPER_MASK
+                | key::HYPER_MASK
+                | key::META_MASK)
+            == 0
+        && !has_composition
+        && matches!(
+            input_mode_prop_name,
+            "InputMode.Hiragana" | "InputMode.Katakana" | "InputMode.HalfWidthKatakana"
+        )
+}
+
+/// keyval を char に安全に変換する
+///
+/// 無効な Unicode コードポイントの場合は None を返す
+fn keyval_to_char(keyval: u32) -> Option<char> {
+    char::from_u32(keyval)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_should_commit_fullwidth_space() {
+        let space = ' ' as u32;
+        let hiragana = "InputMode.Hiragana";
+        // 未入力・修飾キーなしの通常の Space だけが全角空白になる。
+        assert!(should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            space,
+            0,
+            false,
+            hiragana
+        ));
+        // CapsLock / NumLock のロック状態は修飾キーとして扱わない。
+        assert!(should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            space,
+            key::LOCK_MASK | key::MOD2_MASK,
+            false,
+            hiragana
+        ));
+        // 変換中（未確定入力あり）の Space は変換操作に譲る。
+        assert!(!should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            space,
+            0,
+            true,
+            hiragana
+        ));
+        // 修飾キー付き Space（Super+Space などのショートカット）は消費しない。
+        for modifiers in [
+            key::SHIFT_MASK,
+            key::CONTROL_MASK,
+            key::MOD1_MASK,
+            key::MOD3_MASK,
+            key::MOD4_MASK,
+            key::MOD5_MASK,
+            key::SUPER_MASK,
+            key::HYPER_MASK,
+            key::META_MASK,
+        ] {
+            assert!(!should_commit_fullwidth_space(
+                SpaceStyle::Fullwidth,
+                space,
+                modifiers,
+                false,
+                hiragana
+            ));
+        }
+        // 半角スタイル・Space 以外・英数モードでは確定しない。
+        assert!(!should_commit_fullwidth_space(
+            SpaceStyle::Halfwidth,
+            space,
+            0,
+            false,
+            hiragana
+        ));
+        assert!(!should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            'a' as u32,
+            0,
+            false,
+            hiragana
+        ));
+        assert!(!should_commit_fullwidth_space(
+            SpaceStyle::Fullwidth,
+            space,
+            0,
+            false,
+            "InputMode.Alphanumeric"
+        ));
+    }
+
+    #[test]
+    fn test_keyval_to_char_valid() {
+        // 通常のASCII文字
+        assert_eq!(keyval_to_char('a' as u32), Some('a'));
+        assert_eq!(keyval_to_char('Z' as u32), Some('Z'));
+        assert_eq!(keyval_to_char('0' as u32), Some('0'));
+
+        // 日本語文字
+        assert_eq!(keyval_to_char('あ' as u32), Some('あ'));
+        assert_eq!(keyval_to_char('漢' as u32), Some('漢'));
+    }
+
+    #[test]
+    fn test_keyval_to_char_invalid() {
+        // サロゲートペア範囲（無効）
+        assert_eq!(keyval_to_char(0xD800), None);
+        assert_eq!(keyval_to_char(0xDFFF), None);
+
+        // Unicodeの範囲外
+        assert_eq!(keyval_to_char(0x110000), None);
+        assert_eq!(keyval_to_char(0xFFFFFFFF), None);
+    }
+
+    #[test]
+    fn test_commands_map_not_empty() {
+        // コマンドマップが空でないことを確認
+        let commands = commands_map();
+        assert!(!commands.is_empty(), "Command map should not be empty");
+        assert!(
+            commands.len() > 20,
+            "Command map should have at least 20 commands"
+        );
+    }
+
+    #[test]
+    fn test_commands_map_contains_essential_commands() {
+        // 必須コマンドが登録されていることを確認
+        let commands = commands_map();
+
+        let essential_commands = vec![
+            "commit_candidate",
+            "commit_preedit",
+            "escape",
+            "page_up",
+            "page_down",
+            "set_input_mode_hiragana",
+            "set_input_mode_alnum",
+            "update_candidates",
+            "erase_character_before_cursor",
+            "cursor_up",
+            "cursor_down",
+            "cursor_left",
+            "cursor_right",
+        ];
+
+        for cmd in essential_commands {
+            assert!(
+                commands.contains_key(cmd),
+                "Command map should contain '{}' command",
+                cmd
+            );
+        }
+    }
+
+    #[test]
+    fn test_commands_map_contains_number_commands() {
+        // 数字キーコマンドが全て登録されていることを確認
+        let commands = commands_map();
+
+        for i in 0..=9 {
+            let cmd_name = format!("press_number_{}", i);
+            assert!(
+                commands.contains_key(cmd_name.as_str()),
+                "Command map should contain '{}' command",
+                cmd_name
+            );
+        }
+    }
+
+    #[test]
+    fn test_commands_map_contains_conversion_commands() {
+        // 変換系コマンドが登録されていることを確認
+        let commands = commands_map();
+
+        let conversion_commands = vec![
+            "convert_to_full_hiragana",
+            "convert_to_full_katakana",
+            "convert_to_half_katakana",
+            "convert_to_full_romaji",
+            "convert_to_half_romaji",
+        ];
+
+        for cmd in conversion_commands {
+            assert!(
+                commands.contains_key(cmd),
+                "Command map should contain '{}' command",
+                cmd
+            );
+        }
+    }
+
+    #[test]
+    fn test_commands_map_contains_commit_and_pass_through_commands() {
+        // Home/End で確定してキーをアプリケーションへ通すコマンドが
+        // 登録されていることを確認
+        let commands = commands_map();
+
+        assert!(commands.contains_key("commit_candidate_and_pass_through"));
+        assert!(commands.contains_key("commit_preedit_and_pass_through"));
+    }
+
+    #[test]
+    fn test_commands_map_contains_clause_extension_commands() {
+        // 文節伸縮コマンドが登録されていることを確認
+        let commands = commands_map();
+
+        assert!(commands.contains_key("extend_clause_right"));
+        assert!(commands.contains_key("extend_clause_left"));
+    }
+}

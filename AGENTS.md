@@ -127,7 +127,7 @@ cargo clippy --all-targets --all-features
    - `cargo test --lib` で実行
 
 2. **Integration Tests**: モジュール間の連携テスト
-   - IBusなしで状態遷移を検証
+   - `akaza-session` で、キー入力から表示内容と確定文字列までを IBus なしで検証
    - 中速（~10秒）
    - `cargo test --test integration` で実行
 

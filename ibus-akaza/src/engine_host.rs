@@ -190,7 +190,7 @@ fn load_context(config: Config, user_data: &Arc<Mutex<UserData>>) -> Result<Akaz
     let engine = BigramWordViterbiEngineBuilder::new(config.engine.clone())
         .user_data(user_data.clone())
         .build()?;
-    AkazaContext::new(engine, config)
+    AkazaContext::new(Box::new(engine), config)
 }
 
 /// 最後にフォーカスを受け取った IBusEngine。

@@ -1,0 +1,11 @@
+[package]
+name = "akaza-session"
+version = "2026.1222.1"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+log = "0.4"
+libakaza = { path = "../libakaza" }
+kelp = "0.6"
