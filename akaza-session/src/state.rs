@@ -4,7 +4,6 @@ use std::ops::Range;
 use kelp::{ConvOption, hira2kata, z2h};
 use log::{error, info};
 
-use libakaza::consonant::ConsonantSuffixExtractor;
 use libakaza::engine::base::HenkanEngine;
 use libakaza::extend_clause::{extend_left, extend_right};
 // 文節伸縮・選択の仕様は docs/clause-extension-behavior.md を参照。
@@ -41,7 +40,6 @@ pub struct InputState {
     pub(crate) candidates: CandidateList,
     pub romkan: RomKanConverter,
     pub(crate) engine: Box<dyn HenkanEngine>,
-    consonant_suffix_extractor: ConsonantSuffixExtractor,
     /// k-best の分節パターン候補
     segmentation_alternatives: Vec<KBestPath>,
     /// 現在選択中の分節パターン (0 = 1-best)
@@ -86,7 +84,6 @@ impl InputState {
             candidates: CandidateList::default(),
             romkan,
             engine,
-            consonant_suffix_extractor: ConsonantSuffixExtractor::default(),
             segmentation_alternatives: Vec::new(),
             current_segmentation: 0,
             left_context: LeftContext::default(),
@@ -454,8 +451,9 @@ impl InputState {
     pub fn update_auxiliary_text(&mut self, ui: &mut dyn Frontend) {
         // -- auxiliary text(ポップアップしてるやつのほう)
         if self.suggest_active {
-            // サジェスト中は入力全体のひらがなを表示
-            let yomi = self.romkan.to_hiragana(&self.raw_input);
+            // サジェスト中は入力全体のひらがなを表示。末尾の n は preedit と同じ扱いにする
+            let (fixed, pending) = self.romkan.split_pending_n(&self.raw_input);
+            let yomi = self.romkan.to_hiragana(fixed) + pending;
             self.set_auxiliary_text(ui, &yomi);
         } else if let Some(clause) = self.clauses.get(self.current_clause) {
             if let Some(first) = clause.first() {
@@ -486,13 +484,11 @@ impl InputState {
             self.render_preedit(ui);
         } else if self.suggest_active {
             // サジェスト中だがまだ候補を選択していない → ひらがな表示のまま
-            let (_yomi, surface) = self.make_preedit_word_for_precomposition();
-            self.preedit = surface;
+            self.preedit = self.precomposition_preedit();
             self.render_preedit(ui);
         } else if self.clauses.is_empty() {
             // live conversion じゃなくて、変換中じゃないとき。
-            let (_yomi, surface) = self.make_preedit_word_for_precomposition();
-            self.preedit = surface;
+            self.preedit = self.precomposition_preedit();
             self.render_preedit(ui);
         } else {
             // live conversion じゃなくて、変換中のとき。
@@ -562,42 +558,40 @@ impl InputState {
         self.update_auxiliary_text(ui);
     }
 
-    /// (yomi, surface)
-    pub fn make_preedit_word_for_precomposition(&self) -> (String, String) {
-        let preedit = self.get_raw_input().to_string();
+    /// 変換していない入力を、確定するときの文字列にする
+    pub fn precomposition_text(&self) -> String {
         // 先頭文字が大文字な場合は、そのまま返す。
         // "IME" などと入力された場合は、それをそのまま返すようにする。
-        if preedit.starts_with(|c: char| c.is_ascii_uppercase()) {
-            return (preedit.clone(), preedit);
+        if self.raw_input.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return self.raw_input.clone();
         }
+        self.to_kana_in_input_mode(&self.raw_input)
+    }
 
-        // hogen と入力された場合、"ほげn" と表示する。
-        // hogena となったら "ほげな"
-        // hogenn となったら "ほげん" と表示する必要があるため。
-        // 「ん」と一旦表示された後に「な」に変化したりすると気持ち悪く感じる。
-        let (preedit, suffix) = if self.romkan.mapping_name == "default" {
-            self.consonant_suffix_extractor.extract(preedit.as_str())
-        } else {
-            (preedit, "".to_string())
-        };
+    /// 変換していない入力を、入力中に表示する文字列にする。
+    ///
+    /// hogen と入力された場合は "ほげn" と表示する。hogena となったら "ほげな"、
+    /// hogenn となったら "ほげん" になるので、先に「ん」と表示すると、あとで変わって気持ち悪く感じる。
+    fn precomposition_preedit(&self) -> String {
+        if self.raw_input.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return self.raw_input.clone();
+        }
+        let (fixed, pending) = self.romkan.split_pending_n(&self.raw_input);
+        self.to_kana_in_input_mode(fixed) + pending
+    }
 
-        let yomi = self.romkan.to_hiragana(preedit.as_str());
-        let surface = yomi.clone();
+    /// ローマ字を、入力モードに合わせてひらがなかカタカナにする
+    fn to_kana_in_input_mode(&self, romaji: &str) -> String {
+        let hiragana = self.romkan.to_hiragana(romaji);
         if self.input_mode == INPUT_MODE_KATAKANA {
-            (
-                yomi.to_string() + suffix.as_str(),
-                hira2kata(yomi.as_str(), ConvOption::default()) + suffix.as_str(),
-            )
+            hira2kata(&hiragana, ConvOption::default())
         } else if self.input_mode == INPUT_MODE_HALFWIDTH_KATAKANA {
-            (
-                yomi.to_string() + suffix.as_str(),
-                z2h(
-                    hira2kata(yomi.as_str(), ConvOption::default()).as_str(),
-                    ConvOption::default(),
-                ) + suffix.as_str(),
+            z2h(
+                &hira2kata(&hiragana, ConvOption::default()),
+                ConvOption::default(),
             )
         } else {
-            (yomi + suffix.as_str(), surface + suffix.as_str())
+            hiragana
         }
     }
 }

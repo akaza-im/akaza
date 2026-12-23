@@ -50,7 +50,6 @@ fn load_romkan_map(file_path: &str) -> anyhow::Result<HashMap<String, String>> {
 
 #[derive(Debug)]
 pub struct RomKanConverter {
-    pub mapping_name: String,
     romkan_pattern: Regex,
     romkan_map: HashMap<String, String>,
     last_char_pattern: Regex,
@@ -125,7 +124,6 @@ impl RomKanConverter {
         let last_char_pattern = Regex::new(&(pattern + "$")).unwrap();
 
         Ok(RomKanConverter {
-            mapping_name: mapping_name.to_string(),
             romkan_pattern,
             romkan_map,
             last_char_pattern,
@@ -150,6 +148,28 @@ impl RomKanConverter {
             }
         });
         retval.into_owned()
+    }
+
+    /// 末尾の `n` や `ny` のように、次の入力で「な」や「にゃ」に変わるかもしれない部分を切り離す。
+    ///
+    /// `hogen` は `("hoge", "n")` に、「ん」に決まっている `hogenn` は `("hogenn", "")` になる。
+    /// `n` を「ん」に割り当てていない表（かな入力など）では切り離さない。
+    pub fn split_pending_n<'a>(&self, src: &'a str) -> (&'a str, &'a str) {
+        if self.romkan_map.get("n").is_none_or(|kana| kana != "ん") {
+            return (src, "");
+        }
+        let lower = src.to_ascii_lowercase().replace("nn", "n'");
+        let tokens: Vec<_> = self
+            .romkan_pattern
+            .find_iter(&lower)
+            .map(|it| it.as_str())
+            .collect();
+        let pending = match tokens.as_slice() {
+            [.., "n"] => 1,
+            [.., "n", "y"] => 2,
+            _ => 0,
+        };
+        src.split_at(src.len() - pending)
     }
 
     pub fn remove_last_char(&self, src: &str) -> String {
@@ -212,6 +232,32 @@ mod tests {
         for (rom, kana) in data {
             assert_eq!(converter.to_hiragana(rom), kana);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_split_pending_n() -> anyhow::Result<()> {
+        let converter = RomKanConverter::default_mapping()?;
+        for (src, expected) in [
+            ("hogen", ("hoge", "n")),
+            ("hogeN", ("hoge", "N")),
+            ("meny", ("me", "ny")),
+            ("n", ("", "n")),
+            // 「んn」。3 つ目の n は、まだ「な」になるかもしれない
+            ("honnn", ("honn", "n")),
+            ("hogenn", ("hogenn", "")),
+            ("hogena", ("hogena", "")),
+            // 「ん」のあとに子音が続いたら、「ん」に決まる
+            ("kanj", ("kanj", "")),
+            ("sorenawww", ("sorenawww", "")),
+            ("", ("", "")),
+        ] {
+            assert_eq!(converter.split_pending_n(src), expected, "{src}");
+        }
+
+        // かな入力の n は「み」
+        let kana = RomKanConverter::new("../romkan/kana.json")?;
+        assert_eq!(kana.split_pending_n("n"), ("n", ""));
         Ok(())
     }
 
