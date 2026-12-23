@@ -244,7 +244,7 @@ struct CheckArgs {
     #[arg(long, default_value_t = 1.0)]
     bigram_weight: f32,
     /// リランキング: トークン長ペナルティの重み
-    #[arg(long, default_value_t = 2.0)]
+    #[arg(long, default_value_t = 1.0)]
     length_weight: f32,
     /// リランキング: 未知 bigram フォールバックコストの重み
     #[arg(long, default_value_t = 1.0)]
@@ -253,7 +253,7 @@ struct CheckArgs {
     #[arg(long, default_value_t = 0.2)]
     skip_bigram_weight: f32,
     /// リランキング: 1語候補の未知 bigram 割引率
-    #[arg(long, default_value_t = 0.5)]
+    #[arg(long, default_value_t = 1.0)]
     single_token_unk_discount: f32,
 }
 
@@ -275,7 +275,7 @@ struct EvaluateArgs {
     #[arg(long, default_value_t = 1.0)]
     bigram_weight: f32,
     /// リランキング: トークン長ペナルティの重み
-    #[arg(long, default_value_t = 2.0)]
+    #[arg(long, default_value_t = 1.0)]
     length_weight: f32,
     /// リランキング: 未知 bigram フォールバックコストの重み
     #[arg(long, default_value_t = 1.0)]
@@ -284,7 +284,7 @@ struct EvaluateArgs {
     #[arg(long, default_value_t = 0.2)]
     skip_bigram_weight: f32,
     /// リランキング: 1語候補の未知 bigram 割引率
-    #[arg(long, default_value_t = 0.5)]
+    #[arg(long, default_value_t = 1.0)]
     single_token_unk_discount: f32,
 }
 
@@ -312,7 +312,7 @@ struct EvaluateAjimeeArgs {
     #[arg(long, default_value_t = 1.0)]
     bigram_weight: f32,
     /// リランキング: トークン長ペナルティの重み
-    #[arg(long, default_value_t = 2.0)]
+    #[arg(long, default_value_t = 1.0)]
     length_weight: f32,
     /// リランキング: 未知 bigram フォールバックコストの重み
     #[arg(long, default_value_t = 1.0)]
@@ -321,7 +321,7 @@ struct EvaluateAjimeeArgs {
     #[arg(long, default_value_t = 0.2)]
     skip_bigram_weight: f32,
     /// リランキング: 1語候補の未知 bigram 割引率
-    #[arg(long, default_value_t = 0.5)]
+    #[arg(long, default_value_t = 1.0)]
     single_token_unk_discount: f32,
 }
 

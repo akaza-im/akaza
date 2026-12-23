@@ -306,8 +306,8 @@ mod tests {
         let mut bigram_builder = MarisaSystemBigramLMBuilder::default();
         bigram_builder.set_default_edge_cost(5.0);
         // "この→も→出る" のバイグラムコスト (Viterbi で選ばれるように低く設定)
-        bigram_builder.add(kono_id, mo_id, 0.5);
-        bigram_builder.add(mo_id, deru_id, 0.5);
+        bigram_builder.add(kono_id, mo_id, 1.0);
+        bigram_builder.add(mo_id, deru_id, 1.0);
         // "この→モデル" のバイグラムコスト
         bigram_builder.add(kono_id, model_id, 2.0);
         let system_bigram_lm = bigram_builder.build()?;

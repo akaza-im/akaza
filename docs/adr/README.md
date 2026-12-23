@@ -27,3 +27,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0013](0013-extract-session-crate.md) | 入力状態の管理を IBus に依存しない crate に切り出す | Accepted |
 | [0014](0014-fcitx5-addon.md) | fcitx5 のアドオンは、fcitx5 のプロセスの中で変換する | Accepted |
 | [0015](0015-split-common-deb.md) | 共通のファイルを akaza-common に分けて fcitx5-akaza の .deb を足す | Accepted |
+| [0016](0016-conditional-bigram-cost.md) | 2-gram のコストを条件付き確率にする | Accepted |

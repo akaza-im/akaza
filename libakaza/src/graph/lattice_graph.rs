@@ -3,11 +3,20 @@ use std::fmt::{Debug, Formatter};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use log::{debug, error, trace};
+use log::{error, trace};
 
-use crate::graph::word_node::WordNode;
+use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY, WordNode};
 use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
 use crate::user_side_data::user_data::UserData;
+
+/// ノードコスト。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NodeCost {
+    /// 変換に使うコスト
+    pub(crate) cost: f32,
+    /// 学習データだけで計算したコスト。学習していない語では `None`
+    pub(crate) user_cost: Option<f32>,
+}
 
 // 考えられる単語の列全てを含むようなグラフ構造
 pub struct LatticeGraph<U: SystemUnigramLM, B: SystemBigramLM> {
@@ -126,7 +135,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
 
     pub(crate) fn get_node_cost(&self, node: &WordNode) -> f32 {
         let user_data = self.user_data.lock().unwrap();
-        self.get_node_cost_with_user_data(node, &user_data)
+        self.get_node_cost_with_user_data(node, &user_data).cost
     }
 
     /// ロック済みの UserData を受け取るバージョン。
@@ -136,16 +145,25 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         &self,
         node: &WordNode,
         user_data: &UserData,
-    ) -> f32 {
-        if let Some(user_cost) = user_data.get_unigram_cost(node) {
-            debug!("Use user's node score: {:?}", node);
-            // use user's score. if it's exists.
-            return user_cost;
+    ) -> NodeCost {
+        let system_cost = self.get_system_node_cost(node);
+        let user_cost = user_data.get_unigram_cost(node);
+        NodeCost {
+            // 学習データの確率は、学習した語の総数が増えるほど小さくなる。
+            // 一度確定しただけの語が、学習する前より出にくくならないようにする。
+            cost: user_cost.map_or(system_cost, |cost| cost.min(system_cost)),
+            user_cost,
         }
+    }
 
+    fn get_system_node_cost(&self, node: &WordNode) -> f32 {
+        // 文頭と文末は必ず通るので、言語モデルになくても未知語として扱わない
+        if matches!(node.key(), BOS_TOKEN_KEY | EOS_TOKEN_KEY) {
+            return 0.0;
+        }
         if let Some((_, system_unigram_cost)) = node.word_id_and_score {
             trace!("HIT!: {}, {}", node.key(), system_unigram_cost);
-            system_unigram_cost
+            system_unigram_cost + node.penalty
         } else if node.surface.len() < node.yomi.len() {
             // 労働者災害補償保険法 のように、システム辞書には wikipedia から採録されているが,
             // 言語モデルには採録されていない場合,漢字候補を先頭に持ってくる。
@@ -158,35 +176,50 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
 
     pub(crate) fn get_edge_cost(&self, prev: &WordNode, node: &WordNode) -> f32 {
         let user_data = self.user_data.lock().unwrap();
-        let user_cost = user_data.get_bigram_cost(prev, node);
-        self.get_edge_cost_detail(prev, node, user_cost).0
+        self.get_edge_cost_detail(
+            (prev, self.get_node_cost_with_user_data(prev, &user_data)),
+            (node, self.get_node_cost_with_user_data(node, &user_data)),
+            user_data.get_bigram_cost(prev, node),
+        )
+        .0
     }
 
     /// エッジコストと既知 bigram かどうかを返す。
     /// リランキング用にコスト内訳を追跡するために使用する。
     ///
-    /// - `user_cost`: 学習データでのコスト。あればシステム言語モデルより優先する
+    /// 言語モデルの bigram コストは、2 語が並んで現れる確率 P(前の語, 今の語) から計算してある。
+    /// ノードコストとそのまま足すと語の頻度を二重に数えるので、両方の unigram コストを引く。
+    /// ノードコストと合わせて P(今の語 | 前の語) のコストになる。
+    ///
+    /// - `user_bigram_cost`: 学習データでの P(前の語, 今の語) のコスト
     pub(crate) fn get_edge_cost_detail(
         &self,
-        prev: &WordNode,
-        node: &WordNode,
-        user_cost: Option<f32>,
+        (prev, prev_cost): (&WordNode, NodeCost),
+        (node, node_cost): (&WordNode, NodeCost),
+        user_bigram_cost: Option<f32>,
     ) -> (f32, bool) {
-        if let Some(cost) = user_cost {
-            return (cost, true);
+        let system_cost = self.get_system_edge_cost(prev, node);
+        if let Some(cost) = user_bigram_cost {
+            // 前の語の確率も学習データのものを使い、同じ母数どうしで割る
+            let prev_cost = prev_cost.user_cost.unwrap_or(prev_cost.cost);
+            let cost = cost - prev_cost - node_cost.cost;
+            return (
+                system_cost.map_or(cost, |system_cost| cost.min(system_cost)),
+                true,
+            );
         }
+        match system_cost {
+            Some(cost) => (cost, true),
+            None => (self.unknown_bigram_cost, false),
+        }
+    }
 
-        let Some((prev_id, _)) = prev.word_id_and_score else {
-            return (self.unknown_bigram_cost, false);
-        };
-        let Some((node_id, _)) = node.word_id_and_score else {
-            return (self.unknown_bigram_cost, false);
-        };
-        if let Some(cost) = self.system_bigram_lm.get_edge_cost(prev_id, node_id) {
-            (cost, true)
-        } else {
-            (self.unknown_bigram_cost, false)
-        }
+    /// システム言語モデルに 2 語の並びがなければ `None`
+    fn get_system_edge_cost(&self, prev: &WordNode, node: &WordNode) -> Option<f32> {
+        let (prev_id, prev_cost) = prev.word_id_and_score?;
+        let (node_id, node_cost) = node.word_id_and_score?;
+        let cost = self.system_bigram_lm.get_edge_cost(prev_id, node_id)?;
+        Some(cost - prev_cost - node_cost)
     }
 
     pub fn get_default_edge_cost(&self) -> f32 {
@@ -315,8 +348,62 @@ mod tests {
         let kare_node = graph.node_list(18).unwrap().first().unwrap();
 
         let cost = graph.get_edge_cost(watashi_node, kare_node);
-        // bigram言語モデルに登録されているスコア
-        assert!(cost > 0.4 && cost < 0.6); // f16精度の誤差を考慮
+        // 言語モデルの bigram コスト (0.5) から、両方の unigram コスト (1.5 と 2.0) を引いた値
+        assert!((cost - (0.5 - 1.5 - 2.0)).abs() < 0.1, "{cost}"); // 量子化の誤差を考慮
+
+        // ノードコストと合わせると P(彼 | 私) のコストになる
+        let total = cost + graph.get_node_cost(kare_node);
+        assert!((total - (0.5 - 1.5)).abs() < 0.1, "{total}");
+
+        Ok(())
+    }
+
+    /// 学習した並びも、学習データの中での P(今の語 | 前の語) のコストになること
+    #[test]
+    fn test_get_edge_cost_user_bigram() -> anyhow::Result<()> {
+        let graph = setup_test_graph()?;
+        let kare_node = graph.node_list(18).unwrap().first().unwrap();
+        let hiragana_node = graph.node_list(30).unwrap().first().unwrap();
+
+        {
+            let mut user_data = graph.user_data.lock().unwrap();
+            let kare = Candidate::new("かれ", "彼", 0.0);
+            // 「彼」のあとは、10 回のうち 9 回が「ひらがな」
+            for _ in 0..9 {
+                user_data
+                    .record_entries(&[kare.clone(), Candidate::new("ひらがな", "ひらがな", 0.0)]);
+            }
+            user_data.record_entries(&[kare]);
+        }
+
+        let total =
+            graph.get_edge_cost(kare_node, hiragana_node) + graph.get_node_cost(hiragana_node);
+        // 単語と並びの総数の違いの分だけ、-log10(0.9) からずれる
+        assert!((0.0..0.5).contains(&total), "{total}");
+
+        Ok(())
+    }
+
+    /// ほかの語をたくさん学習したあとで 1 回だけ確定した語が、学習前より出にくくならないこと
+    #[test]
+    fn test_learning_never_raises_cost() -> anyhow::Result<()> {
+        let graph = setup_test_graph()?;
+        let watashi_node = graph.node_list(9).unwrap().first().unwrap();
+        let kare_node = graph.node_list(18).unwrap().first().unwrap();
+        let node_before = graph.get_node_cost(kare_node);
+        let edge_before = graph.get_edge_cost(watashi_node, kare_node);
+
+        {
+            let mut user_data = graph.user_data.lock().unwrap();
+            let watashi = Candidate::new("わたし", "私", 0.0);
+            for _ in 0..10000 {
+                user_data.record_entries(std::slice::from_ref(&watashi));
+            }
+            user_data.record_entries(&[watashi, Candidate::new("かれ", "彼", 0.0)]);
+        }
+
+        assert!(graph.get_node_cost(kare_node) <= node_before);
+        assert!(graph.get_edge_cost(watashi_node, kare_node) <= edge_before);
 
         Ok(())
     }

@@ -34,11 +34,11 @@ impl UniGramUserStats {
      */
     pub(crate) fn get_cost(&self, key: &str) -> Option<f32> {
         if let Some(count) = self.word_count.get(key) {
-            return Some(calc_cost(*count, self.unique_words, self.total_words));
+            return Some(calc_cost(*count, self.total_words, self.unique_words));
         }
         let normalized_key = normalize_counter_key_for_user_stats(key)?;
         let count = self.word_count.get(&normalized_key)?;
-        Some(calc_cost(*count, self.unique_words, self.total_words))
+        Some(calc_cost(*count, self.total_words, self.unique_words))
     }
 
     pub(crate) fn record_entries(&mut self, candidates: &[Candidate]) {
