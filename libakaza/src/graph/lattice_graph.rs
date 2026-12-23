@@ -18,6 +18,11 @@ pub struct LatticeGraph<U: SystemUnigramLM, B: SystemBigramLM> {
     pub(crate) system_bigram_lm: Rc<B>,
     /// Jelinek-Mercer スムージングによる未知 bigram コスト: -log₁₀(1 - λ)
     pub(crate) unknown_bigram_cost: f32,
+    /// 左文脈があるとき、始点 (位置 0) のノードのさらに 1 つ前の単語。
+    /// 先頭の単語の skip-bigram に使う
+    pub(crate) node_before_start: Option<WordNode>,
+    /// 左文脈があるときの BOS。始点からのコストを、文頭とみなした場合のコストと混ぜるために使う
+    pub(crate) bos_for_context: Option<WordNode>,
 }
 
 impl<U: SystemUnigramLM, B: SystemBigramLM> Debug for LatticeGraph<U, B> {
@@ -254,6 +259,8 @@ mod tests {
             system_unigram_lm: Rc::new(system_unigram_lm),
             system_bigram_lm: Rc::new(system_bigram_lm),
             unknown_bigram_cost,
+            node_before_start: None,
+            bos_for_context: None,
         })
     }
 

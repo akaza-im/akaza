@@ -2,9 +2,13 @@ use std::ops::Range;
 
 use crate::graph::candidate::Candidate;
 use crate::graph::graph_resolver::KBestPath;
+use crate::left_context::LeftContext;
 
 pub trait HenkanEngine {
     fn learn(&mut self, candidates: &[Candidate]);
+
+    /// [`Self::learn`] に加えて、直前の単語とのつながりも覚える。
+    fn learn_with_context(&mut self, candidates: &[Candidate], context: &LeftContext);
 
     fn convert(
         &self,
@@ -19,5 +23,15 @@ pub trait HenkanEngine {
         yomi: &str,
         force_ranges: Option<&[Range<usize>]>,
         k: usize,
+    ) -> anyhow::Result<Vec<KBestPath>>;
+
+    /// 直前の単語に続くものとして [`Self::convert_k_best`] を行う。
+    /// `context` が空なら結果は同じになる。
+    fn convert_k_best_with_context(
+        &self,
+        yomi: &str,
+        force_ranges: Option<&[Range<usize>]>,
+        k: usize,
+        context: &LeftContext,
     ) -> anyhow::Result<Vec<KBestPath>>;
 }

@@ -34,6 +34,9 @@ pub(crate) type ibus_akaza_callback_property_activate = unsafe extern "C" fn(
 pub(crate) type ibus_akaza_callback_focus_in =
     unsafe extern "C" fn(context: *mut c_void, engine: *mut IBusEngine);
 
+pub(crate) type ibus_akaza_callback_reset =
+    unsafe extern "C" fn(context: *mut c_void, engine: *mut IBusEngine);
+
 unsafe extern "C" {
     /// is_ibus: true if the project run with `--ibus` option.
     pub fn ibus_akaza_init(is_ibus: bool);
@@ -43,6 +46,7 @@ unsafe extern "C" {
         key_event_cb: ibus_akaza_callback_key_event,
         candidate_cb: ibus_akaza_callback_candidate_clicked,
         focus_in_cb: ibus_akaza_callback_focus_in,
+        reset_cb: ibus_akaza_callback_reset,
         property_activate: ibus_akaza_callback_property_activate,
     );
 }

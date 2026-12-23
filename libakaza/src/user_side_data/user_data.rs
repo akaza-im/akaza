@@ -12,6 +12,7 @@ use crate::dict::skk::write::write_skk_dict;
 use crate::graph::candidate::Candidate;
 use crate::graph::word_node::WordNode;
 use crate::kana_trie::cedarwood_kana_trie::CedarwoodKanaTrie;
+use crate::left_context::LeftContext;
 use crate::user_side_data::bigram_user_stats::BiGramUserStats;
 use crate::user_side_data::pair_index::PairWord;
 use crate::user_side_data::skip_bigram_user_stats::SkipBigramUserStats;
@@ -301,9 +302,19 @@ impl UserData {
     /// 入力確定した漢字のリストをユーザー統計データとして記録する。
     /// "Surface/Kana" のフォーマットで渡すこと。
     pub fn record_entries(&mut self, candidates: &[Candidate]) {
+        self.record_entries_with_context(candidates, &LeftContext::default());
+    }
+
+    /// [`Self::record_entries`] に加えて、直前に確定した単語とのつながりも記録する。
+    ///
+    /// 文頭からのつながりは、文脈があっても記録する。文脈なしで変換するときに使うため。
+    pub fn record_entries_with_context(&mut self, candidates: &[Candidate], context: &LeftContext) {
         self.unigram_user_stats.record_entries(candidates);
         self.bigram_user_stats.record_entries(candidates);
+        self.bigram_user_stats.record_context(context, candidates);
         self.skip_bigram_user_stats.record_entries(candidates);
+        self.skip_bigram_user_stats
+            .record_context(context, candidates);
 
         // 複合語として覚えておくべきものがあれば、学習する。
         candidates

@@ -28,6 +28,7 @@ use libakaza::extend_clause::{extend_left, extend_right};
 use libakaza::graph::candidate::Candidate;
 use libakaza::graph::graph_resolver::KBestPath;
 use libakaza::keymap::KeyState;
+use libakaza::left_context::LeftContext;
 use libakaza::lm::system_bigram::MarisaSystemBigramLM;
 use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLM;
 use libakaza::romkan::RomKanConverter;
@@ -64,6 +65,8 @@ pub struct CurrentState {
     segmentation_alternatives: Vec<KBestPath>,
     /// 現在選択中の分節パターン (0 = 1-best)
     current_segmentation: usize,
+    /// 直前に確定した単語。次の変換で、文の続きとして候補を選ぶために使う
+    pub(crate) left_context: LeftContext,
 }
 
 fn next_clause_index(current: usize, len: usize, dir: i32) -> usize {
@@ -106,6 +109,7 @@ impl CurrentState {
             consonant_suffix_extractor: ConsonantSuffixExtractor::default(),
             segmentation_alternatives: Vec::new(),
             current_segmentation: 0,
+            left_context: LeftContext::default(),
         }
     }
 
@@ -193,10 +197,11 @@ impl CurrentState {
                 )])];
                 self.set_clauses(engine, clauses);
             } else {
-                let paths = self.engine.convert_k_best(
+                let paths = self.engine.convert_k_best_with_context(
                     self.romkan.to_hiragana(&yomi).as_str(),
                     Some(&self.force_selected_clause),
                     5,
+                    &self.left_context,
                 )?;
                 self.segmentation_alternatives = paths;
                 self.current_segmentation = 0;

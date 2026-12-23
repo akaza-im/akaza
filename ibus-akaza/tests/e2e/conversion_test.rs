@@ -118,6 +118,85 @@ fn test_committing_hiragana_does_not_learn_suggestion() {
     ibus.assert_preedit("汽車");
 }
 
+/// 直前に確定した語を変換に使う設定。既定では使わない
+const USE_LEFT_CONTEXT: &str = "use_left_context: true\n";
+
+/// 直前に確定した語に続くものとして、候補を選ぶ
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_previous_commit_is_used_as_context() {
+    let ibus = IBusTestHarness::start_with_config(USE_LEFT_CONTEXT);
+
+    // 文頭では「記者」になる
+    ibus.type_text("kisya");
+    ibus.press("space");
+    ibus.assert_preedit("記者");
+    ibus.press("Escape");
+    for _ in 0.."kisya".len() {
+        ibus.send_key("BackSpace");
+    }
+    ibus.assert_preedit("");
+
+    // 変換して確定した「の」に続くときは「汽車」になる
+    ibus.type_text("watasino");
+    ibus.press("space");
+    ibus.press("Return");
+    ibus.assert_committed("私の");
+    ibus.type_text("kisya");
+    ibus.press("space");
+    ibus.assert_preedit("汽車");
+}
+
+/// カーソルの位置が変わったかもしれないときは、直前に確定した語を使わない
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_context_is_forgotten() {
+    type Action = fn(&IBusTestHarness);
+    let cases: [(&str, Action, &str); 5] = [
+        ("何もしない", |_| {}, "汽車"),
+        (
+            "修飾キーだけを押す",
+            |ibus| assert!(!ibus.send_key("Shift_L")),
+            "汽車",
+        ),
+        (
+            "アプリケーションに渡るキーを押す",
+            |ibus| assert!(!ibus.send_key("Left")),
+            "記者",
+        ),
+        ("フォーカスを移す", |ibus| ibus.client().refocus(), "記者"),
+        ("リセットする", |ibus| ibus.client().reset(), "記者"),
+    ];
+    for (name, action, expected) in cases {
+        // 学習の影響を受けないように、毎回起動し直す
+        let ibus = IBusTestHarness::start_with_config(USE_LEFT_CONTEXT);
+        ibus.type_text("no");
+        ibus.press("Return");
+        ibus.assert_committed("の");
+        action(&ibus);
+        ibus.type_text("kisya");
+        ibus.press("space");
+        println!("case: {name}");
+        ibus.assert_preedit(expected);
+    }
+}
+
+/// 既定では、直前に確定した語を使わない
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_context_is_not_used_by_default() {
+    let ibus = IBusTestHarness::start();
+    ibus.type_text("no");
+    ibus.press("Return");
+    ibus.assert_committed("の");
+    ibus.type_text("kisya");
+    ibus.press("space");
+    ibus.assert_preedit("記者");
+}
+
 /// IBus メニューの「ユーザー辞書」で SKK-JISYO.user に登録した単語は、
 /// 学習データが保存されたあとも変換できる
 #[test]

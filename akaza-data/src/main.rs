@@ -299,6 +299,9 @@ struct EvaluateAjimeeArgs {
     eucjp_dict: Vec<String>,
     #[arg(long)]
     model_dir: String,
+    /// 左文脈を単語に分けるための Vibrato の辞書 (ipadic の system.dic)。省略すると左文脈を使わない
+    #[arg(long)]
+    vibrato_dict: Option<String>,
     /// 上限を調べるときに見る k-best のパス数
     #[arg(short, long, default_value_t = 10)]
     k_best: usize,
@@ -490,6 +493,7 @@ fn main() -> anyhow::Result<()> {
             eucjp_dict: &opt.eucjp_dict,
             utf8_dict: &opt.utf8_dict,
             model_dir: opt.model_dir,
+            vibrato_dict: opt.vibrato_dict.as_deref(),
             k_best: opt.k_best,
             num_candidates: opt.candidates,
             reranking_weights: ReRankingWeights {
