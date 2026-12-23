@@ -78,7 +78,7 @@ jobs:
       id: apt-cache
       with:
         path: ~/apt-cache
-        key: ${{ runner.os }}-apt-test-v1
+        key: ${{ runner.os }}-apt-test-v2
     - name: Install dependencies
       run: |
         if [ -d ~/apt-cache ]; then
@@ -88,6 +88,8 @@ jobs:
         sudo apt-get install -y \
           xvfb xdotool dbus-x11 at-spi2-core \
           ibus libibus-1.0-dev libgtk-4-dev \
+          fcitx5 libfcitx5core-dev fcitx5-modules-dev extra-cmake-modules cmake \
+          python3-dbus python3-gi \
           libgirepository1.0-dev libmarisa-dev clang unzip zstd
         mkdir -p ~/apt-cache
         cp /var/cache/apt/archives/*.deb ~/apt-cache/ 2>/dev/null || true
@@ -125,6 +127,16 @@ jobs:
     # 専用の ibus-daemon を起動して、キー入力から確定文字列までを確かめる
     - name: Run E2E tests
       run: cargo test -p ibus-akaza --test e2e -- --ignored
+      timeout-minutes: 5
+    # アドオンを一時的な場所に入れ、本物の fcitx5 を起動して確かめる
+    - name: Run fcitx5 E2E tests
+      run: |
+        cmake -S fcitx5-akaza -B "$RUNNER_TEMP/fcitx5-build" -DCARGO_PROFILE=dev \
+          -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/fcitx5-akaza"
+        cmake --build "$RUNNER_TEMP/fcitx5-build"
+        cmake --install "$RUNNER_TEMP/fcitx5-build"
+        FCITX5_AKAZA_PREFIX="$RUNNER_TEMP/fcitx5-akaza" PYTHON=/usr/bin/python3 \
+          cargo test -p fcitx5-akaza --test e2e -- --ignored
       timeout-minutes: 5
     - name: Run all other tests
       run: cargo test --bins --tests

@@ -41,3 +41,7 @@ tempfile = "3"
 [[test]]
 name = "dict_cache_process"
 harness = false
+
+[[test]]
+name = "dict_cache_helper"
+harness = false

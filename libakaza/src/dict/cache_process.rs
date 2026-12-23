@@ -8,8 +8,9 @@
 //! [`init`] が子としての処理を引き受ける。設計の経緯は `docs/adr/0006-build-dict-cache-in-child-process.md`。
 
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail};
 use log::{error, info};
@@ -18,9 +19,18 @@ use crate::dict::system_dicts::{DictSources, SystemDicts};
 
 const CHILD_ENV: &str = "AKAZA_DICT_CACHE_PROCESS";
 
-/// [`init`] が呼ばれたか。呼ばれていない実行ファイルを起動し直しても、キャッシュは作られず、
-/// アプリケーションがもう 1 つ動き出してしまう。
-static INITIALIZED: AtomicBool = AtomicBool::new(false);
+/// 子プロセスの起動のしかた。設定されていないときは、子プロセスを使わない。
+///
+/// [`init`] を呼んでいない実行ファイルを起動し直しても、キャッシュは作られず、アプリケーションが
+/// もう 1 つ動き出してしまう。
+static LAUNCHER: OnceLock<Launcher> = OnceLock::new();
+
+enum Launcher {
+    /// 自分自身を同じ引数で起動し直す
+    CurrentExe,
+    /// 専用の実行ファイルを引数なしで起動する
+    Helper(PathBuf),
+}
 
 /// 辞書キャッシュを子プロセスで作れるようにする。
 ///
@@ -30,7 +40,7 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 /// 呼ばなかった場合、キャッシュは呼び出し元のプロセス内で作られる。
 pub fn init() {
     if std::env::var_os(CHILD_ENV).is_none() {
-        INITIALIZED.store(true, Ordering::Relaxed);
+        let _ = LAUNCHER.set(Launcher::CurrentExe);
         return;
     }
     match run_child() {
@@ -40,6 +50,14 @@ pub fn init() {
             std::process::exit(1);
         }
     }
+}
+
+/// 辞書キャッシュを、専用の実行ファイルで作れるようにする。
+///
+/// ほかのアプリケーションに読み込まれるライブラリのように、`main` で [`init`] を呼べないときに使う。
+/// `path` の実行ファイルは、`main` の先頭で [`init`] を呼ぶこと。
+pub fn init_with_helper(path: PathBuf) {
+    let _ = LAUNCHER.set(Launcher::Helper(path));
 }
 
 fn run_child() -> Result<()> {
@@ -77,17 +95,24 @@ fn check_status(status: ExitStatus) -> Result<()> {
 
 /// 子プロセスでキャッシュを作り始める。
 ///
-/// [`init`] が呼ばれていないときは何もせず `Ok(None)` を返す。
+/// [`init`] も [`init_with_helper`] も呼ばれていないときは何もせず `Ok(None)` を返す。
 pub(crate) fn spawn(sources: &DictSources) -> Result<Option<CacheProcess>> {
-    if !INITIALIZED.load(Ordering::Relaxed) {
+    let Some(launcher) = LAUNCHER.get() else {
         return Ok(None);
-    }
+    };
 
     let request = serde_saphyr::to_string(sources)?;
 
     // 標準出力は引き継がない。akaza-server のように、プロトコルの通信に使うプロセスがあるため。
-    let mut child = Command::new(std::env::current_exe()?)
-        .args(std::env::args_os().skip(1))
+    let mut command = match launcher {
+        Launcher::CurrentExe => {
+            let mut command = Command::new(std::env::current_exe()?);
+            command.args(std::env::args_os().skip(1));
+            command
+        }
+        Launcher::Helper(path) => Command::new(path),
+    };
+    let mut child = command
         .env(CHILD_ENV, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

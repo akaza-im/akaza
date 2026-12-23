@@ -136,6 +136,7 @@ cargo clippy --all-targets --all-features
    - `ibus-daemon` と `dbus-daemon` が必要（X11 は不要）。専用のものを一時ディレクトリで起動するので、普段使っている IBus には影響しない
    - 高速（数秒）。CI でも毎回実行される
    - `cargo test -p ibus-akaza --test e2e -- --ignored` で実行
+   - fcitx5 のアドオンは本物の fcitx5 で検証する。手順は `fcitx5-akaza/README.md` を参照
 
 #### テストが書きにくいコードについて
 

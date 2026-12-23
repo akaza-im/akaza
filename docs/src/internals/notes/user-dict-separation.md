@@ -50,7 +50,7 @@ akaza-dict (別プロセス):
 ```
 起動時:
   compound_dict.v2.bin → bincode + 復号 → UserData.dict (メモリ)
-  SKK-JISYO.user は ibus-akaza が起動時に辞書の設定へ加え、変換エンジンが読む (ibus-akaza/src/user_dict.rs)
+  SKK-JISYO.user は ibus-akaza が起動時に辞書の設定へ加え、変換エンジンが読む (akaza-session/src/user_dict.rs)
 
 変換確定時:
   compound_word == true の候補 → UserData.dict に追加 (変更なし)
