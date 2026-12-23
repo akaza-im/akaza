@@ -1,6 +1,8 @@
+use std::fs;
+
 use serial_test::serial;
 
-use super::test_harness::IBusTestHarness;
+use super::test_harness::{IBusTestHarness, wait_for_file};
 
 /// 変換せずに Enter を押すと、ひらがなのまま確定する
 #[test]
@@ -87,4 +89,36 @@ fn test_enter_passes_through_when_empty() {
 
     assert!(!ibus.send_key("Return"));
     ibus.assert_committed("");
+}
+
+/// IBus メニューの「ユーザー辞書」で SKK-JISYO.user に登録した単語は、
+/// 学習データが保存されたあとも変換できる
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_default_user_dict_with_learned_data() {
+    // 変換を確定して、学習データを保存させる
+    let first = IBusTestHarness::start();
+    first.type_text("watasi");
+    first.press("space");
+    first.press("Return");
+    first.assert_committed("私");
+    wait_for_file(&first.data_dir().join("compound_dict.v2.bin")).unwrap();
+
+    // その学習データを引き継ぎ、単語を登録した状態で起動し直す
+    let ibus = IBusTestHarness::start_with(|data_dir| {
+        for name in ["encryption.key", "compound_dict.v2.bin"] {
+            fs::copy(first.data_dir().join(name), data_dir.join(name))?;
+        }
+        fs::write(
+            data_dir.join("SKK-JISYO.user"),
+            ";; okuri-ari entries.\n;; okuri-nasi entries.\nあかざ /藜/\n",
+        )?;
+        Ok(())
+    });
+    ibus.type_text("akaza");
+    ibus.press("space");
+    ibus.assert_preedit("藜");
+    ibus.press("Return");
+    ibus.assert_committed("藜");
 }

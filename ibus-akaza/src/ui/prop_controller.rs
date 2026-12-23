@@ -14,9 +14,10 @@ use ibus_sys::property::{
     ibus_property_set_sub_props, ibus_property_set_symbol,
 };
 use ibus_sys::text::{IBusText, StringExt};
-use libakaza::config::{Config, DictConfig, DictEncoding, DictType, DictUsage};
+use libakaza::config::Config;
 
 use crate::input_mode::{InputMode, get_all_input_modes};
+use crate::user_dict::{data_dir, find_user_dicts};
 
 type InitPropsResult = (
     *mut IBusProperty,
@@ -130,7 +131,10 @@ impl PropController {
 
             let props = g_object_ref_sink(ibus_prop_list_new() as gpointer) as *mut IBusPropList;
             let mut user_dict_map = HashMap::new();
-            for (idx, dict) in Self::find_user_dicts(config)?.into_iter().enumerate() {
+            for (idx, dict) in find_user_dicts(&config, &data_dir()?)
+                .into_iter()
+                .enumerate()
+            {
                 let label = Path::new(&dict.path)
                     .file_name()
                     .map(|name| name.to_string_lossy().to_string())
@@ -153,31 +157,6 @@ impl PropController {
             ibus_property_set_sub_props(user_dict_prop, props);
             Ok(user_dict_map)
         }
-    }
-
-    fn find_user_dicts(config: Config) -> anyhow::Result<Vec<DictConfig>> {
-        let base = xdg::BaseDirectories::with_prefix("akaza");
-        let userdict_dir = base.create_data_directory("userdict")?;
-        let data_dir = base.create_data_directory("")?;
-        let default_user_dict = data_dir.join("SKK-JISYO.user");
-        let dicts = config
-            .engine
-            .dicts
-            .iter()
-            .filter(|f| f.path.contains(&userdict_dir.to_string_lossy().to_string()))
-            .cloned()
-            .collect::<Vec<_>>();
-
-        if dicts.is_empty() {
-            return Ok(vec![DictConfig {
-                path: default_user_dict.to_string_lossy().to_string(),
-                encoding: DictEncoding::Utf8,
-                dict_type: DictType::SKK,
-                usage: DictUsage::Normal,
-            }]);
-        }
-
-        Ok(dicts)
     }
 
     unsafe fn build_preference_menu(prop_list: *mut IBusPropList) {
