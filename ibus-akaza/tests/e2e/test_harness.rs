@@ -57,20 +57,27 @@ impl Drop for Daemon {
 
 impl IBusTestHarness {
     pub fn start() -> Self {
+        Self::start_with(|_| Ok(()))
+    }
+
+    /// `prepare` でユーザーのデータディレクトリ (`~/.local/share/akaza` にあたる) に
+    /// ファイルを置いてから起動する
+    pub fn start_with(prepare: impl FnOnce(&Path) -> Result<()>) -> Self {
         let mut harness = IBusTestHarness {
             client: None,
             daemons: Vec::new(),
             dir: tempfile::tempdir().unwrap(),
         };
-        if let Err(err) = harness.setup() {
+        if let Err(err) = harness.setup(prepare) {
             panic!("Cannot set up IBus: {err:?}");
         }
         harness
     }
 
-    fn setup(&mut self) -> Result<()> {
+    fn setup(&mut self, prepare: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
         let dir = self.dir.path().to_path_buf();
-        install_data(&dir.join("data/akaza"))?;
+        install_data(&self.data_dir())?;
+        prepare(&self.data_dir())?;
         install_component(&dir.join("component"))?;
         for name in ["config", "cache", "runtime", "empty"] {
             fs::create_dir(dir.join(name))?;
@@ -126,6 +133,11 @@ impl IBusTestHarness {
         Ok(())
     }
 
+    /// ユーザーのデータディレクトリ (`~/.local/share/akaza` にあたる)
+    pub fn data_dir(&self) -> PathBuf {
+        self.dir.path().join("data/akaza")
+    }
+
     fn client(&self) -> &IBusClient {
         self.client.as_ref().unwrap()
     }
@@ -178,7 +190,7 @@ impl Drop for IBusTestHarness {
     }
 }
 
-fn wait_for_file(path: &Path) -> Result<()> {
+pub fn wait_for_file(path: &Path) -> Result<()> {
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     while !path.exists() {
         if Instant::now() >= deadline {

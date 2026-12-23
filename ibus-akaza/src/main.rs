@@ -18,6 +18,7 @@ use libakaza::user_side_data::encryption_key::load_or_create_default_encryption_
 use libakaza::user_side_data::user_data::UserData;
 
 use ibus_akaza_lib::engine_host::{EngineHost, Progress};
+use ibus_akaza_lib::user_dict::{add_default_user_dict, data_dir};
 use ibus_akaza_lib::wrapper_bindings::{ibus_akaza_init, ibus_akaza_set_callback};
 
 unsafe extern "C" fn process_key_event(
@@ -178,13 +179,13 @@ fn run(ibus: bool) -> Result<()> {
         }
     };
 
+    let mut config = Config::load()?;
+    add_default_user_dict(&mut config, &data_dir()?);
+
     unsafe {
         let user_data = load_user_data(encryption_key.as_deref());
         // コールバックと run() の両方から触るので、参照ではなくポインタで持つ
-        let host = Box::into_raw(Box::new(EngineHost::start(
-            Config::load()?,
-            user_data.clone(),
-        )?));
+        let host = Box::into_raw(Box::new(EngineHost::start(config, user_data.clone())?));
 
         // ユーザー辞書をバックグラウンドで保存するスレッド。
         thread::Builder::new()

@@ -8,6 +8,7 @@ pub mod engine_host;
 pub mod input_mode;
 pub mod keymap;
 pub mod ui;
+pub mod user_dict;
 pub mod wrapper_bindings;
 
 pub mod test_utils {
