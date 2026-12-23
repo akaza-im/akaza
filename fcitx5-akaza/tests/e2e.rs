@@ -22,12 +22,6 @@ fn test_fcitx5() {
     let data = dir.join("data/akaza");
     install_data(&data);
     fs::create_dir(dir.join("runtime")).unwrap();
-    fs::create_dir_all(dir.join("config/akaza")).unwrap();
-    fs::write(
-        dir.join("config/akaza/config.yml"),
-        "use_left_context: true\n",
-    )
-    .unwrap();
 
     // 普段の設定や、動いている fcitx5 に触らないように、専用の D-Bus とディレクトリを使う
     let status = Command::new("dbus-run-session")

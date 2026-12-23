@@ -118,15 +118,12 @@ fn test_committing_hiragana_does_not_learn_suggestion() {
     ibus.assert_preedit("汽車");
 }
 
-/// 直前に確定した語を変換に使う設定。既定では使わない
-const USE_LEFT_CONTEXT: &str = "use_left_context: true\n";
-
 /// 直前に確定した語に続くものとして、候補を選ぶ
 #[test]
 #[serial]
 #[ignore = "ibus-daemon が必要。--ignored で実行"]
 fn test_previous_commit_is_used_as_context() {
-    let ibus = IBusTestHarness::start_with_config(USE_LEFT_CONTEXT);
+    let ibus = IBusTestHarness::start();
 
     // 文頭では「記者」になる
     ibus.type_text("kisya");
@@ -171,7 +168,7 @@ fn test_context_is_forgotten() {
     ];
     for (name, action, expected) in cases {
         // 学習の影響を受けないように、毎回起動し直す
-        let ibus = IBusTestHarness::start_with_config(USE_LEFT_CONTEXT);
+        let ibus = IBusTestHarness::start();
         ibus.type_text("no");
         ibus.press("Return");
         ibus.assert_committed("の");
@@ -183,12 +180,12 @@ fn test_context_is_forgotten() {
     }
 }
 
-/// 既定では、直前に確定した語を使わない
+/// 設定でオフにすると、直前に確定した語を使わない
 #[test]
 #[serial]
 #[ignore = "ibus-daemon が必要。--ignored で実行"]
-fn test_context_is_not_used_by_default() {
-    let ibus = IBusTestHarness::start();
+fn test_context_can_be_disabled() {
+    let ibus = IBusTestHarness::start_with_config("use_left_context: false\n");
     ibus.type_text("no");
     ibus.press("Return");
     ibus.assert_committed("の");

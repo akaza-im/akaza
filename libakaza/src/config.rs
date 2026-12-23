@@ -52,9 +52,9 @@ pub struct Config {
     #[serde(default)]
     pub space_style: SpaceStyle,
 
-    /// 直前に確定した語を次の変換に使う（実験的な機能）。省略時は使わない。
-    /// 詳細は docs/adr/0012 を参照。
-    #[serde(default)]
+    /// 直前に確定した語を次の変換に使う。省略時は使う。
+    /// 詳細は docs/adr/0012 と docs/adr/0017 を参照。
+    #[serde(default = "default_use_left_context")]
     pub use_left_context: bool,
 }
 
@@ -251,6 +251,10 @@ fn find_default_dicts() -> Vec<DictConfig> {
 
 fn default_live_conversion() -> bool {
     false
+}
+
+fn default_use_left_context() -> bool {
+    true
 }
 
 /// romkan / keymap のファイルは YAML から JSON に移行した (#543)。
@@ -588,7 +592,7 @@ engine:
         assert_eq!(config.punctuation_style, PunctuationStyle::TableDefault);
         assert_eq!(config.symbol_style, SymbolStyle::TableDefault);
         assert_eq!(config.space_style, SpaceStyle::Halfwidth);
-        assert!(!config.use_left_context);
+        assert!(config.use_left_context);
         assert_eq!(config.engine.dicts.len(), 2);
         assert_eq!(config.engine.dicts[0].encoding, DictEncoding::EucJp);
         assert_eq!(config.engine.dicts[1].encoding, Utf8);
@@ -638,6 +642,14 @@ engine:
         assert_eq!(config.romkan, default_romkan());
         assert_eq!(config.keymap, default_keymap());
         assert!(!config.live_conversion);
+        assert!(config.use_left_context);
         assert_eq!(config.engine.convert_k, 10);
+    }
+
+    /// 直前に確定した語を使わない設定にできること。
+    #[test]
+    fn test_disable_left_context() {
+        let config: Config = serde_saphyr::from_str("use_left_context: false").unwrap();
+        assert!(!config.use_left_context);
     }
 }

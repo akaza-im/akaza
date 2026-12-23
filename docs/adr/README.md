@@ -23,8 +23,9 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0009](0009-deb-packages.md) | .deb を本体とモデルの 2 つに分けてリリースに添付する | Accepted |
 | [0010](0010-migrate-yaml-paths-in-config.md) | 設定に残った romkan / keymap の `.yml` パスを読み込み時に `.json` へ読み替える | Accepted |
 | [0011](0011-register-before-dict-cache.md) | 辞書キャッシュの完成を待たずに IBus へ登録する | Accepted |
-| [0012](0012-use-previous-commit-as-context.md) | 直前に確定した語を変換の文脈に使う | Accepted |
+| [0012](0012-use-previous-commit-as-context.md) | 直前に確定した語を変換の文脈に使う（既定値は 0017 で変更） | Accepted |
 | [0013](0013-extract-session-crate.md) | 入力状態の管理を IBus に依存しない crate に切り出す | Accepted |
 | [0014](0014-fcitx5-addon.md) | fcitx5 のアドオンは、fcitx5 のプロセスの中で変換する | Accepted |
 | [0015](0015-split-common-deb.md) | 共通のファイルを akaza-common に分けて fcitx5-akaza の .deb を足す | Accepted |
 | [0016](0016-conditional-bigram-cost.md) | 2-gram のコストを条件付き確率にする | Accepted |
+| [0017](0017-enable-left-context-by-default.md) | 直前に確定した語を既定で変換に使う | Accepted |
