@@ -146,6 +146,52 @@ fn test_convert_to_katakana() {
     assert_eq!(t.screen.committed, "カ");
 }
 
+/// サジェストの候補が出ていても、F7 でカタカナになる
+#[test]
+fn test_convert_suggestion_to_katakana() {
+    for select_suggestion in [false, true] {
+        let mut t = Harness::new();
+        t.type_text("kisya");
+        if select_suggestion {
+            t.press("Tab");
+        }
+        t.press("F7");
+        assert_eq!(t.screen.preedit, "キシャ");
+        assert_eq!(t.screen.candidates, ["キシャ"]);
+        assert_eq!(t.screen.auxiliary_text.as_deref(), Some("きしゃ"));
+        t.press("Return");
+        assert_eq!(t.screen.committed, "キシャ");
+        assert_eq!(t.learned(), ["キシャ"]);
+    }
+}
+
+#[test]
+fn test_typing_after_katakana_commits_it() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("F7");
+    t.type_text("no");
+    assert_eq!(t.screen.committed, "キシャ");
+    assert_eq!(t.screen.preedit, "の");
+}
+
+/// 「な」になるかもしれない n は、「ん」に決まるまでそのまま表示する
+#[test]
+fn test_pending_n() {
+    let mut t = Harness::new();
+    for (key, preedit) in [("n", "n"), ("y", "ny"), ("a", "にゃ"), ("n", "にゃn")] {
+        t.press(key);
+        assert_eq!(t.screen.preedit, preedit);
+    }
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("にゃn"));
+    // 確定するときは「ん」にする
+    t.press("Return");
+    assert_eq!(t.screen.committed, "にゃん");
+
+    t.type_text("hogenn");
+    assert_eq!(t.screen.preedit, "ほげん");
+}
+
 #[test]
 fn test_input_modes() {
     let mut t = Harness::new();

@@ -2,7 +2,6 @@
 
 mod atomic_file;
 pub mod config;
-pub mod consonant;
 pub mod corpus;
 pub mod cost;
 pub mod dict;

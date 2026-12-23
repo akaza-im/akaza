@@ -549,6 +549,10 @@ impl Session {
         yomi: &str,
         surface: &str,
     ) -> Result<()> {
+        // サジェスト中でも、ここからは変換中として扱う
+        self.state.suggest_active = false;
+        self.state.suggest_candidate_selected = false;
+
         // 候補を設定
         let candidate = Candidate::new(yomi, surface, 0_f32);
         self.state.clear_force_selected_clause(ui);
@@ -565,8 +569,7 @@ impl Session {
     }
 
     pub(crate) fn commit_preedit(&mut self, ui: &mut dyn Frontend) {
-        let (_, surface) = self.state.make_preedit_word_for_precomposition();
-        self.commit_string(ui, surface.as_str());
+        self.commit_string(ui, &self.state.precomposition_text());
     }
 
     pub fn escape(&mut self, ui: &mut dyn Frontend) {
