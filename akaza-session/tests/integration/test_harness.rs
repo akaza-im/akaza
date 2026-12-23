@@ -9,6 +9,7 @@ use libakaza::config::Config;
 use libakaza::engine::base::HenkanEngine;
 use libakaza::graph::candidate::Candidate;
 use libakaza::graph::graph_resolver::KBestPath;
+use libakaza::left_context::LeftContext;
 
 /// よみと、文節ごとの候補。よみの同じ項目が複数あれば、分節パターンの候補になる
 type Path1 = (
@@ -40,7 +41,11 @@ struct FakeEngine {
 }
 
 impl HenkanEngine for FakeEngine {
-    fn learn(&mut self, candidates: &[Candidate]) {
+    fn learn(&mut self, _candidates: &[Candidate]) {
+        unimplemented!("Session は learn_with_context だけを使う")
+    }
+
+    fn learn_with_context(&mut self, candidates: &[Candidate], _context: &LeftContext) {
         let words: Vec<_> = candidates.iter().map(|it| it.surface.as_str()).collect();
         self.learned.borrow_mut().push(words.join("/"));
     }
@@ -50,15 +55,26 @@ impl HenkanEngine for FakeEngine {
         _yomi: &str,
         _force_ranges: Option<&[Range<usize>]>,
     ) -> anyhow::Result<Vec<Vec<Candidate>>> {
-        unimplemented!("Session は convert_k_best だけを使う")
+        unimplemented!("Session は convert_k_best_with_context だけを使う")
     }
 
-    /// 分節を指定されたら、その範囲をひらがなのまま返す
     fn convert_k_best(
+        &self,
+        _yomi: &str,
+        _force_ranges: Option<&[Range<usize>]>,
+        _k: usize,
+    ) -> anyhow::Result<Vec<KBestPath>> {
+        unimplemented!("Session は convert_k_best_with_context だけを使う")
+    }
+
+    /// 分節を指定されたら、その範囲をひらがなのまま返す。
+    /// 直前の単語があるときは、候補を逆の順に並べる
+    fn convert_k_best_with_context(
         &self,
         yomi: &str,
         force_ranges: Option<&[Range<usize>]>,
         k: usize,
+        context: &LeftContext,
     ) -> anyhow::Result<Vec<KBestPath>> {
         let hiragana = |s: &str| vec![Candidate::new(s, s, 0.0)];
         if let Some(ranges) = force_ranges.filter(|it| !it.is_empty()) {
@@ -70,8 +86,12 @@ impl HenkanEngine for FakeEngine {
             .filter(|(key, _)| *key == yomi)
             .map(|(_, segments)| {
                 let candidates = |(yomi, surfaces): &(&str, &[&str])| {
-                    let surfaces = surfaces.iter();
-                    surfaces.map(|it| Candidate::new(yomi, it, 0.0)).collect()
+                    let candidates = surfaces.iter().map(|it| Candidate::new(yomi, it, 0.0));
+                    if context.is_empty() {
+                        candidates.collect()
+                    } else {
+                        candidates.rev().collect()
+                    }
                 };
                 path(segments.iter().map(candidates).collect())
             })
@@ -230,6 +250,7 @@ fn keyval_from_name(name: &str) -> Option<u32> {
         "F7" => 0xffc4,
         "Muhenkan" => 0xff22,
         "Henkan" => 0xff23,
+        "Shift_L" => 0xffe1,
         _ => {
             let mut chars = name.chars();
             return chars

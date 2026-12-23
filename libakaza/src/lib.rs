@@ -14,6 +14,7 @@ pub mod kana_trie;
 pub mod kansuji;
 mod katakana;
 pub mod keymap;
+pub mod left_context;
 pub mod lm;
 pub mod numeric_counter;
 pub(crate) mod resource;

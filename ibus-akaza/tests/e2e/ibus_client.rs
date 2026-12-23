@@ -91,6 +91,8 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn ibus_input_context_set_capabilities(context: *mut c_void, capabilities: u32);
     fn ibus_input_context_focus_in(context: *mut c_void);
+    fn ibus_input_context_focus_out(context: *mut c_void);
+    fn ibus_input_context_reset(context: *mut c_void);
     fn ibus_input_context_process_key_event(
         context: *mut c_void,
         keyval: u32,
@@ -293,6 +295,19 @@ impl IBusClient {
             let keyval = ibus_keyval_from_name(c_name.as_ptr());
             ibus_input_context_process_key_event(self.context, keyval, 0, 0) != 0
         }
+    }
+
+    /// フォーカスを外して、戻す
+    pub fn refocus(&self) {
+        unsafe {
+            ibus_input_context_focus_out(self.context);
+            ibus_input_context_focus_in(self.context);
+        }
+    }
+
+    /// 入力の状態をリセットする。アプリケーションは、マウスでカーソルを動かしたときなどに呼ぶ
+    pub fn reset(&self) {
+        unsafe { ibus_input_context_reset(self.context) }
     }
 
     /// 条件を満たすまで、エンジンからの通知を待つ。最後に受け取っていた内容を返す

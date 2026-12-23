@@ -121,6 +121,7 @@ make -C default-model evaluate-ajimee
 
 ```bash
 akaza-data evaluate-ajimee \
+  --vibrato-dict /path/to/ipadic-mecab-2_7_0/system.dic \
   --eucjp-dict /path/to/SKK-JISYO.L \
   --model-dir /usr/share/akaza/model/default \
   /path/to/evaluation_items.json
@@ -148,7 +149,8 @@ AJIMEE-Bench のコードと問題データは、ライセンスの都合で aka
 
 - 読みはカタカナで与えられるので、ひらがなに直して渡す
 - 全角と半角の違いも誤りとして数える
-- 変換 API に左文脈を渡す手段がまだないので、左文脈のある問題でも読みだけを渡す
+- 左文脈は、`--vibrato-dict` の辞書で学習コーパスと同じように単語に分け、末尾の 2 語までを渡す。省略すると左文脈を使わない
+- 左文脈は「確定した語」ではなく文章を途中で切ったものなので、単語の途中で切れている問題もある。実際に続けて打つときの効果とは一致しない
 - 指定した辞書が見つからないときは、エラーで止まる
 
 ## 実装

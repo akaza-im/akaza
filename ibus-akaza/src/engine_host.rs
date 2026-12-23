@@ -178,6 +178,15 @@ impl EngineHost {
         }
     }
 
+    /// アプリケーションが入力の状態をリセットしたとき。
+    ///
+    /// マウスでカーソルを動かしたときなどに届く。
+    pub fn reset(&mut self) {
+        if let Some(context) = self.context() {
+            context.clear_left_context();
+        }
+    }
+
     fn log_initialized(&self) {
         info!(
             "Initialized ibus-akaza engine in {} milliseconds.",

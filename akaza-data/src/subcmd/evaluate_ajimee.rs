@@ -9,8 +9,13 @@ use serde::Deserialize;
 use libakaza::config::{DictConfig, DictEncoding, DictType, DictUsage, EngineConfig};
 use libakaza::engine::base::HenkanEngine;
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngineBuilder;
+use libakaza::graph::candidate::Candidate;
 use libakaza::graph::graph_resolver::KBestPath;
 use libakaza::graph::reranking::ReRankingWeights;
+use libakaza::left_context::LeftContext;
+
+use crate::tokenizer::base::AkazaTokenizer;
+use crate::tokenizer::vibrato::VibratoTokenizer;
 
 /// AJIMEE-Bench の evaluation_items.json の 1 問。評価に使う項目だけを読む。
 #[derive(Debug, Deserialize)]
@@ -28,6 +33,8 @@ pub struct EvaluateAjimeeOptions<'a> {
     pub eucjp_dict: &'a [String],
     pub utf8_dict: &'a [String],
     pub model_dir: String,
+    /// 左文脈を単語に分けるための Vibrato の辞書。省略すると左文脈を使わない
+    pub vibrato_dict: Option<&'a str>,
     pub k_best: usize,
     pub num_candidates: usize,
     pub reranking_weights: ReRankingWeights,
@@ -93,7 +100,7 @@ impl Summary {
 
 /// AJIMEE-Bench で変換精度を評価する。
 ///
-/// 変換 API に左文脈を渡す手段がないため、左文脈のある問題でも読みだけを渡す。
+/// 左文脈は、学習コーパスと同じ方法で単語に分けてから渡す。
 ///
 /// https://github.com/azooKey/AJIMEE-Bench
 pub fn evaluate_ajimee(opts: EvaluateAjimeeOptions) -> anyhow::Result<()> {
@@ -112,13 +119,22 @@ pub fn evaluate_ajimee(opts: EvaluateAjimeeOptions) -> anyhow::Result<()> {
     })
     .build()?;
 
+    let tokenizer = opts
+        .vibrato_dict
+        .map(|path| VibratoTokenizer::new(path, None).with_context(|| format!("File: {path}")))
+        .transpose()?;
+
     let mut all = Summary::default();
     let mut without_context = Summary::default();
     let mut with_context = Summary::default();
 
     for item in &items {
         let yomi = katakana_to_hiragana(&item.input);
-        let paths = engine.convert_k_best(&yomi, None, opts.k_best)?;
+        let context = match &tokenizer {
+            Some(tokenizer) => parse_context(&tokenizer.tokenize(&item.context_text, false)?),
+            None => LeftContext::default(),
+        };
+        let paths = engine.convert_k_best_with_context(&yomi, None, opts.k_best, &context)?;
         let surfaces = path_surfaces(&paths, opts.num_candidates);
         let score = score(&item.expected_output, &surfaces);
 
@@ -145,15 +161,31 @@ pub fn evaluate_ajimee(opts: EvaluateAjimeeOptions) -> anyhow::Result<()> {
         }
     }
 
+    let with_context_label = if tokenizer.is_some() {
+        "左文脈あり"
+    } else {
+        "左文脈あり (左文脈は未使用)"
+    };
     for (label, summary) in [
         ("全体", &all),
         ("左文脈なし", &without_context),
-        ("左文脈あり (左文脈は未使用)", &with_context),
+        (with_context_label, &with_context),
     ] {
         summary.print(label, opts.k_best, opts.num_candidates);
     }
 
     Ok(())
+}
+
+/// `表層/よみ` を空白でつないだものを左文脈にする
+fn parse_context(tokenized: &str) -> LeftContext {
+    let words: Vec<Candidate> = tokenized
+        .split(' ')
+        .filter_map(|word| word.rsplit_once('/'))
+        .filter(|(surface, _)| !surface.is_empty())
+        .map(|(surface, yomi)| Candidate::new(yomi, surface, 0.0))
+        .collect();
+    LeftContext::new(&words)
 }
 
 fn load_items(path: &str) -> anyhow::Result<Vec<Item>> {
@@ -299,6 +331,18 @@ mod tests {
 
     fn path(segments: &[&[&str]]) -> Vec<Vec<String>> {
         segments.iter().map(|s| strings(s)).collect()
+    }
+
+    #[test]
+    fn parses_tokenized_context() {
+        assert_eq!(
+            parse_context("私/わたし の/の"),
+            LeftContext::new(&[
+                Candidate::new("わたし", "私", 0.0),
+                Candidate::new("の", "の", 0.0),
+            ])
+        );
+        assert!(parse_context("").is_empty());
     }
 
     #[test]

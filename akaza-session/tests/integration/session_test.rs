@@ -190,3 +190,52 @@ fn test_live_conversion() {
     t.press("Return");
     assert_eq!(t.screen.committed, "記者");
 }
+
+/// サジェストの候補が出ていても、ひらがなのまま確定したら、その候補は学習しない
+#[test]
+fn test_committing_hiragana_does_not_learn_suggestion() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    assert!(!t.screen.candidates.is_empty());
+    t.press("Return");
+    assert_eq!(t.screen.committed, "きしゃ");
+    assert!(t.learned().is_empty());
+}
+
+/// 直前に確定した語を、続きとみなせる間だけ次の変換に使う
+#[test]
+fn test_left_context() {
+    type Action = fn(&mut Harness);
+    const NOTHING: Action = |_| {};
+    let cases: [(&str, bool, Action, &str); 5] = [
+        ("設定がオフ", false, NOTHING, "記者"),
+        ("設定がオン", true, NOTHING, "汽車"),
+        (
+            "修飾キーだけを押す",
+            true,
+            |t| assert!(!t.send_key("Shift_L")),
+            "汽車",
+        ),
+        (
+            "アプリケーションに渡るキーを押す",
+            true,
+            |t| assert!(!t.send_key("Left")),
+            "記者",
+        ),
+        (
+            "フロントエンドが文脈を捨てる",
+            true,
+            |t| t.session.clear_left_context(),
+            "記者",
+        ),
+    ];
+    for (name, use_left_context, action, expected) in cases {
+        let mut t = Harness::with_config(|config| config.use_left_context = use_left_context);
+        t.type_text("no");
+        t.press("Return");
+        action(&mut t);
+        t.type_text("kisya");
+        t.press("space");
+        assert_eq!(t.screen.preedit, expected, "{name}");
+    }
+}

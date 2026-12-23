@@ -75,15 +75,12 @@ v2026.1219.0 を公開ベンチマークで測った。akaza 以外の列は [Ja
 
 ### 2. 前の文脈を変換に使う
 
-関連: [#254](https://github.com/akaza-im/akaza/issues/254)
+**実験的な機能として対応済み（既定ではオフ）。** 設計と実測値は [ADR 0012](https://github.com/akaza-im/akaza/blob/main/docs/adr/0012-use-previous-commit-as-context.md) にある。
 
-今の変換 API は読みだけを受け取り、毎回文頭 (BOS) から始まるものとして計算する。文の途中で確定すると、その前の言葉は使われない。
+以前の変換 API は読みだけを受け取り、毎回文頭 (BOS) から始まるものとして計算していた。文の途中で確定すると、その前の言葉は使われなかった。
 
-- 変換 API に左文脈を渡せるようにし、BOS の代わりに直前の単語から bigram と skip-bigram を計算する
-- 左文脈には、まず直前に確定した内容を使う。次に IBus の surrounding text などから、アプリ側の文章を読む
-- surrounding text はアプリによって取れないことがあるので、取れなくても今と同じ結果になるようにする
-
-モデルを変えずに試せるので、費用に対する効果を早く確かめられる。
+- 変換 API に左文脈を渡し、BOS の代わりに直前の単語から bigram と skip-bigram を計算する
+- 左文脈には、IME が覚えておいた直前の確定内容を使う。IBus の surrounding text は使わない ([#254](https://github.com/akaza-im/akaza/issues/254))
 
 ### 3. 文節の候補まで含めた選び直し
 

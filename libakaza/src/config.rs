@@ -51,6 +51,11 @@ pub struct Config {
     /// 空白入力時の全角/半角。省略時は半角（従来の挙動）。
     #[serde(default)]
     pub space_style: SpaceStyle,
+
+    /// 直前に確定した語を次の変換に使う（実験的な機能）。省略時は使わない。
+    /// 詳細は docs/adr/0012 を参照。
+    #[serde(default)]
+    pub use_left_context: bool,
 }
 
 /// 句読点スタイル（`.` と `,` の変換先）。
@@ -513,6 +518,7 @@ mod tests {
             punctuation_style: PunctuationStyle::Western,
             symbol_style: SymbolStyle::Japanese,
             space_style: SpaceStyle::Fullwidth,
+            use_left_context: true,
         }
     }
 
@@ -547,6 +553,7 @@ live_conversion: true
 punctuation_style: Western
 symbol_style: Japanese
 space_style: Fullwidth
+use_left_context: true
 ";
         let config = sample_config();
         let yml = serde_saphyr::to_string(&config).unwrap();
@@ -580,6 +587,7 @@ engine:
         assert_eq!(config.punctuation_style, PunctuationStyle::TableDefault);
         assert_eq!(config.symbol_style, SymbolStyle::TableDefault);
         assert_eq!(config.space_style, SpaceStyle::Halfwidth);
+        assert!(!config.use_left_context);
         assert_eq!(config.engine.dicts.len(), 2);
         assert_eq!(config.engine.dicts[0].encoding, DictEncoding::EucJp);
         assert_eq!(config.engine.dicts[1].encoding, Utf8);

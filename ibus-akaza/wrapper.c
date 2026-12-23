@@ -10,6 +10,7 @@ static void* global_context = NULL;
 static ibus_akaza_callback_key_event global_key_event_cb = NULL;
 static ibus_akaza_callback_candidate_clicked global_candidate_clicked_cb = NULL;
 static ibus_akaza_callback_focus_in global_focus_in_cb = NULL;
+static ibus_akaza_callback_reset global_reset_cb = NULL;
 static ibus_akaza_callback_property_activate global_property_activate_cb = NULL;
 
 #define IBUS_TYPE_AKAZA_ENGINE        \
@@ -63,6 +64,12 @@ static void ibus_akaza_engine_focus_in(
    global_focus_in_cb(global_context, engine);
 }
 
+static void ibus_akaza_engine_reset(
+    IBusEngine *engine
+) {
+   global_reset_cb(global_context, engine);
+}
+
 static void ibus_akaza_engine_property_activate(
     IBusEngine *engine,
     const gchar *prop_name,
@@ -92,6 +99,7 @@ static void ibus_akaza_engine_class_init(IBusAkazaEngineClass *klass) {
   engine_class->process_key_event = ibus_akaza_engine_process_key_event;
   engine_class->candidate_clicked = ibus_akaza_engine_candidate_clicked;
   engine_class->focus_in = ibus_akaza_engine_focus_in;
+  engine_class->reset = ibus_akaza_engine_reset;
   engine_class->property_activate = ibus_akaza_engine_property_activate;
 }
 
@@ -101,12 +109,14 @@ void ibus_akaza_set_callback(
     ibus_akaza_callback_key_event* key_event_cb,
     ibus_akaza_callback_candidate_clicked* candidate_cb,
     ibus_akaza_callback_focus_in* focus_in_cb,
+    ibus_akaza_callback_reset* reset_cb,
     ibus_akaza_callback_property_activate* property_activate_cb
 ) {
     global_context = context;
     global_key_event_cb = key_event_cb;
     global_candidate_clicked_cb = candidate_cb;
     global_focus_in_cb = focus_in_cb;
+    global_reset_cb = reset_cb;
     global_property_activate_cb = property_activate_cb;
 }
 
