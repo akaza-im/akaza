@@ -208,7 +208,7 @@ pub unsafe extern "C" fn akaza_commit(host: *mut Host, ui: *const AkazaUi) {
     unsafe { with_session(host, ui, (), |session, ui| session.commit(ui)) }
 }
 
-/// 入力中の内容を捨てる
+/// 入力中の内容を捨て、直前に確定した語も忘れる。入力欄やカーソルの位置が変わったときに呼ぶ
 ///
 /// # Safety
 /// `akaza_press_key` と同じ。

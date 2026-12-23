@@ -122,6 +122,18 @@ def check_commit_hiragana(client):
     client.expect(preedit="", candidates=[], aux="", committed="きしゃ")
 
 
+def check_left_context(client):
+    client.press("n", "o", "Return", *"kisya", "space")
+    client.expect(preedit="汽車", committed="の")
+    # アプリケーションがカーソルを動かしたときなど
+    client.ic.Reset()
+    client.expect(preedit="")
+    client.press("n", "o", "Return")
+    client.ic.Reset()
+    client.press(*"kisya", "space")
+    client.expect(preedit="記者", committed="のの")
+
+
 def check_convert(client):
     client.press(*"kisya", "space")
     client.expect(preedit="記者", candidates=["記者", "汽車", "きしゃ", "キシャ", "ｷｼｬ"], cursor=0, aux="きしゃ")
@@ -178,7 +190,9 @@ def check_focus_out_clears(client):
 
 def check_select_candidate(client):
     client.press(*"kisya", "space")
-    client.ic.SelectCandidate(1)
+    client.expect(aux="きしゃ")
+    # 前の確認で学習しているので、候補の順は決まっていない
+    client.ic.SelectCandidate(client.candidates.index("汽車"))
     client.expect(preedit="", committed="汽車")
 
 

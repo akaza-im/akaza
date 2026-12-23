@@ -291,7 +291,13 @@ impl Session {
         }
 
         ui.commit_text(text);
-        self.reset(ui);
+        self.clear_input(ui);
+    }
+
+    fn clear_input(&mut self, ui: &mut dyn Frontend) {
+        self.state.clear_raw_input(ui);
+        self.state.update_candidates(ui, false);
+        self.state.set_auxiliary_text(ui, "");
     }
 
     /// 入力中の内容を、表示しているとおりに確定する
@@ -303,11 +309,10 @@ impl Session {
         }
     }
 
-    /// 入力中の内容を、確定せずに捨てる
+    /// 入力中の内容を、確定せずに捨てる。直前に確定した語も忘れる
     pub fn reset(&mut self, ui: &mut dyn Frontend) {
-        self.state.clear_raw_input(ui);
-        self.state.update_candidates(ui, false);
-        self.state.set_auxiliary_text(ui, "");
+        self.clear_input(ui);
+        self.clear_left_context();
     }
 
     /// 変換結果を確定し、学習する。

@@ -9,6 +9,7 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
 
+use libakaza::lm::base::SystemUnigramLM;
 use libakaza::lm::system_bigram::MarisaSystemBigramLMBuilder;
 use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLMBuilder;
 
@@ -21,6 +22,12 @@ fn test_fcitx5() {
     let data = dir.join("data/akaza");
     install_data(&data);
     fs::create_dir(dir.join("runtime")).unwrap();
+    fs::create_dir_all(dir.join("config/akaza")).unwrap();
+    fs::write(
+        dir.join("config/akaza/config.yml"),
+        "use_left_context: true\n",
+    )
+    .unwrap();
 
     // 普段の設定や、動いている fcitx5 に触らないように、専用の D-Bus とディレクトリを使う
     let status = Command::new("dbus-run-session")
@@ -66,16 +73,20 @@ fn install_data(akaza_dir: &Path) {
     let path = |name: &str| model_dir.join(name).to_string_lossy().into_owned();
     fs::write(
         path("SKK-JISYO.akaza"),
-        ";; okuri-ari entries.\n;; okuri-nasi entries.\nきしゃ /記者/汽車/\n",
+        ";; okuri-ari entries.\n;; okuri-nasi entries.\nきしゃ /記者/汽車/\nの /の/\n",
     )
     .unwrap();
     let mut unigram = MarisaSystemUnigramLMBuilder::default();
     unigram.add("記者/きしゃ", 1.0);
-    unigram.add("汽車/きしゃ", 2.0);
+    unigram.add("汽車/きしゃ", 1.2);
+    unigram.add("の/の", 0.5);
     unigram.set_total_words(1000).set_unique_words(100);
     unigram.save(&path("unigram.model")).unwrap();
-    MarisaSystemBigramLMBuilder::default()
-        .set_default_edge_cost(1.0)
-        .save(&path("bigram.model"))
-        .unwrap();
+
+    // 「の」に続くときだけ「汽車」が先に出る
+    let ids = unigram.build().unwrap().as_hash_map();
+    let mut bigram = MarisaSystemBigramLMBuilder::default();
+    bigram.set_default_edge_cost(1.0);
+    bigram.add(ids["の/の"].0, ids["汽車/きしゃ"].0, 0.1);
+    bigram.save(&path("bigram.model")).unwrap();
 }

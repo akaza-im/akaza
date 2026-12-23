@@ -225,7 +225,7 @@ fn test_left_context() {
         (
             "フロントエンドが文脈を捨てる",
             true,
-            |t| t.session.clear_left_context(),
+            |t| t.session.reset(&mut t.screen),
             "記者",
         ),
     ];
