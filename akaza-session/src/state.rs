@@ -4,39 +4,21 @@ use std::ops::Range;
 use kelp::{ConvOption, hira2kata, z2h};
 use log::{error, info};
 
-use ibus_sys::attr_list::{ibus_attr_list_append, ibus_attr_list_new};
-use ibus_sys::attribute::{
-    IBusAttrType_IBUS_ATTR_TYPE_BACKGROUND, IBusAttrType_IBUS_ATTR_TYPE_FOREGROUND,
-    IBusAttrType_IBUS_ATTR_TYPE_UNDERLINE, IBusAttrUnderline_IBUS_ATTR_UNDERLINE_SINGLE,
-    ibus_attribute_new,
-};
-use ibus_sys::core::to_gboolean;
-use ibus_sys::engine::{
-    IBusEngine, ibus_engine_hide_auxiliary_text, ibus_engine_hide_preedit_text,
-    ibus_engine_update_auxiliary_text, ibus_engine_update_lookup_table,
-    ibus_engine_update_preedit_text,
-};
-use ibus_sys::glib::guint;
-use ibus_sys::lookup_table::IBusLookupTable;
-use ibus_sys::text::{StringExt, ibus_text_set_attributes};
 use libakaza::consonant::ConsonantSuffixExtractor;
-use libakaza::dict::lexicon::Lexicon;
 use libakaza::engine::base::HenkanEngine;
-use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngine;
 use libakaza::extend_clause::{extend_left, extend_right};
 // 文節伸縮・選択の仕様は docs/clause-extension-behavior.md を参照。
 use libakaza::graph::candidate::Candidate;
 use libakaza::graph::graph_resolver::KBestPath;
 use libakaza::keymap::KeyState;
 use libakaza::left_context::LeftContext;
-use libakaza::lm::system_bigram::MarisaSystemBigramLM;
-use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLM;
 use libakaza::romkan::RomKanConverter;
 
+use crate::candidate_list::CandidateList;
+use crate::frontend::{Frontend, Preedit};
 use crate::input_mode::{INPUT_MODE_HALFWIDTH_KATAKANA, INPUT_MODE_KATAKANA, InputMode};
 
-#[derive(Debug)]
-pub struct CurrentState {
+pub struct InputState {
     pub(crate) input_mode: InputMode,
     raw_input: String,
     preedit: String,
@@ -55,11 +37,10 @@ pub struct CurrentState {
     /// サジェスト中に Tab/Up/Down で候補を選択したかどうか
     /// true の場合、preedit に変換結果を表示し、Enter で確定する
     pub(crate) suggest_candidate_selected: bool,
-    pub(crate) lookup_table_visible: bool,
-    pub lookup_table: IBusLookupTable,
+    pub(crate) candidates_visible: bool,
+    pub(crate) candidates: CandidateList,
     pub romkan: RomKanConverter,
-    pub(crate) engine:
-        BigramWordViterbiEngine<MarisaSystemUnigramLM, MarisaSystemBigramLM, Lexicon>,
+    pub(crate) engine: Box<dyn HenkanEngine>,
     consonant_suffix_extractor: ConsonantSuffixExtractor,
     /// k-best の分節パターン候補
     segmentation_alternatives: Vec<KBestPath>,
@@ -82,15 +63,14 @@ fn next_clause_index(current: usize, len: usize, dir: i32) -> usize {
     }
 }
 
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
-impl CurrentState {
+impl InputState {
     pub fn new(
         input_mode: InputMode,
         live_conversion: bool,
         romkan: RomKanConverter,
-        engine: BigramWordViterbiEngine<MarisaSystemUnigramLM, MarisaSystemBigramLM, Lexicon>,
+        engine: Box<dyn HenkanEngine>,
     ) -> Self {
-        CurrentState {
+        InputState {
             input_mode,
             raw_input: String::new(),
             preedit: String::new(),
@@ -102,8 +82,8 @@ impl CurrentState {
             live_conversion,
             suggest_active: false,
             suggest_candidate_selected: false,
-            lookup_table_visible: false,
-            lookup_table: IBusLookupTable::new(10, 0, 1, 1),
+            candidates_visible: false,
+            candidates: CandidateList::default(),
             romkan,
             engine,
             consonant_suffix_extractor: ConsonantSuffixExtractor::default(),
@@ -119,25 +99,25 @@ impl CurrentState {
         self.romkan.to_hiragana(&self.raw_input).chars().count() >= 2
     }
 
-    pub(crate) fn set_input_mode(&mut self, engine: *mut IBusEngine, input_mode: &InputMode) {
-        self.clear_raw_input(engine);
-        self.clear_clauses(engine);
+    pub(crate) fn set_input_mode(&mut self, ui: &mut dyn Frontend, input_mode: &InputMode) {
+        self.clear_raw_input(ui);
+        self.clear_clauses(ui);
         self.input_mode = *input_mode;
     }
 
-    pub fn select_candidate(&mut self, engine: *mut IBusEngine, candidate_pos: usize) {
+    pub fn select_candidate(&mut self, ui: &mut dyn Frontend, candidate_pos: usize) {
         self.node_selected
             .insert(self.current_clause, candidate_pos);
 
-        self.on_node_selected_change(engine);
+        self.on_node_selected_change(ui);
     }
 
-    pub fn clear_raw_input(&mut self, engine: *mut IBusEngine) {
+    pub fn clear_raw_input(&mut self, ui: &mut dyn Frontend) {
         self.suggest_active = false;
         self.suggest_candidate_selected = false;
         if !self.raw_input.is_empty() {
             self.raw_input.clear();
-            self.on_raw_input_change(engine);
+            self.on_raw_input_change(ui);
         }
     }
 
@@ -145,39 +125,39 @@ impl CurrentState {
         &self.raw_input
     }
 
-    pub fn clear_force_selected_clause(&mut self, engine: *mut IBusEngine) {
+    pub fn clear_force_selected_clause(&mut self, ui: &mut dyn Frontend) {
         if !self.force_selected_clause.is_empty() {
             self.force_selected_clause.clear();
-            self.on_force_selected_clause_change(engine);
+            self.on_force_selected_clause_change(ui);
         }
     }
 
-    pub fn clear_current_clause(&mut self, engine: *mut IBusEngine) {
+    pub fn clear_current_clause(&mut self, ui: &mut dyn Frontend) {
         if self.current_clause != 0 {
             self.current_clause = 0;
-            self.on_current_clause_change(engine);
+            self.on_current_clause_change(ui);
         }
     }
 
-    pub(crate) fn append_raw_input(&mut self, engine: *mut IBusEngine, ch: char) {
+    pub(crate) fn append_raw_input(&mut self, ui: &mut dyn Frontend, ch: char) {
         self.raw_input.push(ch);
-        self.on_raw_input_change(engine);
+        self.on_raw_input_change(ui);
     }
 
     /// バックスペースで一文字削除した場合などに呼ばれる。
-    pub(crate) fn set_raw_input(&mut self, engine: *mut IBusEngine, raw_input: String) {
+    pub(crate) fn set_raw_input(&mut self, ui: &mut dyn Frontend, raw_input: String) {
         if self.raw_input != raw_input {
             info!("set_raw_input: {:?}", raw_input);
             self.raw_input = raw_input;
-            self.on_raw_input_change(engine);
+            self.on_raw_input_change(ui);
         }
     }
 
-    pub(crate) fn henkan(&mut self, engine: *mut IBusEngine) -> anyhow::Result<()> {
+    pub(crate) fn henkan(&mut self, ui: &mut dyn Frontend) -> anyhow::Result<()> {
         if self.get_raw_input().is_empty() {
             self.segmentation_alternatives.clear();
             self.current_segmentation = 0;
-            self.set_clauses(engine, vec![]);
+            self.set_clauses(ui, vec![]);
         } else {
             let yomi = self.get_raw_input().to_string();
 
@@ -195,7 +175,7 @@ impl CurrentState {
                     yomi.as_str(),
                     0_f32,
                 )])];
-                self.set_clauses(engine, clauses);
+                self.set_clauses(ui, clauses);
             } else {
                 let paths = self.engine.convert_k_best_with_context(
                     self.romkan.to_hiragana(&yomi).as_str(),
@@ -210,94 +190,85 @@ impl CurrentState {
                     .first()
                     .map(|p| p.segments.clone())
                     .unwrap_or_default();
-                self.set_clauses(engine, clauses);
+                self.set_clauses(ui, clauses);
             };
 
-            self.adjust_current_clause(engine);
+            self.adjust_current_clause(ui);
         }
         Ok(())
     }
 
-    pub fn set_auxiliary_text(&mut self, engine: *mut IBusEngine, auxiliary_text: &str) {
+    pub fn set_auxiliary_text(&mut self, ui: &mut dyn Frontend, auxiliary_text: &str) {
         if self.auxiliary_text != auxiliary_text {
             self.auxiliary_text = auxiliary_text.to_string();
-            self.on_auxiliary_text_change(engine);
+            self.on_auxiliary_text_change(ui);
         }
     }
 
-    pub fn set_clauses(&mut self, engine: *mut IBusEngine, clause: Vec<Vec<Candidate>>) {
+    pub fn set_clauses(&mut self, ui: &mut dyn Frontend, clause: Vec<Vec<Candidate>>) {
         if self.clauses != clause {
             self.clauses = clause;
-            self.clear_node_selected(engine);
+            self.clear_node_selected(ui);
             // When force_selected_clause is active (e.g. Shift+→/←),
             // keep the current clause selection to match typical IME behavior.
             if self.force_selected_clause.is_empty() {
-                self.clear_current_clause(engine);
+                self.clear_current_clause(ui);
             }
-            self.on_clauses_change(engine);
+            self.on_clauses_change(ui);
         }
     }
 
-    pub fn clear_node_selected(&mut self, engine: *mut IBusEngine) {
+    pub fn clear_node_selected(&mut self, ui: &mut dyn Frontend) {
         if !self.node_selected.is_empty() {
             self.node_selected.clear();
-            self.on_node_selected_change(engine);
+            self.on_node_selected_change(ui);
         }
     }
 
     /// 変換しているときに backspace を入力した場合。
     /// 変換候補をクリアして、Conversion から Composition 状態に戻る。
-    pub fn clear_clauses(&mut self, engine: *mut IBusEngine) {
+    pub fn clear_clauses(&mut self, ui: &mut dyn Frontend) {
         self.suggest_active = false;
         self.suggest_candidate_selected = false;
         if !self.clauses.is_empty() {
             self.clauses.clear();
-            self.on_clauses_change(engine);
+            self.on_clauses_change(ui);
 
-            // lookup table を隠す
-            self.update_lookup_table(engine, false);
+            // 候補の一覧 を隠す
+            self.update_candidates(ui, false);
         }
-        self.clear_current_clause(engine);
-        self.clear_node_selected(engine);
-        self.clear_force_selected_clause(engine);
+        self.clear_current_clause(ui);
+        self.clear_node_selected(ui);
+        self.clear_force_selected_clause(ui);
     }
 
     /**
-     * 現在の候補選択状態から、 lookup table を構築する。
+     * 現在の候補選択状態から、候補の一覧を構築する。
      */
-    fn render_lookup_table(&mut self) {
-        info!("render_lookup_table");
-        // 一旦、ルックアップテーブルをクリアする
-        self.lookup_table.clear();
-
+    fn render_candidates(&mut self) {
+        info!("render_candidates");
         if self.suggest_active {
             // サジェスト中は k-best の各分節パターンの変換結果全文を表示する
             let empty = HashMap::new();
-            for alt in &self.segmentation_alternatives {
-                let s = build_string_from_clauses(&alt.segments, &empty);
-                self.lookup_table.append_candidate(s.to_ibus_text());
-            }
+            self.candidates.set(
+                self.segmentation_alternatives
+                    .iter()
+                    .map(|alt| build_string_from_clauses(&alt.segments, &empty))
+                    .collect(),
+            );
         } else {
-            // 現在の未変換情報を元に、候補を算出していく。
-            if let Some(clause) = self.clauses.get(self.current_clause) {
-                // lookup table に候補を詰め込んでいく。
-                for node in clause {
-                    let candidate = &node.surface_with_dynamic();
-                    self.lookup_table.append_candidate(candidate.to_ibus_text());
-                }
-            }
+            self.render_candidates_for_conversion();
         }
     }
 
-    /// サジェストから Conversion に遷移する際に、文節内候補で lookup table を再構築する
-    pub fn render_lookup_table_for_conversion(&mut self) {
-        self.lookup_table.clear();
-        if let Some(clause) = self.clauses.get(self.current_clause) {
-            for node in clause {
-                let candidate = &node.surface_with_dynamic();
-                self.lookup_table.append_candidate(candidate.to_ibus_text());
-            }
-        }
+    /// 選択中の文節の候補で、候補の一覧を構築する
+    pub fn render_candidates_for_conversion(&mut self) {
+        let candidates = self
+            .clauses
+            .get(self.current_clause)
+            .map(|clause| clause.iter().map(|it| it.surface_with_dynamic()).collect())
+            .unwrap_or_default();
+        self.candidates.set(candidates);
     }
 
     pub fn get_first_candidates(&self) -> Vec<Candidate> {
@@ -305,30 +276,30 @@ impl CurrentState {
     }
 
     /// 一個右の文節を選択する
-    pub fn select_right_clause(&mut self, engine: *mut IBusEngine) {
+    pub fn select_right_clause(&mut self, ui: &mut dyn Frontend) {
         if self.clauses.is_empty() {
             return;
         }
         let next = next_clause_index(self.current_clause, self.clauses.len(), 1);
         if next != self.current_clause {
             self.current_clause = next;
-            self.on_current_clause_change(engine);
+            self.on_current_clause_change(ui);
         }
     }
 
     /// 一個左の文節を選択する
-    pub fn select_left_clause(&mut self, engine: *mut IBusEngine) {
+    pub fn select_left_clause(&mut self, ui: &mut dyn Frontend) {
         if self.clauses.is_empty() {
             return;
         }
         let next = next_clause_index(self.current_clause, self.clauses.len(), -1);
         if next != self.current_clause {
             self.current_clause = next;
-            self.on_current_clause_change(engine);
+            self.on_current_clause_change(ui);
         }
     }
 
-    pub fn adjust_current_clause(&mut self, engine: *mut IBusEngine) {
+    pub fn adjust_current_clause(&mut self, ui: &mut dyn Frontend) {
         // [a][bc]
         //    ^^^^
         // 上記の様にフォーカスが当たっている時に extend_clause_left した場合
@@ -337,11 +308,11 @@ impl CurrentState {
         if self.clauses.is_empty() {
             if self.current_clause != 0 {
                 self.current_clause = 0;
-                self.on_current_clause_change(engine);
+                self.on_current_clause_change(ui);
             }
         } else if self.current_clause >= self.clauses.len() {
             self.current_clause = self.clauses.len() - 1;
-            self.on_current_clause_change(engine);
+            self.on_current_clause_change(ui);
         }
     }
 
@@ -349,57 +320,57 @@ impl CurrentState {
         build_string_from_clauses(&self.clauses, &self.node_selected)
     }
 
-    pub fn extend_right(&mut self, engine: *mut IBusEngine) {
+    pub fn extend_right(&mut self, ui: &mut dyn Frontend) {
         self.current_segmentation = 0;
         self.force_selected_clause = extend_right(&self.clauses, self.current_clause);
-        self.on_force_selected_clause_change(engine);
+        self.on_force_selected_clause_change(ui);
     }
 
-    pub fn extend_left(&mut self, engine: *mut IBusEngine) {
+    pub fn extend_left(&mut self, ui: &mut dyn Frontend) {
         self.current_segmentation = 0;
         self.force_selected_clause = extend_left(&self.clauses, self.current_clause);
-        self.on_force_selected_clause_change(engine);
+        self.on_force_selected_clause_change(ui);
     }
 
     /// サジェスト中に次の k-best パターンを選択する
-    pub fn suggest_select_next(&mut self, engine: *mut IBusEngine) -> bool {
+    pub fn suggest_select_next(&mut self, ui: &mut dyn Frontend) -> bool {
         if self.segmentation_alternatives.len() <= 1 {
             return false;
         }
-        if self.lookup_table.cursor_down() {
-            let idx = self.lookup_table.get_cursor_pos() as usize;
+        if self.candidates.cursor_down() {
+            let idx = self.candidates.cursor_pos();
             self.current_segmentation = idx;
             self.clauses = self.segmentation_alternatives[idx].segments.clone();
             self.node_selected.clear();
             self.current_clause = 0;
             self.suggest_candidate_selected = true;
-            self.update_lookup_table(engine, true);
-            self.update_preedit(engine);
+            self.update_candidates(ui, true);
+            self.update_preedit(ui);
         }
         true
     }
 
     /// サジェスト中に前の k-best パターンを選択する
-    pub fn suggest_select_prev(&mut self, engine: *mut IBusEngine) -> bool {
+    pub fn suggest_select_prev(&mut self, ui: &mut dyn Frontend) -> bool {
         if self.segmentation_alternatives.len() <= 1 {
             return false;
         }
-        if self.lookup_table.cursor_up() {
-            let idx = self.lookup_table.get_cursor_pos() as usize;
+        if self.candidates.cursor_up() {
+            let idx = self.candidates.cursor_pos();
             self.current_segmentation = idx;
             self.clauses = self.segmentation_alternatives[idx].segments.clone();
             self.node_selected.clear();
             self.current_clause = 0;
             self.suggest_candidate_selected = true;
-            self.update_lookup_table(engine, true);
-            self.update_preedit(engine);
+            self.update_candidates(ui, true);
+            self.update_preedit(ui);
         }
         true
     }
 
     /// Tab キーで分節パターンを切り替える
     /// 切り替え候補がない場合は false を返す
-    pub fn cycle_segmentation(&mut self, engine: *mut IBusEngine) -> bool {
+    pub fn cycle_segmentation(&mut self, ui: &mut dyn Frontend) -> bool {
         if self.segmentation_alternatives.len() <= 1 {
             return false;
         }
@@ -410,38 +381,37 @@ impl CurrentState {
             .clone();
         self.node_selected.clear();
         self.current_clause = 0;
-        self.on_clauses_change(engine);
-        // サジェスト中は lookup table のカーソルを現在の分節パターンに合わせる
+        self.on_clauses_change(ui);
+        // サジェスト中は 候補の一覧 のカーソルを現在の分節パターンに合わせる
         if self.suggest_active {
             self.suggest_candidate_selected = true;
-            self.lookup_table
-                .set_cursor_pos(self.current_segmentation as u32);
-            self.update_lookup_table(engine, true);
-            self.update_preedit(engine);
+            self.candidates.set_cursor_pos(self.current_segmentation);
+            self.update_candidates(ui, true);
+            self.update_preedit(ui);
         }
         true
     }
 
-    pub fn on_force_selected_clause_change(&mut self, engine: *mut IBusEngine) {
-        if let Err(e) = self.henkan(engine) {
+    pub fn on_force_selected_clause_change(&mut self, ui: &mut dyn Frontend) {
+        if let Err(e) = self.henkan(ui) {
             error!("on_force_selected_clause_change: henkan failed: {}", e);
         }
     }
 
-    pub fn on_clauses_change(&mut self, engine: *mut IBusEngine) {
-        self.update_preedit(engine);
-        self.update_auxiliary_text(engine);
-        self.render_lookup_table();
+    pub fn on_clauses_change(&mut self, ui: &mut dyn Frontend) {
+        self.update_preedit(ui);
+        self.update_auxiliary_text(ui);
+        self.render_candidates();
     }
 
-    pub fn on_raw_input_change(&mut self, engine: *mut IBusEngine) {
+    pub fn on_raw_input_change(&mut self, ui: &mut dyn Frontend) {
         // unicode character の境界じゃないところに force_selected が入った状態で hanken
         // すると落ちる。
         // なので、先にクリアする必要がある。
-        self.clear_force_selected_clause(engine);
+        self.clear_force_selected_clause(ui);
 
         if self.live_conversion {
-            if let Err(e) = self.henkan(engine) {
+            if let Err(e) = self.henkan(ui) {
                 error!("on_raw_input_change: henkan failed: {}", e);
             }
         } else if self.should_suggest() {
@@ -450,7 +420,7 @@ impl CurrentState {
             // 先に suggest_active をセットしておく
             self.suggest_active = true;
             self.suggest_candidate_selected = false;
-            if let Err(e) = self.henkan(engine) {
+            if let Err(e) = self.henkan(ui) {
                 error!("on_raw_input_change: suggest henkan failed: {}", e);
             }
         } else if !self.clauses.is_empty() {
@@ -458,140 +428,98 @@ impl CurrentState {
             self.suggest_active = false;
             self.suggest_candidate_selected = false;
             self.clauses.clear();
-            self.on_clauses_change(engine);
+            self.on_clauses_change(ui);
         }
 
-        self.clear_current_clause(engine);
-        self.clear_node_selected(engine);
+        self.clear_current_clause(ui);
+        self.clear_node_selected(ui);
 
-        self.update_preedit(engine);
+        self.update_preedit(ui);
 
-        let visible = !self.live_conversion && self.lookup_table.get_number_of_candidates() > 0;
-        self.update_lookup_table(engine, visible);
+        let visible = !self.live_conversion && !self.candidates.is_empty();
+        self.update_candidates(ui, visible);
     }
 
-    pub fn on_current_clause_change(&mut self, engine: *mut IBusEngine) {
-        self.update_preedit(engine);
-        self.render_lookup_table();
+    pub fn on_current_clause_change(&mut self, ui: &mut dyn Frontend) {
+        self.update_preedit(ui);
+        self.render_candidates();
 
-        self.update_auxiliary_text(engine);
+        self.update_auxiliary_text(ui);
 
         // 候補があれば、選択肢を表示させる。
-        let visible = self.lookup_table.get_number_of_candidates() > 0;
-        self.update_lookup_table(engine, visible);
+        let visible = !self.candidates.is_empty();
+        self.update_candidates(ui, visible);
     }
 
-    pub fn update_auxiliary_text(&mut self, engine: *mut IBusEngine) {
+    pub fn update_auxiliary_text(&mut self, ui: &mut dyn Frontend) {
         // -- auxiliary text(ポップアップしてるやつのほう)
         if self.suggest_active {
             // サジェスト中は入力全体のひらがなを表示
             let yomi = self.romkan.to_hiragana(&self.raw_input);
-            self.set_auxiliary_text(engine, &yomi);
+            self.set_auxiliary_text(ui, &yomi);
         } else if let Some(clause) = self.clauses.get(self.current_clause) {
             if let Some(first) = clause.first() {
-                self.set_auxiliary_text(engine, &first.yomi.clone());
+                self.set_auxiliary_text(ui, &first.yomi.clone());
             } else {
-                self.set_auxiliary_text(engine, "");
+                self.set_auxiliary_text(ui, "");
             }
         } else {
-            self.set_auxiliary_text(engine, "");
+            self.set_auxiliary_text(ui, "");
         }
     }
 
-    fn on_auxiliary_text_change(&self, engine: *mut IBusEngine) {
-        self.render_auxiliary_text(engine);
+    fn on_auxiliary_text_change(&self, ui: &mut dyn Frontend) {
+        self.render_auxiliary_text(ui);
     }
 
-    pub fn update_preedit(&mut self, engine: *mut IBusEngine) {
+    pub fn update_preedit(&mut self, ui: &mut dyn Frontend) {
         if self.live_conversion {
             if self.clauses.is_empty() {
-                unsafe { ibus_engine_hide_preedit_text(engine) }
+                ui.hide_preedit();
             } else {
                 self.preedit = self.build_string();
-                self.render_preedit(engine);
+                self.render_preedit(ui);
             }
         } else if self.suggest_active && self.suggest_candidate_selected {
             // サジェスト中に Tab/Up/Down で候補を選択した → 変換結果を表示
             self.preedit = self.build_string();
-            self.render_preedit(engine);
+            self.render_preedit(ui);
         } else if self.suggest_active {
             // サジェスト中だがまだ候補を選択していない → ひらがな表示のまま
             let (_yomi, surface) = self.make_preedit_word_for_precomposition();
             self.preedit = surface;
-            self.render_preedit(engine);
+            self.render_preedit(ui);
         } else if self.clauses.is_empty() {
             // live conversion じゃなくて、変換中じゃないとき。
             let (_yomi, surface) = self.make_preedit_word_for_precomposition();
             self.preedit = surface;
-            self.render_preedit(engine);
+            self.render_preedit(ui);
         } else {
             // live conversion じゃなくて、変換中のとき。
             self.preedit = self.build_string();
-            self.render_preedit(engine);
+            self.render_preedit(ui);
         }
     }
 
-    pub fn render_preedit(&self, engine: *mut IBusEngine) {
-        unsafe {
-            let preedit_attrs = ibus_attr_list_new();
-            // IBus の属性位置とカーソル位置は文字数（Unicode コードポイント数）で指定する。
-            // Rust の String::len() は UTF-8 バイト長を返すため、chars().count() を使う。
-            let preedit_char_len = self.preedit.chars().count() as guint;
-            // 全部に下線をひく。
-            ibus_attr_list_append(
-                preedit_attrs,
-                ibus_attribute_new(
-                    IBusAttrType_IBUS_ATTR_TYPE_UNDERLINE,
-                    IBusAttrUnderline_IBUS_ATTR_UNDERLINE_SINGLE,
-                    0,
-                    preedit_char_len,
-                ),
-            );
-            // サジェスト中（候補未選択時）は preedit がひらがなで clauses が漢字のため、
-            // clauses から bgstart を計算するとずれる。
-            // この場合は bgstart=0 にして通常の Composition と同じスタイルにする。
-            let bgstart: u32 = if self.suggest_active && !self.suggest_candidate_selected {
-                0
-            } else {
-                self.clauses
-                    .iter()
-                    .filter_map(|c| c.first())
-                    .map(|c| c.surface.chars().count() as u32)
-                    .sum()
-            };
-            // 背景色を設定する（bgstart から preedit 末尾まで）。
-            // end_index は preedit 全体の文字数を超えてはならない。
-            // 以前は bgstart + preedit_char_len としていたため、プリエディット文字列の
-            // 長さを超える属性範囲が VTE (libvte) に渡り、fudge_pango_colors() 内で
-            // 整数アンダーフローによるスタックオーバーフローを引き起こし、
-            // gnome-terminal が SIGSEGV でクラッシュしていた。
-            ibus_attr_list_append(
-                preedit_attrs,
-                ibus_attribute_new(
-                    IBusAttrType_IBUS_ATTR_TYPE_BACKGROUND,
-                    0x00FFFFFF,
-                    bgstart,
-                    preedit_char_len,
-                ),
-            );
-            ibus_attr_list_append(
-                preedit_attrs,
-                ibus_attribute_new(
-                    IBusAttrType_IBUS_ATTR_TYPE_FOREGROUND,
-                    0x00000000,
-                    bgstart,
-                    preedit_char_len,
-                ),
-            );
-            let preedit_text = self.preedit.to_ibus_text();
-            ibus_text_set_attributes(preedit_text, preedit_attrs);
-            ibus_engine_update_preedit_text(
-                engine,
-                preedit_text,
-                preedit_char_len,
-                to_gboolean(!self.preedit.is_empty()),
-            );
-        }
+    pub fn render_preedit(&self, ui: &mut dyn Frontend) {
+        let len = self.preedit.chars().count();
+        // サジェスト中（候補未選択時）は preedit がひらがなで clauses が漢字のため、
+        // clauses から強調の開始位置を計算するとずれる。
+        // この場合は 0 にして通常の Composition と同じスタイルにする。
+        let start = if self.suggest_active && !self.suggest_candidate_selected {
+            0
+        } else {
+            self.clauses
+                .iter()
+                .filter_map(|c| c.first())
+                .map(|c| c.surface.chars().count())
+                .sum()
+        };
+        ui.update_preedit(Preedit {
+            text: &self.preedit,
+            // 選択中の候補が第 1 候補より短いと、start が全体の長さを超える
+            highlight: start.min(len)..len,
+        });
     }
 
     pub(crate) fn get_key_state(&self) -> KeyState {
@@ -608,7 +536,7 @@ impl CurrentState {
             // → Space キーで update_candidates が効く
             KeyState::Composition
         } else if !self.clauses.is_empty() {
-            // 変換している状態。lookup table が表示されている状態
+            // 変換している状態。候補の一覧 が表示されている状態
             KeyState::Conversion
         } else {
             // preedit になにか入っていて、まだ変換を実施していない状態
@@ -616,41 +544,22 @@ impl CurrentState {
         }
     }
 
-    fn render_auxiliary_text(&self, engine: *mut IBusEngine) {
-        unsafe {
-            if self.lookup_table_visible {
-                if self.auxiliary_text.is_empty() {
-                    ibus_engine_hide_auxiliary_text(engine);
-                } else {
-                    let auxiliary_text = self.auxiliary_text.to_ibus_text();
-                    ibus_text_set_attributes(auxiliary_text, ibus_attr_list_new());
-                    ibus_engine_update_auxiliary_text(
-                        engine,
-                        auxiliary_text,
-                        to_gboolean(!self.raw_input.is_empty()),
-                    );
-                }
-            } else {
-                ibus_engine_hide_auxiliary_text(engine);
-            }
-        }
+    fn render_auxiliary_text(&self, ui: &mut dyn Frontend) {
+        let visible = self.candidates_visible
+            && !self.auxiliary_text.is_empty()
+            && !self.raw_input.is_empty();
+        ui.update_auxiliary_text(visible.then_some(self.auxiliary_text.as_str()));
     }
 
-    /// lookup table の表示を更新する
-    pub fn update_lookup_table(&mut self, engine: *mut IBusEngine, visible: bool) {
-        self.lookup_table_visible = visible;
-        unsafe {
-            ibus_engine_update_lookup_table(
-                engine,
-                &mut self.lookup_table as *mut IBusLookupTable,
-                to_gboolean(visible),
-            );
-        }
+    /// 候補の一覧の表示を更新する
+    pub fn update_candidates(&mut self, ui: &mut dyn Frontend, visible: bool) {
+        self.candidates_visible = visible;
+        ui.update_candidates(&self.candidates, visible);
     }
 
-    fn on_node_selected_change(&mut self, engine: *mut IBusEngine) {
-        self.update_preedit(engine);
-        self.update_auxiliary_text(engine);
+    fn on_node_selected_change(&mut self, ui: &mut dyn Frontend) {
+        self.update_preedit(ui);
+        self.update_auxiliary_text(ui);
     }
 
     /// (yomi, surface)
@@ -694,7 +603,7 @@ impl CurrentState {
 }
 
 /// clauses と node_selected から、各文節の選択された候補を集める。
-/// CurrentState に依存しないため、単体テストが可能。
+/// InputState に依存しないため、単体テストが可能。
 fn collect_first_candidates(
     clauses: &[Vec<Candidate>],
     node_selected: &HashMap<usize, usize>,
@@ -726,7 +635,7 @@ fn collect_first_candidates(
 }
 
 /// clauses と node_selected から、変換結果の文字列を構築する。
-/// CurrentState に依存しないため、単体テストが可能。
+/// InputState に依存しないため、単体テストが可能。
 fn build_string_from_clauses(
     clauses: &[Vec<Candidate>],
     node_selected: &HashMap<usize, usize>,

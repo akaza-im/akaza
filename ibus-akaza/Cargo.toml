@@ -17,11 +17,11 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1.0"
 log = "0.4"
+akaza-session = { path = "../akaza-session" }
 libakaza = { path = "../libakaza" }
 ibus-sys = { path = "../ibus-sys" }
 clap = { version = "4.5", features = ["derive"] }
 clap-verbosity-flag = "3.0"
-kelp = "0.6"
 regex = "1"
 fern = "0.7"
 jiff = "1"

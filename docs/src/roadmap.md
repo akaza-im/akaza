@@ -116,8 +116,7 @@ v2026.1219.0 を公開ベンチマークで測った。akaza 以外の列は [Ja
 
 「入力中」「変換中」といった状態の管理を、今は Linux 版 (`ibus-akaza`)、[macOS 版](https://github.com/akaza-im/mac-akaza)、[Windows 版](https://github.com/akaza-im/akaza-ime)がそれぞれ実装している。機能を足すたびに 3 回作ることになり、動きも揃わない。
 
-- キー入力を受け取り、表示内容と確定文字列を返す部分を、OS に依存しない Rust の crate に切り出す
-- まず `ibus-akaza` の `CurrentState` から IBus への依存を外す。IBus なしで操作の流れをテストできるようになる
+- キー入力を受け取り、表示内容と確定文字列を返す部分は、OS に依存しない crate `akaza-session` に切り出した（[ADR 0013](https://github.com/akaza-im/akaza/blob/main/docs/adr/0013-extract-session-crate.md)）。`ibus-akaza` はこの上で動いている
 - macOS 版と Windows 版は、動きを確認しながら順に移す
 
 Karukan は同じ構成で、共通の crate に fcitx5 用と macOS 用のフロントエンドをつないでいる。
