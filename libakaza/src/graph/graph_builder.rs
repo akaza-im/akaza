@@ -4,12 +4,14 @@ use std::rc::Rc;
 use rustc_hash::FxHashSet;
 use std::sync::{Arc, Mutex};
 
+use crate::graph::candidate::Candidate;
 use crate::graph::lattice_graph::LatticeGraph;
 use crate::graph::segmenter::SegmentationResult;
 use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY, WordNode};
 use crate::kana_kanji::base::{KanaKanjiDict, ScoredSurface};
 use crate::kansuji::int2kanji;
 use crate::katakana::{to_halfwidth, to_katakana};
+use crate::left_context::LeftContext;
 use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
 use crate::lm::word_lookup::{find_word, normalize_surface_for_lm};
 use crate::numeric_counter::{
@@ -63,6 +65,16 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
     }
 
     pub fn construct(&self, yomi: &str, words_ends_at: &SegmentationResult) -> LatticeGraph<U, B> {
+        self.construct_with_context(yomi, words_ends_at, &LeftContext::default())
+    }
+
+    /// 文頭 (BOS) の代わりに、直前の単語から始まるラティスを作る。
+    pub fn construct_with_context(
+        &self,
+        yomi: &str,
+        words_ends_at: &SegmentationResult,
+        context: &LeftContext,
+    ) -> LatticeGraph<U, B> {
         // このグラフのインデクスは単語の終了位置。
         let mut graph: BTreeMap<i32, Vec<WordNode>> = BTreeMap::new();
 
@@ -70,7 +82,22 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         if let Some((word_id, _)) = self.system_unigram_lm.find(BOS_TOKEN_KEY) {
             bos.word_id_and_score = Some((word_id, 0.0)); // score=0: ノードコストは0のまま
         }
-        graph.insert(0, vec![bos]);
+        let context_node = |word: &Candidate| {
+            let word_id_and_score = find_word(&*self.system_unigram_lm, &word.surface, &word.yomi);
+            WordNode::new(0, &word.surface, &word.yomi, word_id_and_score, false)
+        };
+        let start = match context.last() {
+            Some(word) => {
+                let mut node = context_node(word);
+                if node.word_id_and_score.is_none() {
+                    // 言語モデルにない単語からは何もわからないので、文頭と同じ扱いにする
+                    node.word_id_and_score = bos.word_id_and_score;
+                }
+                node
+            }
+            None => bos,
+        };
+        graph.insert(0, vec![start]);
 
         let mut eos = WordNode::create_eos(yomi.len() as i32);
         if let Some((word_id, _)) = self.system_unigram_lm.find(EOS_TOKEN_KEY) {
@@ -276,6 +303,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             system_unigram_lm: self.system_unigram_lm.clone(),
             system_bigram_lm: self.system_bigram_lm.clone(),
             unknown_bigram_cost: self.unknown_bigram_cost,
+            node_before_start: context.second_last().map(context_node),
         }
     }
 }

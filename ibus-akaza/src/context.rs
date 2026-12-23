@@ -209,6 +209,28 @@ impl AkazaContext {
         keycode: guint,
         modifiers: guint,
     ) -> bool {
+        let handled = self.handle_key_event(engine, keyval, keycode, modifiers);
+        let is_release = modifiers & IBusModifierType_IBUS_RELEASE_MASK != 0;
+        if !handled && !is_release && !is_modifier_key(keyval) {
+            // 改行やカーソル移動、文字の削除など、アプリケーションが処理するキーのあとは、
+            // 直前に確定した語の続きとは限らない
+            self.clear_left_context();
+        }
+        handled
+    }
+
+    /// 直前に確定した語を忘れ、次の変換を文頭から始まるものとして扱う。
+    pub fn clear_left_context(&mut self) {
+        self.current_state.left_context.clear();
+    }
+
+    fn handle_key_event(
+        &mut self,
+        engine: *mut IBusEngine,
+        keyval: guint,
+        keycode: guint,
+        modifiers: guint,
+    ) -> bool {
         trace!(
             "process_key_event: keyval={}, keycode={}, modifiers={}",
             keyval, keycode, modifiers
@@ -310,6 +332,7 @@ impl AkazaContext {
                     };
                     let text = h2z(ch.to_string().as_str(), option);
                     unsafe { ibus_engine_commit_text(engine, text.to_ibus_text()) };
+                    self.clear_left_context();
                     return true;
                 }
             }
@@ -382,11 +405,22 @@ impl AkazaContext {
     }
 
     pub fn commit_string(&mut self, engine: *mut IBusEngine, text: &str) {
-        if !self.current_state.clauses.is_empty() {
+        let candidates = self.current_state.get_first_candidates();
+        if !candidates.is_empty() {
             // 変換モードのときのみ学習を実施する
             self.current_state
                 .engine
-                .learn(self.current_state.get_first_candidates().as_slice());
+                .learn_with_context(&candidates, &self.current_state.left_context);
+        }
+        if !text.is_empty() {
+            let yomi = self
+                .current_state
+                .romkan
+                .to_hiragana(self.current_state.get_raw_input());
+            match committed_words(text, &yomi, candidates) {
+                Some(words) => self.current_state.left_context.push(&words),
+                None => self.clear_left_context(),
+            }
         }
 
         unsafe {
@@ -587,6 +621,7 @@ impl AkazaContext {
 
     pub fn do_focus_in(&mut self, engine: *mut IBusEngine) {
         trace!("do_focus_in");
+        self.clear_left_context();
         self.prop_controller.do_focus_in(engine);
     }
 
@@ -739,6 +774,37 @@ fn should_commit_fullwidth_space(
         )
 }
 
+/// 確定した文字列を、次の変換の文脈にする単語の並びにする。
+///
+/// 変換せずに確定したときは `candidates` が確定した文字列と一致しないので、全体を 1 語とみなす。
+/// 読みがない（全角空白など、変換と関係のない）文字列では `None` を返す。
+fn committed_words(text: &str, yomi: &str, candidates: Vec<Candidate>) -> Option<Vec<Candidate>> {
+    let surface: String = candidates
+        .iter()
+        .map(|it| it.surface_with_dynamic())
+        .collect();
+    if surface == text {
+        Some(candidates)
+    } else if yomi.is_empty() {
+        None
+    } else {
+        Some(vec![Candidate::new(yomi, text, 0_f32)])
+    }
+}
+
+/// Shift や Ctrl のように、単独では何も入力しないキーかどうか。
+fn is_modifier_key(keyval: guint) -> bool {
+    matches!(
+        keyval,
+        // Shift_L から Hyper_R まで
+        0xffe1..=0xffee
+        // ISO_Level3_Shift など
+        | 0xfe01..=0xfe13
+        // Mode_switch と Num_Lock
+        | 0xff7e | 0xff7f
+    )
+}
+
 /// keyval を char に安全に変換する
 ///
 /// 無効な Unicode コードポイントの場合は None を返す
@@ -749,6 +815,38 @@ fn keyval_to_char(keyval: guint) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_committed_words() {
+        let candidates = vec![
+            Candidate::new("わたし", "私", 1.0),
+            Candidate::new("の", "の", 1.0),
+        ];
+        // 変換結果を確定したときは、文節ごとの単語になる
+        assert_eq!(
+            committed_words("私の", "わたしの", candidates.clone()),
+            Some(candidates.clone())
+        );
+        // サジェストの候補が出ていても、ひらがなで確定したら候補は使わない
+        assert_eq!(
+            committed_words("わたしの", "わたしの", candidates),
+            Some(vec![Candidate::new("わたしの", "わたしの", 0.0)])
+        );
+        // 全角空白など
+        assert_eq!(committed_words("\u{3000}", "", vec![]), None);
+    }
+
+    #[test]
+    fn test_is_modifier_key() {
+        // Shift_L, Control_R, Num_Lock, ISO_Level3_Shift
+        for keyval in [0xffe1, 0xffe4, 0xff7f, 0xfe03] {
+            assert!(is_modifier_key(keyval), "{keyval:#x}");
+        }
+        // a, BackSpace, Return, Left, Delete
+        for keyval in [0x61, 0xff08, 0xff0d, 0xff51, 0xffff] {
+            assert!(!is_modifier_key(keyval), "{keyval:#x}");
+        }
+    }
 
     #[test]
     fn test_should_commit_fullwidth_space() {

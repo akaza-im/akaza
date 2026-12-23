@@ -3,6 +3,7 @@ use rustc_hash::FxHashMap;
 use crate::cost::calc_cost;
 use crate::graph::candidate::Candidate;
 use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY};
+use crate::left_context::LeftContext;
 use crate::numeric_counter::normalize_counter_key_for_user_stats;
 use crate::user_side_data::pair_index::{PairIndex, PairWord};
 
@@ -57,6 +58,21 @@ impl BiGramUserStats {
         self.index.set(&key, count);
         self.word_count.insert(key, count);
         self.total_words += 1;
+    }
+
+    /// 直前に確定した単語から先頭候補へのつながりを記録する。
+    pub(crate) fn record_context(&mut self, context: &LeftContext, candidates: &[Candidate]) {
+        if let (Some(prev), Some(first)) = (context.last(), candidates.first()) {
+            self.record_candidates(prev, first);
+        }
+    }
+
+    fn record_candidates(&mut self, word1: &Candidate, word2: &Candidate) {
+        let key = |word: &Candidate| {
+            let key = word.key();
+            normalize_counter_key_for_user_stats(&key).unwrap_or(key)
+        };
+        self.record_pair(&key(word1), &key(word2));
     }
 
     pub(crate) fn record_entries(&mut self, candidates: &[Candidate]) {

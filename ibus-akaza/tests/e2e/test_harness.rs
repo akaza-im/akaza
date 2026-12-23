@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use libakaza::lm::base::SystemUnigramLM;
 use libakaza::lm::system_bigram::MarisaSystemBigramLMBuilder;
 use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLMBuilder;
 use tempfile::TempDir;
@@ -30,8 +31,12 @@ const WORDS: &[(&str, &[(&str, f32)])] = &[
     ("は", &[("は", 0.5)]),
     ("なかの", &[("中野", 1.0)]),
     ("です", &[("です", 0.5)]),
-    ("きしゃ", &[("記者", 1.0), ("汽車", 2.0)]),
+    ("きしゃ", &[("記者", 1.0), ("汽車", 1.5)]),
 ];
+
+/// テスト用の bigram: (前の単語, 次の単語, コスト)。ここにない組は [`DEFAULT_EDGE_COST`] になる
+const BIGRAMS: &[(&str, &str, f32)] = &[("の/の", "汽車/きしゃ", 0.1)];
+const DEFAULT_EDGE_COST: f32 = 1.0;
 
 /// 専用の ibus-daemon と、そこにつないだクライアント
 ///
@@ -138,7 +143,7 @@ impl IBusTestHarness {
         self.dir.path().join("data/akaza")
     }
 
-    fn client(&self) -> &IBusClient {
+    pub fn client(&self) -> &IBusClient {
         self.client.as_ref().unwrap()
     }
 
@@ -239,9 +244,14 @@ fn install_data(akaza_dir: &Path) -> Result<()> {
     fs::write(path("SKK-JISYO.akaza"), dict)?;
     unigram.set_total_words(1000).set_unique_words(100);
     unigram.save(&path("unigram.model"))?;
-    MarisaSystemBigramLMBuilder::default()
-        .set_default_edge_cost(1.0)
-        .save(&path("bigram.model"))?;
+
+    let ids = unigram.build()?.as_hash_map();
+    let mut bigram = MarisaSystemBigramLMBuilder::default();
+    bigram.set_default_edge_cost(DEFAULT_EDGE_COST);
+    for (word1, word2, cost) in BIGRAMS {
+        bigram.add(ids[*word1].0, ids[*word2].0, *cost);
+    }
+    bigram.save(&path("bigram.model"))?;
     Ok(())
 }
 

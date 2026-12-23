@@ -223,19 +223,24 @@ impl GraphResolver {
         // user_data のロックを一度だけ取得し、処理が終わるまで保持する
         let user_data = lattice.lock_user_data();
 
+        let node_info = |node: &WordNode| NodeInfo {
+            cost: lattice.get_node_cost_with_user_data(node, &user_data),
+            user_words: user_data.pair_words(node),
+        };
+        let node_before_start = lattice
+            .node_before_start
+            .as_ref()
+            .map(|node| (node, node_info(node)));
+
         let mut num_nodes = 0;
         let mut positions: Positions = (0..yomi.len() + 2)
             .map(|end_pos| {
                 let nodes = lattice.node_list(end_pos as i32)?;
-                let infos = nodes.iter().map(|node| NodeInfo {
-                    cost: lattice.get_node_cost_with_user_data(node, &user_data),
-                    user_words: user_data.pair_words(node),
-                });
                 let first_id = num_nodes;
                 num_nodes += nodes.len();
                 Some(Position {
                     nodes,
-                    infos: infos.collect(),
+                    infos: nodes.iter().map(node_info).collect(),
                     first_id,
                     entries: Vec::with_capacity(nodes.len()),
                 })
@@ -289,12 +294,21 @@ impl GraphResolver {
 
                     let prev_entries = prev.entries.get(prev_index).map_or(&[][..], Vec::as_slice);
                     if prev_entries.is_empty() {
-                        // BOS ノード: コスト 0 として扱う（skip-bigram 対象外）
+                        // 始点 (BOS か直前の単語): コスト 0 として扱う。
+                        // skip-bigram は、さらに前の単語がわかるときだけ使う
+                        let skip_cost = match &node_before_start {
+                            Some((before, before_info)) if compute_skip => self.skip_bigram_cost(
+                                (before, before_info),
+                                (node, node_info),
+                                &user_data,
+                            ),
+                            _ => 0.0,
+                        };
                         push_top_k(
                             &mut entries,
                             k,
                             KBestEntry {
-                                cost: edge_cost + node_cost,
+                                cost: edge_cost + node_cost + self.skip_bigram_weight * skip_cost,
                                 prev_index: prev_index as u32,
                                 prev_rank: 0,
                                 unigram_cost_sum: if is_eos { 0.0 } else { node_cost },
@@ -302,7 +316,7 @@ impl GraphResolver {
                                 unknown_bigram_cost_sum: unknown_add,
                                 unknown_bigram_count: unknown_count_add,
                                 token_count: if is_eos { 0 } else { 1 },
-                                skip_bigram_cost_sum: 0.0,
+                                skip_bigram_cost_sum: skip_cost,
                             },
                             kbest_entry_less,
                         );

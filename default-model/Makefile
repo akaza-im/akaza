@@ -50,7 +50,7 @@ work/unidic/lex_3_1.csv: work/unidic/unidic.zip
 	touch work/unidic/lex_3_1.csv
 
 # -------------------------------------------------------------------------
-#  Vibrato (ipadic) 辞書ダウンロード — tokenize-line.sh で使用
+#  Vibrato (ipadic) 辞書ダウンロード — tokenize-line.sh と evaluate-ajimee で使用
 # -------------------------------------------------------------------------
 
 work/vibrato/ipadic-mecab-2_7_0.tar.xz:
@@ -156,8 +156,9 @@ work/skk/SKK-JISYO.L:
 	echo "$(SKK_JISYO_L_SHA256)  $@.tmp" | sha256sum -c -
 	mv $@.tmp $@
 
-evaluate-ajimee: data/bigram.model data/SKK-JISYO.akaza work/ajimee-bench/evaluation_items.json work/skk/SKK-JISYO.L
+evaluate-ajimee: data/bigram.model data/SKK-JISYO.akaza work/ajimee-bench/evaluation_items.json work/skk/SKK-JISYO.L work/vibrato/ipadic-mecab-2_7_0/system.dic
 	akaza-data evaluate-ajimee \
+		--vibrato-dict=work/vibrato/ipadic-mecab-2_7_0/system.dic \
 		--eucjp-dict=work/skk/SKK-JISYO.L \
 		--model-dir=data/ \
 		work/ajimee-bench/evaluation_items.json

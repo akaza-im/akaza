@@ -68,6 +68,17 @@ unsafe extern "C" fn focus_in(context: *mut c_void, engine: *mut IBusEngine) {
     }
 }
 
+unsafe extern "C" fn reset(context: *mut c_void, _engine: *mut IBusEngine) {
+    unsafe {
+        if context.is_null() {
+            error!("reset: context is null");
+            return;
+        }
+        let context_ref = &mut *(context as *mut EngineHost);
+        context_ref.reset();
+    }
+}
+
 unsafe extern "C" fn property_activate(
     context: *mut c_void,
     engine: *mut IBusEngine,
@@ -214,6 +225,7 @@ fn run(ibus: bool) -> Result<()> {
             process_key_event,
             candidate_clicked,
             focus_in,
+            reset,
             property_activate,
         );
 
