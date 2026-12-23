@@ -27,6 +27,8 @@ fcitx5 を起動し直し（`fcitx5 -rd`）、fcitx5-configtool で「Akaza」�
 
 ## テスト
 
+デスクトップ環境のセットアップ、手動テストの確認項目、トラブルシューティングは [動作確認手順](TESTING.md) を参照。
+
 本物の fcitx5 を専用の D-Bus で起動するので、普段使っている fcitx5 には影響しない。
 
 ```bash
