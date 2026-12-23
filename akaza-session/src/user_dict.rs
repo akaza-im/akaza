@@ -1,21 +1,14 @@
-//! IBus メニューの「ユーザー辞書」で編集する辞書
+//! メニューの「ユーザー辞書」で編集する辞書
 //!
 //! `akaza-conf` で作った辞書は `userdict/` に置かれ、設定ファイルにも登録される。
 //! `SKK-JISYO.user` は、辞書を作っていないときにメニューから編集できる既定の辞書で、
 //! 設定ファイルには登録されない。変換で使われるように、起動時に設定へ加える。
 
-use std::path::{Path, PathBuf};
-
-use anyhow::Result;
+use std::path::Path;
 
 use libakaza::config::{Config, DictConfig, DictEncoding, DictType, DictUsage};
 
 const DEFAULT_USER_DICT: &str = "SKK-JISYO.user";
-
-/// `~/.local/share/akaza`
-pub fn data_dir() -> Result<PathBuf> {
-    Ok(xdg::BaseDirectories::with_prefix("akaza").create_data_directory("")?)
-}
 
 /// `SKK-JISYO.user` があれば、変換に使う辞書に加える。
 ///

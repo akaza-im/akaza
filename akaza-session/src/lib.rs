@@ -11,6 +11,7 @@ pub mod key;
 pub mod keymap;
 pub mod session;
 mod state;
+pub mod user_dict;
 
 pub use candidate_list::CandidateList;
 pub use frontend::{Frontend, Preedit};

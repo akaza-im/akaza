@@ -13,7 +13,7 @@ fi
 echo "Updating Cargo.toml versions to ${VERSION}"
 
 # workspace メンバーの Cargo.toml を更新
-for toml in libakaza/Cargo.toml akaza-session/Cargo.toml ibus-akaza/Cargo.toml ibus-sys/Cargo.toml akaza-data/Cargo.toml akaza-conf/Cargo.toml akaza-dict/Cargo.toml; do
+for toml in libakaza/Cargo.toml akaza-session/Cargo.toml ibus-akaza/Cargo.toml fcitx5-akaza/Cargo.toml ibus-sys/Cargo.toml akaza-data/Cargo.toml akaza-conf/Cargo.toml akaza-dict/Cargo.toml; do
   if [ -f "$toml" ]; then
     sed -i "s/^version = \".*\"/version = \"${VERSION}\"/" "$toml"
     echo "  Updated $toml"

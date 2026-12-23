@@ -1,0 +1,20 @@
+[package]
+name = "fcitx5-akaza"
+version = "2026.1222.1"
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "fcitx5_akaza"
+# C++ のアドオンに静的にリンクする
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+anyhow = "1.0"
+log = { version = "0.4", features = ["std"] }
+akaza-session = { path = "../akaza-session" }
+libakaza = { path = "../libakaza" }
+xdg = "3"
+
+[dev-dependencies]
+tempfile = "3"

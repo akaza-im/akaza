@@ -408,7 +408,8 @@ engine:
 | クレート | 説明 |
 |----------|------|
 | **ibus-akaza** | IBus エンジン本体 |
-| **akaza-session** | キー入力から表示内容と確定文字列を決める、入力状態の管理（IBus に依存しない） |
+| **fcitx5-akaza** | fcitx5 のアドオン（[開発中](fcitx5-akaza/README.md)） |
+| **akaza-session** | キー入力から表示内容と確定文字列を決める、入力状態の管理（IBus や fcitx5 に依存しない） |
 | **libakaza** | かな漢字変換エンジンのコアロジック |
 | **akaza-conf** | GUI 設定ツール (GTK4) |
 | **akaza-dict** | GUI 辞書編集ツール (GTK4) |

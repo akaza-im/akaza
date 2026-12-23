@@ -17,8 +17,9 @@ use libakaza::dict::cache_process;
 use libakaza::user_side_data::encryption_key::load_or_create_default_encryption_key;
 use libakaza::user_side_data::user_data::UserData;
 
+use akaza_session::user_dict::add_default_user_dict;
+use ibus_akaza_lib::data_dir;
 use ibus_akaza_lib::engine_host::{EngineHost, Progress};
-use ibus_akaza_lib::user_dict::{add_default_user_dict, data_dir};
 use ibus_akaza_lib::wrapper_bindings::{ibus_akaza_init, ibus_akaza_set_callback};
 
 unsafe extern "C" fn process_key_event(

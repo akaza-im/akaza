@@ -17,8 +17,9 @@ use ibus_sys::text::{IBusText, StringExt};
 use libakaza::config::Config;
 
 use akaza_session::input_mode::{InputMode, get_all_input_modes};
+use akaza_session::user_dict::find_user_dicts;
 
-use crate::user_dict::{data_dir, find_user_dicts};
+use crate::data_dir;
 
 type InitPropsResult = (
     *mut IBusProperty,

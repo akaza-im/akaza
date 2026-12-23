@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["libakaza", "akaza-session", "ibus-akaza", "ibus-sys", "akaza-data", "akaza-conf", "akaza-dict"]
+members = ["libakaza", "akaza-session", "ibus-akaza", "fcitx5-akaza", "ibus-sys", "akaza-data", "akaza-conf", "akaza-dict"]
 [profile.release]
 debug = true
 

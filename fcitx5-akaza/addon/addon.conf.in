@@ -1,0 +1,10 @@
+[Addon]
+Name=Akaza
+Comment=Japanese kana-kanji input method
+Comment[ja]=日本語のかな漢字変換
+Category=InputMethod
+Library=akaza
+Type=SharedLibrary
+OnDemand=True
+Configurable=False
+Version=@PROJECT_VERSION@

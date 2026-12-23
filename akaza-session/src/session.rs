@@ -7,7 +7,7 @@ use log::{error, info, trace, warn};
 use libakaza::config::{Config, SpaceStyle};
 use libakaza::engine::base::HenkanEngine;
 use libakaza::graph::candidate::Candidate;
-use libakaza::keymap::Keymap;
+use libakaza::keymap::{KeyState, Keymap};
 use libakaza::romkan::RomKanConverter;
 
 use crate::commands::{Command, commands_map};
@@ -224,12 +224,6 @@ impl Session {
     }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        warn!("Dropping Session");
-    }
-}
-
 impl Session {
     /**
      * 入力モードの変更
@@ -269,10 +263,22 @@ impl Session {
         }
 
         ui.commit_text(text);
+        self.reset(ui);
+    }
 
+    /// 入力中の内容を、表示しているとおりに確定する
+    pub fn commit(&mut self, ui: &mut dyn Frontend) {
+        match self.state.get_key_state() {
+            KeyState::PreComposition => {}
+            KeyState::Composition => self.commit_preedit(ui),
+            KeyState::Conversion => self.commit_candidate(ui),
+        }
+    }
+
+    /// 入力中の内容を、確定せずに捨てる
+    pub fn reset(&mut self, ui: &mut dyn Frontend) {
         self.state.clear_raw_input(ui);
         self.state.update_candidates(ui, false);
-
         self.state.set_auxiliary_text(ui, "");
     }
 
@@ -445,6 +451,14 @@ impl Session {
         info!("click_candidate: {}", index);
         if self.select_candidate_in_current_page(ui, index) {
             self.commit_candidate(ui)
+        }
+    }
+
+    /// 一覧全体の `index` 番目の候補を選んで確定する。候補がなければ何もしない
+    pub fn commit_candidate_at(&mut self, ui: &mut dyn Frontend, index: usize) {
+        if self.state.candidates.set_cursor_pos(index) {
+            self.state.select_candidate(ui, index);
+            self.commit_candidate(ui);
         }
     }
 
