@@ -408,18 +408,12 @@ impl AkazaContext {
     }
 
     pub fn commit_string(&mut self, engine: *mut IBusEngine, text: &str) {
-        let candidates = self.current_state.get_first_candidates();
-        if !candidates.is_empty() {
-            // 変換モードのときのみ学習を実施する
-            self.current_state
-                .engine
-                .learn_with_context(&candidates, &self.current_state.left_context);
-        }
         if self.use_left_context && !text.is_empty() {
             let yomi = self
                 .current_state
                 .romkan
                 .to_hiragana(self.current_state.get_raw_input());
+            let candidates = self.current_state.get_first_candidates();
             match committed_words(text, &yomi, candidates) {
                 Some(words) => self.current_state.left_context.push(&words),
                 None => self.clear_left_context(),
@@ -436,7 +430,17 @@ impl AkazaContext {
         self.current_state.set_auxiliary_text(engine, "");
     }
 
+    /// 変換結果を確定し、学習する。
+    ///
+    /// ひらがなのまま確定する [`Self::commit_preedit`] では学習しない。サジェストの表示中は、
+    /// 選んでいない候補が `clauses` に入っているため。
     pub fn commit_candidate(&mut self, engine: *mut IBusEngine) {
+        if !self.current_state.clauses.is_empty() {
+            self.current_state.engine.learn_with_context(
+                &self.current_state.get_first_candidates(),
+                &self.current_state.left_context,
+            );
+        }
         self.commit_string(engine, self.current_state.build_string().as_str());
     }
 
