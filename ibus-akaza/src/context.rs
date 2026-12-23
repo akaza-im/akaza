@@ -42,6 +42,8 @@ pub struct AkazaContext {
     keymap: IBusKeyMap,
     command_map: HashMap<&'static str, IbusAkazaCommand>,
     space_style: SpaceStyle,
+    /// 直前に確定した語を次の変換に使うか。使わないときは `left_context` を常に空にしておく
+    use_left_context: bool,
 
     // ==== 現在の入力状態を保持 ====
     current_state: CurrentState,
@@ -69,6 +71,7 @@ impl AkazaContext {
             current_state: CurrentState::new(input_mode, config.live_conversion, romkan, engine),
             command_map: ibus_akaza_commands_map(),
             space_style: config.space_style,
+            use_left_context: config.use_left_context,
             keymap: IBusKeyMap::new(keymap)?,
             prop_controller: PropController::new(input_mode, config)?,
         })
@@ -412,7 +415,7 @@ impl AkazaContext {
                 .engine
                 .learn_with_context(&candidates, &self.current_state.left_context);
         }
-        if !text.is_empty() {
+        if self.use_left_context && !text.is_empty() {
             let yomi = self
                 .current_state
                 .romkan

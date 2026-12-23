@@ -75,7 +75,7 @@ v2026.1219.0 を公開ベンチマークで測った。akaza 以外の列は [Ja
 
 ### 2. 前の文脈を変換に使う
 
-**対応済み。** 設計と実測値は [ADR 0012](https://github.com/akaza-im/akaza/blob/main/docs/adr/0012-use-previous-commit-as-context.md) にある。
+**実験的な機能として対応済み（既定ではオフ）。** 設計と実測値は [ADR 0012](https://github.com/akaza-im/akaza/blob/main/docs/adr/0012-use-previous-commit-as-context.md) にある。
 
 以前の変換 API は読みだけを受け取り、毎回文頭 (BOS) から始まるものとして計算していた。文の途中で確定すると、その前の言葉は使われなかった。
 

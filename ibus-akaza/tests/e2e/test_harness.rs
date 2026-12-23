@@ -65,27 +65,44 @@ impl IBusTestHarness {
         Self::start_with(|_| Ok(()))
     }
 
+    /// `config` を config.yml に書いてから起動する
+    pub fn start_with_config(config: &str) -> Self {
+        Self::start_inner(Some(config), |_| Ok(()))
+    }
+
     /// `prepare` でユーザーのデータディレクトリ (`~/.local/share/akaza` にあたる) に
     /// ファイルを置いてから起動する
     pub fn start_with(prepare: impl FnOnce(&Path) -> Result<()>) -> Self {
+        Self::start_inner(None, prepare)
+    }
+
+    fn start_inner(config: Option<&str>, prepare: impl FnOnce(&Path) -> Result<()>) -> Self {
         let mut harness = IBusTestHarness {
             client: None,
             daemons: Vec::new(),
             dir: tempfile::tempdir().unwrap(),
         };
-        if let Err(err) = harness.setup(prepare) {
+        if let Err(err) = harness.setup(config, prepare) {
             panic!("Cannot set up IBus: {err:?}");
         }
         harness
     }
 
-    fn setup(&mut self, prepare: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    fn setup(
+        &mut self,
+        config: Option<&str>,
+        prepare: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<()> {
         let dir = self.dir.path().to_path_buf();
         install_data(&self.data_dir())?;
         prepare(&self.data_dir())?;
         install_component(&dir.join("component"))?;
         for name in ["config", "cache", "runtime", "empty"] {
             fs::create_dir(dir.join(name))?;
+        }
+        if let Some(config) = config {
+            fs::create_dir(dir.join("config/akaza"))?;
+            fs::write(dir.join("config/akaza/config.yml"), config)?;
         }
 
         let session_bus = format!("unix:path={}", dir.join("session-bus").display());
