@@ -1,0 +1,5 @@
+target/release/akaza-conf usr/bin
+target/release/akaza-dict usr/bin
+target/release/akaza-data usr/bin
+keymap/*.json usr/share/akaza/keymap
+romkan/*.json usr/share/akaza/romkan

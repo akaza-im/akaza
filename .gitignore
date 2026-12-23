@@ -38,5 +38,7 @@ debian/*.debhelper
 debian/*.debhelper.log
 debian/debhelper-build-stamp
 debian/.debhelper/
+debian/akaza-common/
+debian/fcitx5-akaza/
 debian/ibus-akaza/
 debian/akaza-default-model/

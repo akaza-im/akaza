@@ -4,7 +4,10 @@ Priority: optional
 Maintainer: Tokuhiro Matsuno <tokuhirom@gmail.com>
 # Rust は rust-toolchain.toml の版を rustup で入れる。配布版の rustc では古いので、ここには書かない。
 Build-Depends:
+ cmake,
  debhelper-compat (= 13),
+ extra-cmake-modules,
+ libfcitx5core-dev (>= 5.0.11),
  libgtk-4-dev,
  libibus-1.0-dev,
  pkg-config,
@@ -15,20 +18,49 @@ Rules-Requires-Root: no
 Package: ibus-akaza
 Architecture: any
 Depends:
- akaza-default-model (= ${source:Version}),
+ akaza-common (= ${binary:Version}),
  ibus (>= 1.5),
  ${misc:Depends},
  ${shlibs:Depends},
-Recommends:
- skkdic,
 Description: Japanese kana-kanji input method for IBus
  Akaza is a Japanese input method engine for IBus, written in Rust.
  It converts kana to kanji with a statistical language model and learns
  from the user's conversions.
  .
- This package contains the IBus engine, the settings tool (akaza-conf),
- the user dictionary editor (akaza-dict) and the command line tool for
- developers (akaza-data).
+ This package contains the IBus engine.
+
+Package: fcitx5-akaza
+Architecture: any
+Depends:
+ akaza-common (= ${binary:Version}),
+ fcitx5 (>= 5.0.11),
+ ${misc:Depends},
+ ${shlibs:Depends},
+Description: Japanese kana-kanji input method for Fcitx 5
+ Akaza is a Japanese input method engine written in Rust. It converts
+ kana to kanji with a statistical language model and learns from the
+ user's conversions.
+ .
+ This package contains the addon for Fcitx 5.
+
+Package: akaza-common
+Architecture: any
+Depends:
+ akaza-default-model (= ${source:Version}),
+ ${misc:Depends},
+ ${shlibs:Depends},
+Recommends:
+ skkdic,
+# 以前の ibus-akaza に入っていたファイルを引き継ぐ (docs/adr/0015)
+Breaks:
+ ibus-akaza (<< ${source:Version}),
+Replaces:
+ ibus-akaza (<< ${source:Version}),
+Description: Common files for the Akaza input method
+ This package contains the files shared by the IBus engine and the
+ Fcitx 5 addon of Akaza, a Japanese input method: the settings tool
+ (akaza-conf), the user dictionary editor (akaza-dict), the command line
+ tool for developers (akaza-data), the romaji tables and the keymaps.
 
 Package: akaza-default-model
 Architecture: all

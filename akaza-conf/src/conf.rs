@@ -1,4 +1,3 @@
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -13,14 +12,15 @@ use log::{error, info};
 
 use libakaza::config::{Config, EngineConfig};
 
+use crate::framework::Framework;
 use crate::pane::{about_pane, core_pane, dict_pane};
 
-pub fn open_configuration_window() -> Result<()> {
+pub fn open_configuration_window(framework: Framework) -> Result<()> {
     let config = Arc::new(Mutex::new(Config::load()?));
     let app = Application::new(Some("com.github.akaza.config"), ApplicationFlags::empty());
 
     app.connect_activate(move |app| {
-        connect_activate(app, config.clone()).unwrap();
+        connect_activate(app, config.clone(), framework).unwrap();
     });
 
     let v: Vec<String> = Vec::new();
@@ -28,7 +28,11 @@ pub fn open_configuration_window() -> Result<()> {
     Ok(())
 }
 
-fn connect_activate(app: &Application, config: Arc<Mutex<Config>>) -> Result<()> {
+fn connect_activate(
+    app: &Application,
+    config: Arc<Mutex<Config>>,
+    framework: Framework,
+) -> Result<()> {
     let window = ApplicationWindow::builder()
         .application(app)
         .default_width(520)
@@ -91,30 +95,15 @@ fn connect_activate(app: &Application, config: Arc<Mutex<Config>>) -> Result<()>
             return;
         }
 
-        // 最後に ibus restart をしちゃおう。設定の再読み込みとか実装するのは大変。
-        match Command::new("ibus").arg("restart").output() {
-            Ok(output) => {
-                let out = String::from_utf8_lossy(&output.stdout);
-                let err = String::from_utf8_lossy(&output.stderr);
-                if !output.status.success() {
-                    error!("Cannot run `ibus restart`: out={}, err={}", out, err);
-                    let dialog = MessageDialog::builder()
-                        .message_type(MessageType::Error)
-                        .text(format!("ibus restart failed: {err}"))
-                        .build();
-                    dialog.show();
-                } else {
-                    info!("Ran `ibus restart`: out={}, err={}", out, err);
-                }
-            }
-            Err(err) => {
-                error!("Failed to execute `ibus restart`: {}", err);
-                let dialog = MessageDialog::builder()
-                    .message_type(MessageType::Error)
-                    .text(format!("Failed to execute `ibus restart`: {err}"))
-                    .build();
-                dialog.show();
-            }
+        if let Err(err) = framework.reload() {
+            error!("Cannot apply the new config: {err:#}");
+            let dialog = MessageDialog::builder()
+                .message_type(MessageType::Error)
+                .text(format!(
+                    "設定は保存しましたが、反映できませんでした: {err:#}"
+                ))
+                .build();
+            dialog.show();
         }
         window_for_ok.close();
     });
