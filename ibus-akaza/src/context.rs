@@ -382,13 +382,6 @@ impl AkazaContext {
     }
 
     pub fn commit_string(&mut self, engine: *mut IBusEngine, text: &str) {
-        if !self.current_state.clauses.is_empty() {
-            // 変換モードのときのみ学習を実施する
-            self.current_state
-                .engine
-                .learn(self.current_state.get_first_candidates().as_slice());
-        }
-
         unsafe {
             ibus_engine_commit_text(engine, text.to_ibus_text());
         }
@@ -399,7 +392,16 @@ impl AkazaContext {
         self.current_state.set_auxiliary_text(engine, "");
     }
 
+    /// 変換結果を確定し、学習する。
+    ///
+    /// ひらがなのまま確定する [`Self::commit_preedit`] では学習しない。サジェストの表示中は、
+    /// 選んでいない候補が `clauses` に入っているため。
     pub fn commit_candidate(&mut self, engine: *mut IBusEngine) {
+        if !self.current_state.clauses.is_empty() {
+            self.current_state
+                .engine
+                .learn(self.current_state.get_first_candidates().as_slice());
+        }
         self.commit_string(engine, self.current_state.build_string().as_str());
     }
 

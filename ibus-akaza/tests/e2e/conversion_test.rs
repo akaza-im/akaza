@@ -91,6 +91,33 @@ fn test_enter_passes_through_when_empty() {
     ibus.assert_committed("");
 }
 
+/// サジェストの候補が出ていても、ひらがなのまま確定したら、その候補は学習しない
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_committing_hiragana_does_not_learn_suggestion() {
+    let ibus = IBusTestHarness::start();
+
+    // サジェストの第 1 候補は「記者」
+    for _ in 0..3 {
+        ibus.type_text("kisya");
+        ibus.press("Return");
+    }
+    ibus.assert_committed("きしゃきしゃきしゃ");
+
+    // 「汽車」を 1 回選べば、次からは「汽車」が先に出る。
+    // 「記者」が 3 回学習されていると、「記者」のままになる
+    ibus.type_text("kisya");
+    ibus.press("space");
+    ibus.press("space");
+    ibus.assert_preedit("汽車");
+    ibus.press("Return");
+    ibus.assert_committed("きしゃきしゃきしゃ汽車");
+    ibus.type_text("kisya");
+    ibus.press("space");
+    ibus.assert_preedit("汽車");
+}
+
 /// IBus メニューの「ユーザー辞書」で SKK-JISYO.user に登録した単語は、
 /// 学習データが保存されたあとも変換できる
 #[test]
