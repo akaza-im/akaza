@@ -21,6 +21,12 @@ use crate::numeric_counter::{
 use crate::user_side_data::user_data::UserData;
 use log::trace;
 
+/// 言語モデルにない bigram のコスト。
+///
+/// ノードコスト (unigram) と合わせて、P(今の語 | 前の語) の代わりに P(今の語) を 10^-3 倍して使う
+/// ことになる。値は Anthy コーパスの一部で決めた。
+const UNKNOWN_BIGRAM_COST: f32 = 3.0;
+
 /// かな数詞の読み（"せんかい" 等）で `<NUM>` 正規化キーの LM スコアを使うときのペナルティ。
 ///
 /// `<NUM>回/<NUM>かい` は全ての数値の出現回数を集約したものなので、
@@ -48,14 +54,13 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         system_unigram_lm: Rc<U>,
         system_bigram_lm: Rc<B>,
     ) -> GraphBuilder<U, B, KD> {
-        let unknown_bigram_cost = system_bigram_lm.get_default_edge_cost();
         GraphBuilder {
             system_kana_kanji_dict,
             system_single_term_dict,
             user_data,
             system_unigram_lm,
             system_bigram_lm,
-            unknown_bigram_cost,
+            unknown_bigram_cost: UNKNOWN_BIGRAM_COST,
         }
     }
 
@@ -79,8 +84,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         let mut graph: BTreeMap<i32, Vec<WordNode>> = BTreeMap::new();
 
         let mut bos = WordNode::create_bos();
+        // 言語モデルの unigram には文頭の回数が入っていない (0 回として扱われる) ので、
+        // 文頭からの bigram では P(文頭) で割る代わりに 0 を使う。
+        // どの語にも同じ値が加わるだけなので、既知の bigram どうしの比較には影響しない。
         if let Some((word_id, _)) = self.system_unigram_lm.find(BOS_TOKEN_KEY) {
-            bos.word_id_and_score = Some((word_id, 0.0)); // score=0: ノードコストは0のまま
+            bos.word_id_and_score = Some((word_id, 0.0));
         }
         let context_node = |word: &Candidate| {
             let word_id_and_score = find_word(&*self.system_unigram_lm, &word.surface, &word.yomi);
@@ -253,36 +261,36 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             key_buf.push_str(&ascii_surface);
                             key_buf.push('/');
                             key_buf.push_str(&reading_for_lm);
-                            let word_id_and_score = {
-                                let direct = self.system_unigram_lm.find(&key_buf);
-                                let normalized = normalize_surface_for_lm(&key_buf)
-                                    .and_then(|nk| self.system_unigram_lm.find(&nk))
-                                    .map(|(id, score)| {
-                                        if is_kana_numeral {
-                                            (id, score + KANA_NUMERAL_GENERALIZATION_PENALTY)
-                                        } else {
-                                            (id, score)
-                                        }
-                                    });
-                                match (direct, normalized) {
-                                    (Some(d), Some(n)) => Some(if d.1 <= n.1 { d } else { n }),
-                                    (d @ Some(_), None) => d,
-                                    (None, n @ Some(_)) => n,
-                                    (None, None) => None,
+                            let direct = self.system_unigram_lm.find(&key_buf);
+                            let normalized = normalize_surface_for_lm(&key_buf)
+                                .and_then(|key| self.system_unigram_lm.find(&key));
+                            let normalized_penalty = if is_kana_numeral {
+                                KANA_NUMERAL_GENERALIZATION_PENALTY
+                            } else {
+                                0.0
+                            };
+                            let (word_id_and_score, penalty) = match (direct, normalized) {
+                                (Some(d), Some(n)) if d.1 <= n.1 + normalized_penalty => {
+                                    (Some(d), 0.0)
                                 }
+                                (Some(d), None) => (Some(d), 0.0),
+                                (_, Some(n)) => (Some(n), normalized_penalty),
+                                (None, None) => (None, 0.0),
                             };
 
                             for surface in [&ascii_surface, &fullwidth_surface, &kansuji_surface] {
                                 if seen.contains(surface) {
                                     continue;
                                 }
-                                vec.push(WordNode::new(
+                                let mut node = WordNode::new(
                                     start_pos,
                                     surface,
                                     segmented_yomi,
                                     word_id_and_score,
                                     false,
-                                ));
+                                );
+                                node.penalty = penalty;
+                                vec.push(node);
                                 seen.insert(surface.to_string());
                             }
                         }
@@ -630,20 +638,22 @@ mod tests {
             ),
         );
 
-        let score_of = |yomi: &str, surface: &str| -> f32 {
+        let cost_of = |yomi: &str, surface: &str| -> f32 {
             let got = graph_builder.construct(
                 yomi,
                 &SegmentationResult::new(BTreeMap::from([(yomi.len(), vec![yomi.to_string()])])),
             );
             let nodes = got.node_list(yomi.len() as i32).unwrap();
             let node = nodes.iter().find(|n| n.surface == surface).unwrap();
-            node.word_id_and_score.unwrap().1
+            // bigram の計算に使う値には、ペナルティを含めない
+            assert!((node.word_id_and_score.unwrap().1 - 3.0).abs() < 0.001);
+            got.get_node_cost(node)
         };
 
-        let digit = score_of("1000かい", "1000回");
+        let digit = cost_of("1000かい", "1000回");
         assert!((digit - 3.0).abs() < 0.001, "got {digit}");
 
-        let kana = score_of("せんかい", "1000回");
+        let kana = cost_of("せんかい", "1000回");
         assert!(
             (kana - (3.0 + KANA_NUMERAL_GENERALIZATION_PENALTY)).abs() < 0.001,
             "got {kana}"

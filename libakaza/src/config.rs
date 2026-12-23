@@ -279,6 +279,7 @@ impl Config {
         let mut config: Config = serde_saphyr::from_reader(reader)?;
         config.romkan = migrate_yaml_path(config.romkan);
         config.keymap = migrate_yaml_path(config.keymap);
+        config.engine.reranking_weights = config.engine.reranking_weights.migrate_old_default();
         Ok(config)
     }
 
@@ -598,7 +599,7 @@ engine:
         assert_eq!(config.engine.reranking_weights.skip_bigram_weight, 0.0);
         assert_eq!(
             config.engine.reranking_weights.single_token_unk_discount,
-            0.5
+            1.0
         );
     }
 

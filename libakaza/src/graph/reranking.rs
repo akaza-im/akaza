@@ -8,30 +8,30 @@ pub struct ReRankingWeights {
     // unigram_weight は 1.0 固定（基準スケール）
     /// 既知 bigram コストの重み（デフォルト 1.0）
     pub bigram_weight: f32,
-    /// トークン長ペナルティの重み（デフォルト 2.0）
+    /// トークン長ペナルティの重み（デフォルト 1.0）
     pub length_weight: f32,
     /// 未知 bigram フォールバックコストの重み（デフォルト 1.0）
     pub unknown_bigram_weight: f32,
     /// skip-bigram コストの重み（デフォルト 0.0 = 無効）
     #[serde(default)]
     pub skip_bigram_weight: f32,
-    /// 1語候補（BOS/EOS bigram が両方未知）の unk_bi 割引率（デフォルト 0.5）
+    /// 1語候補（BOS/EOS bigram が両方未知）の unk_bi 割引率（デフォルト 1.0 = 割引なし）
     #[serde(default = "default_single_token_unk_discount")]
     pub single_token_unk_discount: f32,
 }
 
 fn default_single_token_unk_discount() -> f32 {
-    0.5
+    1.0
 }
 
 impl Default for ReRankingWeights {
     fn default() -> Self {
         ReRankingWeights {
             bigram_weight: 1.0,
-            length_weight: 2.0,
+            length_weight: 1.0,
             unknown_bigram_weight: 1.0,
             skip_bigram_weight: 0.2,
-            single_token_unk_discount: 0.5,
+            single_token_unk_discount: 1.0,
         }
     }
 }
@@ -53,6 +53,25 @@ impl ReRankingWeights {
                 + self.skip_bigram_weight * path.skip_bigram_cost;
         }
         paths.sort_by(|a, b| a.rerank_cost.total_cmp(&b.rerank_cost));
+    }
+
+    /// bigram のコストの計算式を変える前 (docs/adr/0016) のデフォルト値なら、今のデフォルト値を返す。
+    ///
+    /// akaza-conf で設定を保存すると、変えていない重みも config.yml に書き込まれる。
+    /// 古い計算式に合わせた値がそのまま使われ続けないようにする。
+    pub(crate) fn migrate_old_default(self) -> Self {
+        let old_default = ReRankingWeights {
+            bigram_weight: 1.0,
+            length_weight: 2.0,
+            unknown_bigram_weight: 1.0,
+            skip_bigram_weight: 0.2,
+            single_token_unk_discount: 0.5,
+        };
+        if self == old_default {
+            Self::default()
+        } else {
+            self
+        }
     }
 
     /// デフォルト重みかどうか
@@ -97,12 +116,12 @@ mod tests {
         ];
         weights.rerank(&mut paths);
 
-        // デフォルト重みでは rerank_cost == unigram + 1.0*bigram + 1.0*unknown + 2.0*token
+        // デフォルト重みでは rerank_cost == unigram + 1.0*bigram + 1.0*unknown + 1.0*token
         for path in &paths {
             let expected = path.unigram_cost
                 + path.bigram_cost
                 + path.unknown_bigram_cost
-                + 2.0 * path.token_count as f32;
+                + path.token_count as f32;
             assert!(
                 (path.rerank_cost - expected).abs() < f32::EPSILON,
                 "rerank_cost={} expected={}",
@@ -200,7 +219,11 @@ mod tests {
 
     #[test]
     fn test_single_token_discount_changes_ranking() {
-        let weights = ReRankingWeights::default(); // discount=0.5
+        let weights = ReRankingWeights {
+            length_weight: 2.0,
+            single_token_unk_discount: 0.5,
+            ..Default::default()
+        }; // discount=0.5
 
         // 1語候補 (複合語): unigram=-0.25, bigram=0, unk_bi=28.67, tokens=1
         let single = make_path(28.4, -0.25, 0.0, 28.67, 2, 1);
@@ -212,6 +235,25 @@ mod tests {
 
         // 1語候補が1位になるはず
         assert_eq!(paths[0].token_count, 1);
+    }
+
+    #[test]
+    fn test_migrate_old_default() {
+        let old_default = ReRankingWeights {
+            bigram_weight: 1.0,
+            length_weight: 2.0,
+            unknown_bigram_weight: 1.0,
+            skip_bigram_weight: 0.2,
+            single_token_unk_discount: 0.5,
+        };
+        assert!(old_default.clone().migrate_old_default().is_default());
+
+        // ユーザーが変えた値は残す
+        let customized = ReRankingWeights {
+            length_weight: 2.5,
+            ..old_default
+        };
+        assert_eq!(customized.clone().migrate_old_default(), customized);
     }
 
     #[test]

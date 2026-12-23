@@ -189,7 +189,8 @@ impl LearningService {
                 for node in &teacher.nodes {
                     let key = node.key();
                     let (_, cost) = self.system_unigram_lm.find_cnt(key).unwrap_or((-1, 0_u32));
-                    self.system_unigram_lm.update(key, cost - delta);
+                    self.system_unigram_lm
+                        .update(key, cost.saturating_add(delta));
                 }
             }
 
@@ -212,7 +213,8 @@ impl LearningService {
                         "Update bigram cost: {}={},{}={}, v={}",
                         key1, word_id1, key2, word_id2, v
                     );
-                    self.system_bigram_lm.update(word_id1, word_id2, v - delta);
+                    self.system_bigram_lm
+                        .update(word_id1, word_id2, v.saturating_add(delta));
                 }
             }
 
@@ -236,7 +238,7 @@ impl LearningService {
                         "Update skip-bigram cost: {}={},{}={}, v={}",
                         key1, word_id1, key2, word_id2, v
                     );
-                    skip_bigram_lm.update(word_id1, word_id2, v - delta);
+                    skip_bigram_lm.update(word_id1, word_id2, v.saturating_add(delta));
                 }
             }
 
@@ -254,7 +256,8 @@ impl LearningService {
                             "Update BOS bigram cost: BOS={},{}={}, v={}",
                             bos_id, first_key, first_id, v
                         );
-                        self.system_bigram_lm.update(bos_id, first_id, v - delta);
+                        self.system_bigram_lm
+                            .update(bos_id, first_id, v.saturating_add(delta));
                     }
                 }
                 // 最後の単語 → EOS
@@ -269,7 +272,8 @@ impl LearningService {
                             "Update EOS bigram cost: {}={}->EOS={}, v={}",
                             last_key, last_id, eos_id, v
                         );
-                        self.system_bigram_lm.update(last_id, eos_id, v - delta);
+                        self.system_bigram_lm
+                            .update(last_id, eos_id, v.saturating_add(delta));
                     }
                 }
             }

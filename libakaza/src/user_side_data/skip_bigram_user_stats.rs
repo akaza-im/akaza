@@ -36,7 +36,7 @@ impl SkipBigramUserStats {
     /// skip-bigram のエッジコストを計算する。
     pub(crate) fn get_cost(&self, word1: PairWord, word2: PairWord) -> Option<f32> {
         let count = self.index.count(word1, word2)?;
-        Some(calc_cost(count, self.unique_words, self.total_words))
+        Some(calc_cost(count, self.total_words, self.unique_words))
     }
 
     /// `get_cost` に渡す番号を引く。`key` は `表記/読み`

@@ -14,6 +14,9 @@ pub struct WordNode {
     pub cost: f32,
     pub word_id_and_score: Option<(i32, f32)>,
     pub auto_generated: bool,
+    /// ノードコストに上乗せする値。言語モデルのコストそのものとは分けて持ち、
+    /// bigram のコストの計算には含めない。
+    pub(crate) penalty: f32,
     /// LM 参照用の `surface/yomi` キー。生成時に1度だけ構築してキャッシュする
     /// （Viterbi DP の最内ループで毎回 alloc するのを避けるため）。
     key: String,
@@ -61,6 +64,7 @@ impl WordNode {
             cost: 0_f32,
             word_id_and_score: None,
             auto_generated: true,
+            penalty: 0.0,
             key: BOS_TOKEN_KEY.to_string(),
         }
     }
@@ -72,6 +76,7 @@ impl WordNode {
             cost: 0_f32,
             word_id_and_score: None,
             auto_generated: true,
+            penalty: 0.0,
             key: EOS_TOKEN_KEY.to_string(),
         }
     }
@@ -94,6 +99,7 @@ impl WordNode {
             cost: 0_f32,
             word_id_and_score,
             auto_generated,
+            penalty: 0.0,
             key: Self::build_key(surface, yomi),
         }
     }

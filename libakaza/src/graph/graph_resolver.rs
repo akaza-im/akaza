@@ -10,7 +10,7 @@ use log::info;
 use log::{debug, error, trace};
 
 use crate::graph::candidate::Candidate;
-use crate::graph::lattice_graph::LatticeGraph;
+use crate::graph::lattice_graph::{LatticeGraph, NodeCost};
 use crate::graph::word_node::WordNode;
 use crate::lm::base::{SystemBigramLM, SystemSkipBigramLM, SystemUnigramLM};
 use crate::user_side_data::user_data::{PairWords, UserData};
@@ -99,8 +99,9 @@ struct Position<'a> {
 }
 
 /// ノードごとに 1 回だけ計算しておく値
+#[derive(Debug)]
 struct NodeInfo {
-    cost: f32,
+    cost: NodeCost,
     user_words: PairWords,
 }
 
@@ -176,30 +177,32 @@ impl GraphResolver {
     }
 
     /// 祖父ノード (w_{i-2}) と現在ノード (w_i) の skip-bigram コストを返す。
-    /// ユーザー skip-bigram を優先し、見つからなければシステム LM にフォールバック。
-    /// LM が未設定または word_id がない場合は 0.0。
+    /// 学習データとシステム LM の両方にあるときは、安い方を使う。学習したせいで高くはしない。
+    /// どちらからも引けないとき（LM が未設定、または word_id がない）は 0.0。
     fn skip_bigram_cost(
         &self,
         (grandparent, grandparent_info): (&WordNode, &NodeInfo),
         (node, node_info): (&WordNode, &NodeInfo),
         user_data: &UserData,
     ) -> f32 {
-        // 1. ユーザー skip-bigram を優先
-        if let Some(cost) =
-            user_data.skip_bigram_cost(grandparent_info.user_words, node_info.user_words)
-        {
-            return cost;
+        let user_cost =
+            user_data.skip_bigram_cost(grandparent_info.user_words, node_info.user_words);
+        let system_cost = self.system_skip_bigram_cost(grandparent, node);
+        match (user_cost, system_cost) {
+            (Some(user_cost), Some(system_cost)) => user_cost.min(system_cost),
+            (cost, None) | (None, cost) => cost.unwrap_or(0.0),
         }
-        // 2. システム skip-bigram LM にフォールバック
-        if let Some(skip_lm) = &self.skip_bigram_lm
-            && let (Some((gp_id, _)), Some((node_id, _))) =
-                (grandparent.word_id_and_score, node.word_id_and_score)
-        {
-            return skip_lm
-                .get_skip_cost(gp_id, node_id)
-                .unwrap_or_else(|| skip_lm.get_default_skip_cost());
-        }
-        0.0
+    }
+
+    fn system_skip_bigram_cost(&self, grandparent: &WordNode, node: &WordNode) -> Option<f32> {
+        let skip_lm = self.skip_bigram_lm.as_ref()?;
+        let (grandparent_id, _) = grandparent.word_id_and_score?;
+        let (node_id, _) = node.word_id_and_score?;
+        Some(
+            skip_lm
+                .get_skip_cost(grandparent_id, node_id)
+                .unwrap_or_else(|| skip_lm.get_default_skip_cost()),
+        )
     }
 
     /**
@@ -243,7 +246,7 @@ impl GraphResolver {
         let bos_for_context = lattice
             .bos_for_context
             .as_ref()
-            .map(|node| (node, user_data.pair_words(node)));
+            .map(|node| (node, node_info(node)));
 
         let mut num_nodes = 0;
         let mut positions: Positions = (0..yomi.len() + 2)
@@ -276,7 +279,7 @@ impl GraphResolver {
             for (node_index, node) in position.nodes.iter().enumerate() {
                 let node_id = position.first_id + node_index;
                 let node_info = &position.infos[node_index];
-                let node_cost = node_info.cost;
+                let node_cost = node_info.cost.cost;
                 trace!("kanji={}, Cost={}", node, node_cost);
 
                 let prev = usize::try_from(node.start_pos)
@@ -297,13 +300,20 @@ impl GraphResolver {
                 for (prev_index, prev_node) in prev.nodes.iter().enumerate() {
                     let user_cost = user_data
                         .bigram_cost(prev.infos[prev_index].user_words, node_info.user_words);
-                    let (edge_cost, is_known_bigram) =
-                        lattice.get_edge_cost_detail(prev_node, node, user_cost);
-                    let (edge_cost, is_known_bigram) = match bos_for_context {
-                        Some((bos, bos_words)) if node.start_pos == 0 => {
-                            let user_cost = user_data.bigram_cost(bos_words, node_info.user_words);
-                            let (bos_cost, is_known_from_bos) =
-                                lattice.get_edge_cost_detail(bos, node, user_cost);
+                    let (edge_cost, is_known_bigram) = lattice.get_edge_cost_detail(
+                        (prev_node, prev.infos[prev_index].cost),
+                        (node, node_info.cost),
+                        user_cost,
+                    );
+                    let (edge_cost, is_known_bigram) = match &bos_for_context {
+                        Some((bos, bos_info)) if node.start_pos == 0 => {
+                            let user_cost =
+                                user_data.bigram_cost(bos_info.user_words, node_info.user_words);
+                            let (bos_cost, is_known_from_bos) = lattice.get_edge_cost_detail(
+                                (bos, bos_info.cost),
+                                (node, node_info.cost),
+                                user_cost,
+                            );
                             (
                                 CONTEXT_WEIGHT * edge_cost + (1.0 - CONTEXT_WEIGHT) * bos_cost,
                                 is_known_bigram || is_known_from_bos,
@@ -584,7 +594,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
         end_pos: i32,
         depth: i32,
         tail_cost: f32,
-        next_node: Option<(&WordNode, PairWords)>,
+        next_node: Option<(&WordNode, &NodeInfo)>,
     ) {
         if depth > 4 {
             // depth が深過ぎたら諦める。
@@ -625,19 +635,25 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
             }
             let info = &targets.infos[index];
             let edge_cost = match next_node {
-                Some((next_node, next_words)) => {
-                    let user_cost = self.user_data.bigram_cost(info.user_words, next_words);
+                Some((next_node, next_info)) => {
+                    let user_cost = self
+                        .user_data
+                        .bigram_cost(info.user_words, next_info.user_words);
                     self.lattice
-                        .get_edge_cost_detail(node, next_node, user_cost)
+                        .get_edge_cost_detail(
+                            (node, info.cost),
+                            (next_node, next_info.cost),
+                            user_cost,
+                        )
                         .0
                 }
                 None => self.lattice.get_default_edge_cost(),
             };
             let breakdown = BreakDown {
                 node,
-                user_words: info.user_words,
+                info,
                 head_cost: targets.best_cost(index).unwrap_or(f32::MAX),
-                tail_cost: tail_cost + info.cost + edge_cost,
+                tail_cost: tail_cost + info.cost.cost + edge_cost,
             };
             push_top_k(&mut top_targets, MAX_TARGETS, breakdown, |a, b| {
                 a.cmp(b) == Ordering::Less
@@ -675,7 +691,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
                 end_pos - (target.node.yomi.len() as i32),
                 depth + 1,
                 tail_cost + target.tail_cost,
-                Some((target.node, target.user_words)),
+                Some((target.node, target.info)),
             )
         }
     }
@@ -684,7 +700,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
 #[derive(Debug)]
 struct BreakDown<'a> {
     node: &'a WordNode,
-    user_words: PairWords,
+    info: &'a NodeInfo,
     /// 先頭から辿った場合のコスト
     pub head_cost: f32,
     /// 末尾から辿った場合のコスト
