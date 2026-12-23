@@ -56,6 +56,12 @@ sudo install -m 0755 target/release/akaza-conf target/release/akaza-dict /usr/bi
 im-config -n fcitx5
 ```
 
+GNOME では、トップバーに fcitx5 のアイコンとメニューを表示するため、AppIndicator 拡張も入れておくとよい。GNOME Shell は標準ではトレイアイコンを表示しないので、この拡張がないと、入力モードの切り替えや「Akaza の設定」をメニューから開けない。インストール後はログアウトして再ログインし、アイコンが出なければ「拡張機能」アプリで有効になっているか確認する。
+
+```bash
+sudo apt install gnome-shell-extension-appindicator
+```
+
 KDE Plasma の Wayland セッションでは、システム設定の「仮想キーボード」で Fcitx 5 を選ぶ。デスクトップ環境ごとの違いは [Setup Fcitx 5](https://www.fcitx-im.org/wiki/Setup_Fcitx_5) と [Using Fcitx 5 on Wayland](https://www.fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland) を参照。
 
 ```bash
