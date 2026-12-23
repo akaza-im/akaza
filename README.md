@@ -2,60 +2,63 @@
 
 Yet another kana-kanji-converter on IBus, written in Rust.
 
-統計的かな漢字変換による日本語IMEです。
-Rust で書いています。
+統計的かな漢字変換による、Linux (IBus) 向けの日本語 IME です。
+変換エンジンから設定ツールまで Rust で書いています。
 
-**現在、開発途中のプロダクトです。非互換の変更が予告なくはいります**
+Ubuntu 22.04 以降には .deb を配布しています。インストール方法は [Install 方法](#install-方法) を参照してください。
+変更点は[リリースノート](https://github.com/akaza-im/akaza/releases)、今後の予定は[将来計画](https://akaza-im.github.io/akaza/roadmap.html)にまとめています。
 
 [![CI](https://github.com/akaza-im/akaza/actions/workflows/ci-simple.yml/badge.svg)](https://github.com/akaza-im/akaza/actions/workflows/ci-simple.yml)
 
 ## 関連プロジェクト
 
-* [akaza-default-model](default-model/) - デフォルト言語モデル
+* [mac-akaza](https://github.com/akaza-im/mac-akaza) - macOS 版
+* [akaza-ime](https://github.com/akaza-im/akaza-ime) - Windows 版
 * [jawiki-kana-kanji-dict](https://github.com/tokuhirom/jawiki-kana-kanji-dict) - Wikipedia ベース SKK 辞書
 
 ## モチベーション
 
-いじりやすくて **ある程度** UIが使いやすいかな漢字変換があったら面白いなと思ったので作ってみています。
+いじりやすくて **ある程度** UI が使いやすいかな漢字変換があったら面白い、と思って作り始めました。
 「いじりやすくて」というのはつまり、Hack-able であるという意味です。
 
-モデルデータを自分で生成できて、特定の企業に依存しない自由なかな漢字変換エンジンを作りたい。
+モデルデータを自分で生成できて、特定の企業に依存しない、自由なかな漢字変換エンジンを目指しています。
 
 ## 特徴
 
 * **Rust で実装**: UI/Logic をすべて Rust で書いてあるので、拡張が容易です
-* **統計的かな漢字変換**: 2gram 言語モデルを採用
-    * 言語モデルの生成元は日本語 Wikipedia と青空文庫です
+* **統計的かな漢字変換**: 単語 bigram と skip-bigram（1 語飛ばし）の言語モデルを採用
+    * 言語モデルの生成元は日本語 Wikipedia、青空文庫、CC-100 Japanese です
     * 形態素解析器 [Vibrato](https://github.com/daac-tools/vibrato) で分析した結果をもとに構築
     * 利用者の環境で 1 から言語モデルを再生成することが可能です
-* **学習機能**: ユーザー環境で、利用者の変換結果を学習します (unigram, bigram の頻度を学習)
+* **学習機能**: ユーザー環境で、利用者の変換結果を学習します。学習データは手元に暗号化して保存します
+* **サジェストとライブ変換**: 入力中に変換候補を表示します。変換結果をそのまま入力欄に出すライブ変換も選べます
 * **GUI 設定ツール**: GTK4 ベースの設定ツールを提供
-    * `akaza-conf`: キーマップ、辞書、モデルなどの設定
+    * `akaza-conf`: ローマ字テーブル、句読点や記号の種類、ライブ変換、辞書などの設定
     * `akaza-dict`: ユーザー辞書の編集
 * **SKK 辞書対応**: SKK 形式の辞書ファイルを複数読み込み可能
 
 ## かな漢字変換の仕組み
 
 Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を行っています。
-変換は大きく 3 つのフェーズで構成されます。
+変換は大きく 3 つのフェーズで構成されます。より詳しい説明は[変換エンジンの仕組み](docs/src/internals/conversion-engine.md)にあります。
 
 ### 1. セグメンテーション（単語分割）
 
 入力されたかな文字列を、辞書に登録されている単語の読みに基づいて分割候補を列挙します。
 
-- **MARISA Trie** に格納されたシステム辞書と、**Cedarwood Trie** に格納されたユーザー辞書を用いて共通接頭辞検索を行い、可能な単語境界をすべて列挙します
-- BFS（幅優先探索）で全分割パターンを探索し、`{終了位置 → [読み候補]}` のマップを生成します
+- システム辞書の索引（読みは **MARISA Trie** に格納）と、ユーザーが確定した読みを持つ **Cedarwood Trie** で共通接頭辞検索を行い、可能な単語境界をすべて列挙します
+- 到達できる位置を順にたどり、`{終了位置 → [読み候補]}` のマップを生成します。位置は UTF-8 のバイト数で数えます
 - 数字、未知文字（辞書に存在しない文字）の自動認識も行います
 
-**例**: `"わたしのなまえ"` → `{6: ["わた", "わたし"], 9: ["し", "の"], ...}`
+**例**: `"わたしのなまえ"` → `{6: ["わた"], 9: ["わたし", "し"], 12: ["の"], ...}`
 
 ### 2. ラティス（単語グラフ）構築
 
 セグメンテーション結果をもとに、各位置での変換候補を含むラティスグラフを構築します。
 
-- 各読みに対して、システム辞書・ユーザー辞書から漢字候補を検索します
-- 辞書に存在しない読みには、ひらがな・カタカナのフォールバック候補を自動生成します
-- 数字の漢数字変換、日付・時刻の動的変換なども候補に追加されます
+- 各読みに対して、システム辞書とユーザーの学習データから漢字候補を検索します
+- 辞書にない場合も変換できるように、ひらがな・カタカナ・半角カタカナの候補を自動生成します
+- 数字には、全角数字や漢数字の候補も追加します
 - 各ノードは `(表層形, 読み, 単語ID, ユニグラムコスト)` を保持します
 
 **例**: 位置 0〜9 のノード:
@@ -76,20 +79,18 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
 
 - **前向きパス**: BOS（文頭）から EOS（文末）に向かって、各ノードの累積最小コストと最良の前ノードを記録します
 - **後ろ向きパス**: EOS から BOS へ最良前ノードをたどり、最適な変換結果を取得します
+- 1 語飛ばした単語の組み合わせのコスト（skip-bigram）も加算します
 - ユーザーの学習データがある場合、システムモデルより優先して参照されます
+- 上位の経路を複数求め、トークン数なども加味して並べ替えます（[リランキング](docs/src/internals/conversion-engine.md#5-リランキング)）
 
-### 4. 動的変換（数字・日付など）
+### 4. 数字と日付の変換
 
-辞書に登録しきれない数字などの変換は、**動的変換マーカー**の仕組みで処理しています。
+無限にある数値を辞書に登録することはできないため、数字は規則で変換します。
 
-#### 処理の流れ
+1. **Segmenter**: 数字列を検出し、1 トークンとして切り出します。`100えん` のように後ろにかなが続くときは、つなげた読みも候補にします。`ななかい` のような、かなで書いた数と助数詞も検出します
+2. **GraphBuilder**: 半角数字・全角数字・漢数字の候補をラティスに追加します。助数詞が続くときは `100円`、`１００円`、`百円` のように、それぞれと組み合わせます
 
-1. **Segmenter**: 正規表現 `^(?:0|[1-9][0-9]*)(\.[0-9]*)?` で数字列を検出し、1 トークンとして切り出す
-2. **GraphBuilder**: 数字トークンに対して、surface を `"(*(*(NUMBER-KANSUJI"` というマーカー文字列にした WordNode をラティスに追加する
-3. **GraphResolver**: 通常通りビタビ探索を行い、Candidate を生成（surface はマーカーのまま）
-4. **表示時**: `Candidate::surface_with_dynamic()` が呼ばれ、`int2kanji()` で漢数字に変換される
-
-#### 変換例
+漢数字への変換例:
 
 | 入力 | 漢数字変換 |
 |------|-----------|
@@ -98,61 +99,48 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
 | `365` | `三百六十五` |
 | `10000` | `一万` |
 
-#### 設計のポイント
+日付と時刻は、SKK 辞書の候補に次のマーカーを書いておくと、表示するときに現在の値へ置き換わります。標準の辞書には登録していないので、使う場合は自分の辞書に `きょう /(*(*(TODAY-SLASH/` のように追加してください。
 
-- **辞書に数字を登録しない**: 無限にある数値パターンを辞書でカバーするのは不可能なため、正規表現で検出して動的に変換する
-- **遅延評価**: マーカー文字列をラティスに入れておき、実際の変換は表示時に行う。これにより、ラティス構築・ビタビ探索のロジックを数字のために特殊化する必要がない
-- **拡張可能**: `"(*(*(..."` マーカーの仕組みは数字以外（日付・時刻など）にも利用されている
+| マーカー | 表示例 |
+|------|-----------|
+| `(*(*(TODAY-HYPHEN` | `2026-12-23` |
+| `(*(*(TODAY-SLASH` | `2026/12/23` |
+| `(*(*(TODAY-KANJI` | `2026年12月23日` |
+| `(*(*(NOW-KANJI` | `09時05分` |
 
 ### 辞書とモデルの構成
 
 ```
-                    ┌─────────────────┐
-                    │   入力（かな）   │
-                    └────────┬────────┘
-                             │
-              ┌──────────────┼──────────────┐
-              ▼              ▼              ▼
-     ┌────────────┐  ┌────────────┐  ┌────────────┐
-     │システム辞書│  │ユーザー辞書│  │ SKK 辞書   │
-     │(索引)      │  │(Cedarwood) │  │(複数読込)  │
-     └─────┬──────┘  └─────┬──────┘  └─────┬──────┘
-           └───────────┬───┘───────────────┘
-                       ▼
-              ┌────────────────┐
-              │  ラティス構築  │
-              └───────┬────────┘
-                      │
-           ┌──────────┼──────────┐
-           ▼          ▼          ▼
-    ┌───────────┐ ┌────────┐ ┌────────────────┐
-    │ unigram   │ │bigram  │ │ユーザー学習    │
-    │ .model    │ │.model  │ │(unigram/bigram)│
-    │(MARISA)   │ │(専用)  │ │(.v2.bin)       │
-    └─────┬─────┘ └───┬────┘ └───────┬────────┘
-          └────────┬───┘──────────────┘
-                   ▼
-          ┌─────────────────┐
-          │ ビタビ最適経路  │
-          └────────┬────────┘
-                   ▼
-          ┌─────────────────┐
-          │  変換結果出力   │
-          └─────────────────┘
+  入力（かな）
+      │
+      ▼
+  ラティス構築 ◀── システム辞書の索引（SKK-JISYO.akaza と、設定した SKK 辞書）
+      │        ◀── ユーザーの学習データ（複合語）
+      ▼
+  ビタビ探索   ◀── unigram.model / bigram.model / skip_bigram.model
+      │        ◀── ユーザーの学習データ（unigram / bigram / skip-bigram）
+      ▼
+  リランキング
+      │
+      ▼
+  変換結果
 ```
 
-**システム辞書** (`SKK-JISYO.akaza`): 日本語 Wikipedia・青空文庫から抽出した読み→漢字の対応表。SKK 辞書形式のテキストで、起動時に unigram のコストとまとめた索引を作り、`~/.cache/akaza/` にキャッシュします（[ADR 0007](docs/adr/0007-merge-dictionary-and-unigram.md)）。SKK-JISYO.L に含まれない語彙を補完する役割で、SKK-JISYO.L などと併用することを想定しています。
+**システム辞書** (`SKK-JISYO.akaza`): コーパスの語彙や UniDic、SudachiDict などから作った、読み→漢字の対応表。SKK 辞書形式のテキストです。起動時に、設定した SKK 辞書や unigram のコストとまとめた索引を作り、`~/.cache/akaza/` にキャッシュします（[ADR 0007](docs/adr/0007-merge-dictionary-and-unigram.md)）。SKK-JISYO.L に含まれない語彙を補完する役割で、SKK-JISYO.L などと併用することを想定しています。
 
 **言語モデル**:
 - `unigram.model`: 各単語の出現コスト。MARISA Trie に `(単語ID 24bit, スコア f32)` を格納。
 - `bigram.model`: 単語間の遷移コスト。前の単語ごとに後続の単語 ID とスコア (8bit) をまとめた専用形式で格納（[ADR 0005](docs/adr/0005-row-oriented-ngram-table.md)、[ADR 0008](docs/adr/0008-compact-ngram-blocks.md)）。スコアは `-log10(確率)` で表現。
-- 学習コーパスは日本語 Wikipedia と青空文庫を [Vibrato](https://github.com/daac-tools/vibrato) で形態素解析して構築。
+- `skip_bigram.model`: 1 語飛ばした単語ペアのコスト。形式は `bigram.model` と同じ。
+- 学習コーパスは日本語 Wikipedia・青空文庫・CC-100 Japanese を [Vibrato](https://github.com/daac-tools/vibrato) で形態素解析して構築。
 - 加法スムージング（α=0.00001）でゼロ頻度問題に対応。
 
 **ユーザー学習データ** (`~/.local/share/akaza/`):
-- `unigram.v2.bin` / `bigram.v2.bin` / `skip_bigram.v2.bin`: ユーザーが確定した変換結果の頻度統計（暗号化したバイナリ形式）
-- `SKK-JISYO.user`: ユーザー定義の読み→漢字辞書
-- 変換確定時に自動更新され、次回変換時にシステムモデルより優先されます
+- `unigram.v2.bin` / `bigram.v2.bin` / `skip_bigram.v2.bin`: ユーザーが確定した変換結果の頻度統計
+- `compound_dict.v2.bin`: 自動で学習した複合語
+
+どれも暗号化したバイナリ形式です（[ユーザーデータの保護](docs/src/internals/data-protection.md)）。変換を確定すると更新され、次の変換からシステムモデルより優先されます。
+自分で単語を登録する方法は[ユーザー辞書](#ユーザー辞書)を参照してください。
 
 ### モデル構築パイプライン
 
@@ -170,9 +158,9 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
 
 誤変換の原因に応じて、適切な調整方法があります。
 
-- **`corpus/*.txt`**（bigram スコア調整）: 同音異義語の文脈判別、分節解析の補強、誤候補の抑制。コーパスに書かれた単語はシステム辞書にも自動登録されます。
-- **`mecab-user-dict.csv`**（Vibrato トークン化の修正）: Vibrato が未知語として扱う単語や分割を誤る複合語を登録。訓練時のトークン化に影響し、IME の分節解析には間接的に影響します。
-- **`dict/SKK-JISYO.akaza`**（システム辞書の補完）: SKK-JISYO.L に含まれない新語・固有名詞・専門用語を追加。
+- **`default-model/training-corpus/*.txt`**（bigram スコア調整）: 同音異義語の文脈判別、分節解析の補強、誤候補の抑制。コーパスに書かれた単語はシステム辞書にも自動登録されます。
+- **`corpus-stats/mecab-user-dict.csv`**（Vibrato トークン化の修正）: Vibrato が未知語として扱う単語や分割を誤る複合語を登録。訓練時のトークン化に影響し、IME の分節解析には間接的に影響します。
+- **`default-model/dict/SKK-JISYO.akaza`**（システム辞書の補完）: SKK-JISYO.L に含まれない新語・固有名詞・専門用語を追加。
 
 詳細な調整ガイドは [default-model/README.md](default-model/README.md#調整方法) を参照してください。
 
@@ -180,15 +168,15 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
 
 #### bigram モデルの原理的な限界
 
-Akaza は単語 bigram モデルを採用しているため、**直前の 1 単語しか文脈として参照できない** という原理的な制約があります。
+隣接する単語の bigram だけでは、**直前の 1 単語しか文脈として参照できません**。Akaza は後述の skip-bigram で 2 単語前まで見ていますが、それより離れた文脈は使えません。
 
 **bigram で対応できる例**:
 - 「板が**厚い**」vs「お湯が**熱い**」 — 直前の名詞で同音異義語を区別可能
 
-**bigram では対応が困難な例**:
-- 「夏は**暑い**」vs「この板は**厚い**」 — 直前の助詞「は」が同じため区別不能。共起情報（離れた単語との関連性）が必要
+**隣接 bigram だけでは対応が困難な例**:
+- 「夏は**暑い**」vs「この板は**厚い**」 — 直前の助詞「は」が同じため区別不能（skip-bigram で補います）
 - 文末の意志形「だらだら**しよう**」→「使用」に誤変換 — 直前の語がさまざまで bigram では汎用的に抑制困難
-- 「猫を**飼う**」→「買う」に誤変換 — 直前の助詞「を」が同じため区別不能
+- 「猫を**飼う**」→「買う」に誤変換 — 直前の助詞「を」が同じため区別不能（skip-bigram を加えた今も誤変換します）
 
 #### BOS/EOS bigram
 
@@ -202,54 +190,32 @@ BOS（文頭）と EOS（文末）に `word_id` を付与し、bigram モデル�
 
 ビタビアルゴリズムを拡張した k-best Viterbi を実装しています。各ノードに対して上位 k 個の `(cost, prev_node, prev_rank)` エントリを保持し、EOS から逆方向にたどることで**分節の区切り方が異なるパス**を k 本列挙します。Tab キーでパスを切り替え可能です。
 
-現在の実装では、各ノードの上位 k エントリは `Vec` をソートして `truncate(k)` する方式です。
-
 #### 学習データの制約
 
-OSS として持続可能な開発を行うため、学習データは Wikipedia と青空文庫に限定しています。無料で利用可能な GitHub Actions のリソースで処理できる分量に収めているため、大規模な商用かな漢字変換エンジンと比べるとデータ量に限りがあります。口語表現やビジネス表現のカバーが薄いという弱点があります。
+誰でもモデルを作り直せるように、学習データは公開されているコーパス（Wikipedia、青空文庫、CC-100 Japanese）に限定しています。大規模な商用かな漢字変換エンジンと比べるとデータ量に限りがあり、口語表現やビジネス表現のカバーが薄いという弱点があります。
 
 ### 今後の改善案
 
-以下は、上記の制約を踏まえて検討している改善案です。優先順位や進め方は[将来計画](https://akaza-im.github.io/akaza/roadmap.html)にまとめています。
+次のような改善を検討しています。優先順位や進め方は[将来計画](https://akaza-im.github.io/akaza/roadmap.html)にまとめています。
 
-#### Trigram 以上の高次 n-gram モデル
-
-現在の bigram（2単語間）から trigram（3単語間）に拡張することで、より広い文脈を考慮した変換が可能になる。
-
-- **期待される効果**: 「AはB」のように助詞を挟むパターンで、2 単語前の名詞を参照できる。
-- **課題**: モデルサイズの増大。bigram でも MARISA Trie で圧縮しているが、trigram ではエントリ数が大幅に増加する。スパースデータ問題も深刻化する。
-
-#### ニューラル言語モデルの導入
-
-Transformer ベースの軽量モデルを用いたリスコアリングにより、統計モデルでは捉えきれない長距離の文脈依存性を扱う。
-
-- **期待される効果**: 文全体の意味を考慮した変換が可能になり、bigram の原理的限界を根本的に解消できる。
-- **課題**: 推論速度（IME はリアルタイム応答が必要）。モデルサイズ（オンデバイスで動作する必要がある）。n-best のリスコアリングに限定すれば負荷を抑えられる可能性がある。
-
-#### 文節区切りの最適化
-
-「一日中」（いちにちじゅう）が「一日+十」に分節されるなど、分節解析が正しい複合語を分割してしまうケースへの対応。
-
-#### 予測変換（サジェスト）
-
-入力途中での変換候補の提示。入力効率の向上が期待できる。
-
-#### 学習コーパスの拡充
-
-LLM（ChatGPT、Claude 等）による日本語文の生成を活用し、口語表現・ビジネス表現・季節の挨拶など Wikipedia に出にくい表現のカバーを強化する。LLM 生成文は著作権の問題がなく Public Domain として扱える。
+- **前の文脈の利用**: 直前に確定した内容を変換に使い、続けて入力するときの同音異義語の誤りを減らす
+- **候補の選び直し**: 文節ごとの候補まで含めて選び直し、変換精度を上げる。trigram 以上の n-gram やニューラル言語モデルは、その手段として検討する
+- **文節区切りの改善**: 正しい複合語が分割されてしまうケースを減らす
+- **予測変換**: 今のサジェストは、入力した読み全体の変換候補を出す。学習した語句の続きも出せるようにする
+- **学習コーパスの拡充**: LLM による日本語文の生成も活用し、口語表現やビジネス表現など、Wikipedia に出にくい表現を補う
 
 ## 用語集（Glossary）
 
 | 用語 | 説明 |
 |------|------|
 | **PreComposition** | 未入力状態。preedit が空で、IME がキー入力を待っている状態 |
-| **Composition** | preedit にローマ字/ひらがなが入力されているが、まだ変換（Space）を押していない状態。サジェスト有効時は候補ポップアップが表示されることがある |
+| **Composition** | preedit にローマ字/ひらがなが入力されているが、まだ変換（Space）を押していない状態。サジェストの候補ポップアップが表示されることがある |
 | **Conversion** | Space を押して変換候補が確定候補として表示されている状態。文節の選択や候補の切り替えが可能 |
 | **preedit** | 入力中の未確定文字列。アプリケーションのカーソル位置にインラインで表示される |
 | **lookup table** | 変換候補のポップアップウィンドウ。IBus が提供する候補一覧 UI |
 | **clause（文節）** | 変換結果を構成する単位。例: 「今日は/いい/天気です」の各区切り |
 | **k-best** | ビタビアルゴリズムで上位 k 個の分節パターンを列挙する手法。Tab キーで切り替え可能 |
-| **サジェスト** | Composition 中にひらがな2文字以上入力された時点で、変換候補をポップアップ表示する機能。preedit はひらがなのまま |
+| **サジェスト** | Composition 中にひらがな2文字以上入力された時点で、変換候補をポップアップ表示する機能。ライブ変換が無効のときに働く。preedit はひらがなのまま |
 | **ライブ変換** | Composition 中にリアルタイムで変換結果を preedit に反映する機能。サジェストとは異なり preedit 自体が漢字に変わる |
 | **auxiliary text** | lookup table と併せて表示される補助テキスト。選択中の文節の読みなどを表示 |
 | **commit（確定）** | 変換結果をアプリケーションに送信し、入力を完了すること |
@@ -258,25 +224,19 @@ LLM（ChatGPT、Claude 等）による日本語文の生成を活用し、口語
 
 ### Runtime dependencies
 
-* ibus 1.5+
-* marisa-trie (libmarisa)
-* GTK 4.0+ (設定ツール用)
+* IBus 1.5+
+* GTK 4 (設定ツール用)
+* SKK-JISYO.L (推奨。Ubuntu/Debian では `skkdic` パッケージ)
 
 ### Build time dependencies
 
-* Rust 1.100.1+ (stable toolchain)
-* Cargo
+* Rust（バージョンは [rust-toolchain.toml](rust-toolchain.toml) で指定。rustup が自動で用意します）
+* C コンパイラ (gcc または clang)
+* make
+* curl (モデルのダウンロード用)
 * pkg-config
-* clang
 * libibus-1.0-dev
-* libmarisa-dev
 * libgtk-4-dev
-* libgirepository1.0-dev
-
-### Supported environment
-
-* **OS**: Linux 6.0 以上
-* **IBus**: 1.5 以上
 
 ## Install 方法
 
@@ -311,15 +271,16 @@ Ubuntu/Debian の場合:
 
 ```bash
 sudo apt-get update
-sudo apt-get install ibus libgirepository1.0-dev libmarisa-dev clang libibus-1.0-dev libgtk-4-dev pkg-config
+sudo apt-get install build-essential curl git ibus libibus-1.0-dev libgtk-4-dev pkg-config skkdic
 ```
 
 #### 2. Rust のインストール
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-rustup install stable
 ```
+
+ビルドに使うバージョンは、最初のビルドのときに自動でインストールされます。
 
 #### 3. ibus-akaza のビルドとインストール
 
@@ -330,7 +291,7 @@ make
 sudo make install
 ```
 
-`make install` により、モデルファイル（[`default-model/`](default-model/)）のダウンロードとインストールも自動で行われます。
+`make install` により、ビルド済みの言語モデルのダウンロードとインストールも自動で行われます。
 
 #### 4. IBus の再起動と有効化
 
@@ -350,14 +311,19 @@ ibus engine akaza
 インストール後、以下のコマンドで GUI 設定ツールを起動できます：
 
 ```bash
-# 一般設定（キーマップ、辞書、モデルなど）
 akaza-conf
-
-# ユーザー辞書の編集
-akaza-dict
 ```
 
-GUI ツールを使用すると、キーマップの選択、SKK 辞書の追加、モデルの切り替えなどが簡単に行えます。
+IBus のメニューの「設定」からも起動できます。
+ローマ字テーブル（標準、ATOK、AZIK、かな入力、TUT-code）、句読点・記号・空白の種類、ライブ変換、キーマップ、言語モデルの選択と、SKK 辞書の追加ができます。
+
+#### ユーザー辞書
+
+1. `akaza-conf` の「辞書」タブにある「ユーザー辞書の追加」で、名前を付けて辞書を作り、「OK」で保存します
+2. IBus のメニューの「ユーザー辞書」から作った辞書を選ぶと、`akaza-dict` が開き、単語を編集できます
+3. 「保存」を押したあと、`ibus restart` を実行すると変換に反映されます
+
+辞書は `~/.local/share/akaza/userdict/` に SKK 形式で保存されます。`akaza-dict <辞書のパス>` で直接開くこともできます。
 
 ### 手動設定（上級者向け）
 
@@ -365,24 +331,25 @@ GUI ツールを使用すると、キーマップの選択、SKK 辞書の追加
 
 #### Keymap の設定
 
-Akaza は典型的には以下の順番で探します。
+`config.yml` の `keymap` には、JSON ファイルのパスを書きます。省略したときは、`default.json` を以下の順番で探します。
 
-1. `~/.local/share/akaza/keymap/{KEYMAP_NAME}.json`
-2. `/usr/local/share/akaza/keymap/{KEYMAP_NAME}.json`
-3. `/usr/share/akaza/keymap/{KEYMAP_NAME}.json`
+1. `~/.local/share/akaza/keymap/default.json`
+2. `/usr/local/share/akaza/keymap/default.json`
+3. `/usr/share/akaza/keymap/default.json`
 
 このパスは、[XDG ユーザーディレクトリ](https://wiki.archlinux.jp/index.php/XDG_%E3%83%A6%E3%83%BC%E3%82%B6%E3%83%BC%E3%83%87%E3%82%A3%E3%83%AC%E3%82%AF%E3%83%88%E3%83%AA)
 の仕様に基づいています。
+`akaza-conf` の選択肢にも、これらのディレクトリにあるファイルが並びます。
 Akaza は Keymap を `XDG_DATA_HOME` と `XDG_DATA_DIRS` から探します。
-`XDG_DATA_HOME` は設定していなければ `~/.local/share/` です。`XDG_DATA_DIRS` は設定していなければ `/usr/local/share:/usr/share/` です。
+`XDG_DATA_HOME` は設定していなければ `~/.local/share/` です。`XDG_DATA_DIRS` は設定していなければ `/usr/local/share/:/usr/share/` です。
 
 #### RomKan の設定
 
-ローマ字かなマップも同様のパスから探します。
+ローマ字かなマップも同様です。`romkan` にパスを書き、省略したときは `default.json` を以下の順番で探します。
 
-1. `~/.local/share/akaza/romkan/{ROMKAN_NAME}.json`
-2. `/usr/local/share/akaza/romkan/{ROMKAN_NAME}.json`
-3. `/usr/share/akaza/romkan/{ROMKAN_NAME}.json`
+1. `~/.local/share/akaza/romkan/default.json`
+2. `/usr/local/share/akaza/romkan/default.json`
+3. `/usr/share/akaza/romkan/default.json`
 
 設定変更は `akaza-conf` の GUI で行うことを推奨します。
 
@@ -392,15 +359,10 @@ Model は複数のファイルからなります：
 
 - `unigram.model`
 - `bigram.model`
+- `skip_bigram.model`（なくても動作します）
 - `SKK-JISYO.akaza`
 
-以下のパスから読み込まれます：
-
-- `~/.local/share/akaza/model/{MODEL_NAME}/unigram.model`
-- `~/.local/share/akaza/model/{MODEL_NAME}/bigram.model`
-- `~/.local/share/akaza/model/{MODEL_NAME}/SKK-JISYO.akaza`
-
-keymap, romkan と同様に、`XDG_DATA_DIRS` からも読むことができます。
+`engine.model` に、これらを置いたディレクトリのパスを書きます。省略したときは `~/.local/share/akaza/model/default/` を探し、なければ keymap, romkan と同様に `XDG_DATA_DIRS` から探します。
 
 ## FAQ
 
@@ -408,7 +370,7 @@ keymap, romkan と同様に、`XDG_DATA_DIRS` からも読むことができま�
 
 流行り言葉が入力できない場合、[jawiki-kana-kanji-dict](https://github.com/tokuhirom/jawiki-kana-kanji-dict) の利用を検討してください。
 Wikipedia から自動的に抽出されたデータを元に SKK 辞書を作成しています。
-Github Actions で自動的に実行されているため、常に新鮮です。
+GitHub Actions で自動的に実行されているため、常に新鮮です。
 
 一方で、自動抽出しているために変なワードも入っています。変なワードが登録されていることに気づいたら、github issues で報告してください。
 
@@ -418,10 +380,24 @@ Github Actions で自動的に実行されているため、常に新鮮です�
 
 **GUI での設定（推奨）**:
 1. `akaza-conf` を起動
-2. 「辞書」タブから SKK 辞書ファイルを追加
+2. 「辞書」タブの「システム辞書の追加」で SKK 辞書ファイルを追加
 
 **手動での設定**:
-`~/.config/akaza/config.yml` の `skk_dicts` セクションに辞書パスを追加してください。
+`~/.config/akaza/config.yml` の `engine` の `dicts` に辞書を追加してください。`encoding` は `EucJp` か `Utf8` です。
+
+```yaml
+engine:
+  dicts:
+    - path: /usr/share/skk/SKK-JISYO.L
+      encoding: EucJp
+      dict_type: SKK
+      usage: Normal
+    - path: /path/to/SKK-JISYO.jinmei
+      encoding: EucJp
+      dict_type: SKK
+      usage: Normal
+```
+
 
 利用可能な SKK 辞書: https://skk-dev.github.io/dict/
 
@@ -437,6 +413,13 @@ Github Actions で自動的に実行されているため、常に新鮮です�
 | **akaza-dict** | GUI 辞書編集ツール (GTK4) |
 | **akaza-data** | 開発者向けツール（変換テスト、言語モデル生成、精度評価など） |
 | **ibus-sys** | IBus の Rust バインディング |
+
+言語モデルに関するファイルは次のディレクトリにあります：
+
+| ディレクトリ | 説明 |
+|----------|------|
+| [**default-model**](default-model/) | デフォルト言語モデルとシステム辞書の生成 |
+| [**corpus-stats**](corpus-stats/) | コーパスからの n-gram 統計の生成 |
 
 ### akaza-data の使い方
 
