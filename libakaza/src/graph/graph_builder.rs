@@ -129,16 +129,28 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 // ひらがな候補をリストアップする
                 let katakana = to_katakana(segmented_yomi);
                 let half_katakana = to_halfwidth(&katakana);
-                for surface in [segmented_yomi, katakana.as_str(), half_katakana.as_str()] {
-                    if seen.contains(surface) {
+                for (i, surface) in [segmented_yomi, katakana.as_str(), half_katakana.as_str()]
+                    .into_iter()
+                    .enumerate()
+                {
+                    // 記号などはカタカナにしても変わらないので、同じ候補を重ねない。
+                    if seen.contains(surface) || (i > 0 && surface == segmented_yomi) {
                         continue;
                     }
+                    // かぎ括弧は、入力した記号そのものの頻度を言語モデルから引く。
+                    // SKK-JISYO.L の「「」の項には『』などの別の括弧しかなく、
+                    // 未知語扱いのままだと必ずそちらに負けてしまう。
+                    let word_id_and_score = if is_corner_bracket(surface) {
+                        find_word(&*self.system_unigram_lm, surface, segmented_yomi)
+                    } else {
+                        None
+                    };
                     // ひらがなそのものと、カタカナ表現もエントリーとして登録しておく。
                     let node = WordNode::new(
                         (end_pos - segmented_yomi.len()) as i32,
                         surface,
                         segmented_yomi,
-                        None,
+                        word_id_and_score,
                         true,
                     );
                     vec.push(node);
@@ -280,6 +292,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
     }
 }
 
+/// 日本語入力中にそのまま打てるかぎ括弧かどうか。
+fn is_corner_bracket(surface: &str) -> bool {
+    matches!(surface, "「" | "」" | "『" | "』")
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -331,6 +348,47 @@ mod tests {
     }
 
     // ひらがな、カタカナのエントリーが自動的に入るようにする。
+    /// 辞書に別の括弧しかなくても、入力した括弧の頻度を言語モデルから引く
+    #[test]
+    fn test_corner_bracket_uses_lm_score() -> anyhow::Result<()> {
+        let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
+        unigram_builder
+            .set_unique_words(20)
+            .set_total_words(19)
+            .add("「/「", 2.1);
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(HashMap::from([(
+                "「".to_string(),
+                vec!["『".to_string()],
+            )])),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(UserData::default())),
+            Rc::new(unigram_builder.build()?),
+            Rc::new(
+                MarisaSystemBigramLMBuilder::default()
+                    .set_default_edge_cost(20_f32)
+                    .build()?,
+            ),
+        );
+        let got = graph_builder.construct(
+            "「",
+            &SegmentationResult::new(BTreeMap::from([(3, vec!["「".to_string()])])),
+        );
+        let nodes = got.node_list(3).unwrap();
+        let score = |surface: &str| {
+            nodes
+                .iter()
+                .find(|n| n.surface == surface)
+                .unwrap()
+                .word_id_and_score
+                .map(|(_, score)| score)
+        };
+        assert_eq!(score("「"), Some(2.1));
+        assert_eq!(score("『"), None);
+        assert_eq!(nodes.iter().filter(|n| n.surface == "「").count(), 1);
+        Ok(())
+    }
+
     #[test]
     fn test_default_terms() -> anyhow::Result<()> {
         let graph_builder = GraphBuilder::new(
