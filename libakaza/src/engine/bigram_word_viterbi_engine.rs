@@ -384,7 +384,6 @@ mod tests {
 
         let mut bigram_builder = MarisaSystemBigramLMBuilder::default();
         bigram_builder.set_default_edge_cost(5.0);
-        bigram_builder.add(id("の/の"), id("記者/きしゃ"), 3.0);
         bigram_builder.add(id("の/の"), id("汽車/きしゃ"), 1.0);
         let skip_bigram = SkipBigram {
             pair: (id("新聞/しんぶん"), id("記者/きしゃ")),

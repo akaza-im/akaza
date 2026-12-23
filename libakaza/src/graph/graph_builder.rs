@@ -86,6 +86,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             let word_id_and_score = find_word(&*self.system_unigram_lm, &word.surface, &word.yomi);
             WordNode::new(0, &word.surface, &word.yomi, word_id_and_score, false)
         };
+        let mut bos_for_context = None;
         let start = match context.last() {
             Some(word) => {
                 let mut node = context_node(word);
@@ -93,6 +94,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     // 言語モデルにない単語からは何もわからないので、文頭と同じ扱いにする
                     node.word_id_and_score = bos.word_id_and_score;
                 }
+                bos_for_context = Some(bos);
                 node
             }
             None => bos,
@@ -304,6 +306,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             system_bigram_lm: self.system_bigram_lm.clone(),
             unknown_bigram_cost: self.unknown_bigram_cost,
             node_before_start: context.second_last().map(context_node),
+            bos_for_context,
         }
     }
 }

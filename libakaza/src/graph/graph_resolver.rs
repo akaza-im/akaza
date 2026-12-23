@@ -15,6 +15,14 @@ use crate::graph::word_node::WordNode;
 use crate::lm::base::{SystemBigramLM, SystemSkipBigramLM, SystemUnigramLM};
 use crate::user_side_data::user_data::{PairWords, UserData};
 
+/// 先頭の単語の bigram コストのうち、直前に確定した単語からのコストが占める割合。
+/// 残りは文頭 (BOS) からのコストを使う。
+///
+/// 1.0 にすると、「に関して」のように 1 語として学習されている表現の途中で確定したときや、
+/// 頻度の低い組み合わせで、文頭なら正しかった変換まで変わりやすい。
+/// 値は、文節ごとに確定した場合の変換結果で決めた (`docs/adr/0012-use-previous-commit-as-context.md`)。
+const CONTEXT_WEIGHT: f32 = 0.5;
+
 /// k-best の1パス分の結果。分節パターンと真のパスコスト（BOSからEOSまでの累積コスト）を保持する。
 #[derive(Debug)]
 pub struct KBestPath {
@@ -232,6 +240,11 @@ impl GraphResolver {
             .as_ref()
             .map(|node| (node, node_info(node)));
 
+        let bos_for_context = lattice
+            .bos_for_context
+            .as_ref()
+            .map(|node| (node, user_data.pair_words(node)));
+
         let mut num_nodes = 0;
         let mut positions: Positions = (0..yomi.len() + 2)
             .map(|end_pos| {
@@ -286,6 +299,18 @@ impl GraphResolver {
                         .bigram_cost(prev.infos[prev_index].user_words, node_info.user_words);
                     let (edge_cost, is_known_bigram) =
                         lattice.get_edge_cost_detail(prev_node, node, user_cost);
+                    let (edge_cost, is_known_bigram) = match bos_for_context {
+                        Some((bos, bos_words)) if node.start_pos == 0 => {
+                            let user_cost = user_data.bigram_cost(bos_words, node_info.user_words);
+                            let (bos_cost, is_known_from_bos) =
+                                lattice.get_edge_cost_detail(bos, node, user_cost);
+                            (
+                                CONTEXT_WEIGHT * edge_cost + (1.0 - CONTEXT_WEIGHT) * bos_cost,
+                                is_known_bigram || is_known_from_bos,
+                            )
+                        }
+                        _ => (edge_cost, is_known_bigram),
+                    };
                     let (known_add, unknown_add, unknown_count_add) = if is_known_bigram {
                         (edge_cost, 0.0, 0)
                     } else {
