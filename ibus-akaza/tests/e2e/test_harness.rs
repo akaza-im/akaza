@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use libakaza::lm::base::SystemUnigramLM;
 use libakaza::lm::system_bigram::MarisaSystemBigramLMBuilder;
 use libakaza::lm::system_unigram_lm::MarisaSystemUnigramLMBuilder;
 use tempfile::TempDir;
@@ -30,8 +31,12 @@ const WORDS: &[(&str, &[(&str, f32)])] = &[
     ("は", &[("は", 0.5)]),
     ("なかの", &[("中野", 1.0)]),
     ("です", &[("です", 0.5)]),
-    ("きしゃ", &[("記者", 1.0), ("汽車", 2.0)]),
+    ("きしゃ", &[("記者", 1.0), ("汽車", 1.2)]),
 ];
+
+/// テスト用の bigram: (前の単語, 次の単語, コスト)。ここにない組は [`DEFAULT_EDGE_COST`] になる
+const BIGRAMS: &[(&str, &str, f32)] = &[("の/の", "汽車/きしゃ", 0.1)];
+const DEFAULT_EDGE_COST: f32 = 1.0;
 
 /// 専用の ibus-daemon と、そこにつないだクライアント
 ///
@@ -60,27 +65,44 @@ impl IBusTestHarness {
         Self::start_with(|_| Ok(()))
     }
 
+    /// `config` を config.yml に書いてから起動する
+    pub fn start_with_config(config: &str) -> Self {
+        Self::start_inner(Some(config), |_| Ok(()))
+    }
+
     /// `prepare` でユーザーのデータディレクトリ (`~/.local/share/akaza` にあたる) に
     /// ファイルを置いてから起動する
     pub fn start_with(prepare: impl FnOnce(&Path) -> Result<()>) -> Self {
+        Self::start_inner(None, prepare)
+    }
+
+    fn start_inner(config: Option<&str>, prepare: impl FnOnce(&Path) -> Result<()>) -> Self {
         let mut harness = IBusTestHarness {
             client: None,
             daemons: Vec::new(),
             dir: tempfile::tempdir().unwrap(),
         };
-        if let Err(err) = harness.setup(prepare) {
+        if let Err(err) = harness.setup(config, prepare) {
             panic!("Cannot set up IBus: {err:?}");
         }
         harness
     }
 
-    fn setup(&mut self, prepare: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    fn setup(
+        &mut self,
+        config: Option<&str>,
+        prepare: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<()> {
         let dir = self.dir.path().to_path_buf();
         install_data(&self.data_dir())?;
         prepare(&self.data_dir())?;
         install_component(&dir.join("component"))?;
         for name in ["config", "cache", "runtime", "empty"] {
             fs::create_dir(dir.join(name))?;
+        }
+        if let Some(config) = config {
+            fs::create_dir(dir.join("config/akaza"))?;
+            fs::write(dir.join("config/akaza/config.yml"), config)?;
         }
 
         let session_bus = format!("unix:path={}", dir.join("session-bus").display());
@@ -138,7 +160,7 @@ impl IBusTestHarness {
         self.dir.path().join("data/akaza")
     }
 
-    fn client(&self) -> &IBusClient {
+    pub fn client(&self) -> &IBusClient {
         self.client.as_ref().unwrap()
     }
 
@@ -239,9 +261,14 @@ fn install_data(akaza_dir: &Path) -> Result<()> {
     fs::write(path("SKK-JISYO.akaza"), dict)?;
     unigram.set_total_words(1000).set_unique_words(100);
     unigram.save(&path("unigram.model"))?;
-    MarisaSystemBigramLMBuilder::default()
-        .set_default_edge_cost(1.0)
-        .save(&path("bigram.model"))?;
+
+    let ids = unigram.build()?.as_hash_map();
+    let mut bigram = MarisaSystemBigramLMBuilder::default();
+    bigram.set_default_edge_cost(DEFAULT_EDGE_COST);
+    for (word1, word2, cost) in BIGRAMS {
+        bigram.add(ids[*word1].0, ids[*word2].0, *cost);
+    }
+    bigram.save(&path("bigram.model"))?;
     Ok(())
 }
 

@@ -72,8 +72,14 @@ impl AkazaContext {
         });
     }
 
+    /// 直前に確定した語を忘れ、次の変換を文頭から始まるものとして扱う。
+    pub fn clear_left_context(&mut self) {
+        self.session.clear_left_context();
+    }
+
     pub fn do_focus_in(&mut self, engine: *mut IBusEngine) {
         trace!("do_focus_in");
+        self.clear_left_context();
         self.prop_controller.do_focus_in(engine);
     }
 
