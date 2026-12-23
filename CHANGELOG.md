@@ -1,5 +1,23 @@
 # Changelog
 
+## [v2026.1223.0](https://github.com/akaza-im/akaza/compare/v2026.1222.1...v2026.1223.0) - 2026-12-23
+
+- README を現在の実装に合わせ、「開発途中」の注意書きを外す by @tokuhirom in https://github.com/akaza-im/akaza/pull/620
+- SKK-JISYO.user に登録した単語が変換に出ない問題を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/622
+- ひらがなのまま確定したとき、選んでいない候補を学習しない by @tokuhirom in https://github.com/akaza-im/akaza/pull/624
+- 直前に確定した語を変換の文脈に使う（既定はオフ） by @tokuhirom in https://github.com/akaza-im/akaza/pull/623
+- 入力した「」が『』に変換される問題を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/627
+- 入力状態の管理を IBus に依存しない crate に切り出す by @tokuhirom in https://github.com/akaza-im/akaza/pull/625
+- サジェスト中の F7 と、末尾の n の表示を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/628
+- fcitx5 のアドオンを追加する by @tokuhirom in https://github.com/akaza-im/akaza/pull/626
+- fcitx5-akaza の .deb を作る by @tokuhirom in https://github.com/akaza-im/akaza/pull/630
+- docs: Jasmine との精度差の調査と選び直しの試作の結果を残す by @tokuhirom in https://github.com/akaza-im/akaza/pull/631
+- fcitx5 にメニューを付け、.deb を作る by @tokuhirom in https://github.com/akaza-im/akaza/pull/629
+- docs: 2-gram の計算式と learn-corpus の補正を見直した結果を残す by @tokuhirom in https://github.com/akaza-im/akaza/pull/632
+- feat: 2-gram のコストを条件付き確率にする by @tokuhirom in https://github.com/akaza-im/akaza/pull/633
+- 直前に確定した語を既定で変換に使う by @tokuhirom in https://github.com/akaza-im/akaza/pull/634
+- fcitx5 版 Akaza の動作確認手順を追加 by @tokuhirom in https://github.com/akaza-im/akaza/pull/635
+
 ## [v2026.1222.1](https://github.com/akaza-im/akaza/compare/v2026.1222.0...v2026.1222.1) - 2026-12-22
 
 - 更新後に ibus-akaza が起動できなくなる問題を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/615
