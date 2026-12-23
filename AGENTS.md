@@ -352,9 +352,9 @@ accept.tsv に入れてはいけないもの:
 
 ### デフォルトモデルの Release
 
-アプリの `v*` タグ push 時に GitHub Actions (`.github/workflows/model.yml`) がモデルビルド+評価を実行し、`akaza-default-model.tar.gz` と .deb 2 つ（`ibus-akaza`、`akaza-default-model`）を同じ GitHub Release に添付する。
+アプリの `v*` タグ push 時に GitHub Actions (`.github/workflows/model.yml`) がモデルビルド+評価を実行し、`akaza-default-model.tar.gz` と .deb 4 つ（`ibus-akaza`、`fcitx5-akaza`、`akaza-common`、`akaza-default-model`）を同じ GitHub Release に添付する。
 
-.deb は `debian/` と `scripts/build-deb.sh` で作り、`scripts/test-deb.sh` で Ubuntu のコンテナにインストールし、ibus 経由の変換まで確かめる。`/usr` にインストールするファイルを増やしたら、`Makefile` だけでなく `debian/ibus-akaza.install` にも足すこと。設計は `docs/adr/0009-deb-packages.md` を参照。
+.deb は `debian/` と `scripts/build-deb.sh` で作り、`scripts/test-deb.sh` で Ubuntu のコンテナにインストールし、ibus と fcitx5 それぞれを経由した変換まで確かめる。`/usr` にインストールするファイルを増やしたら、`Makefile` だけでなく `debian/*.install` にも足すこと（`fcitx5-akaza` の分は `fcitx5-akaza/CMakeLists.txt` の install で決まる）。設計は `docs/adr/0009-deb-packages.md` と `docs/adr/0015-split-common-deb.md` を参照。
 
 ---
 

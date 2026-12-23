@@ -1,5 +1,5 @@
 #!/bin/bash
-# .deb (ibus-akaza と akaza-default-model) を作り、dist/ に置く。
+# .deb (パッケージの一覧は debian/control) を作り、dist/ に置く。
 #
 #   scripts/build-deb.sh MODEL_DIR [VERSION]
 #
@@ -42,6 +42,6 @@ dpkg-buildpackage -b --no-sign
 # dpkg-buildpackage は親ディレクトリに出力する
 mkdir -p dist
 rm -f dist/*.deb
-mv ../ibus-akaza_"$VERSION"_*.deb ../akaza-default-model_"$VERSION"_all.deb dist/
+mv ../{ibus-akaza,fcitx5-akaza,akaza-common}_"$VERSION"_*.deb ../akaza-default-model_"$VERSION"_all.deb dist/
 rm -f ../akaza_"$VERSION"_*.buildinfo ../akaza_"$VERSION"_*.changes
 ls -l dist

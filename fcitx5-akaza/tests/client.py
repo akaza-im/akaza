@@ -6,6 +6,7 @@ PREFIX は `cmake --install` した先。辞書やモデルの場所は環境変
 D-Bus セッションの中で実行すること。
 """
 
+import contextlib
 import glob
 import os
 import subprocess
@@ -58,7 +59,9 @@ def wait_until(condition, timeout, message):
     while not condition():
         if time.monotonic() >= deadline:
             raise AssertionError(message() if callable(message) else message)
-        GLib.MainContext.default().iteration(False)
+        # 届いている通知は、溜まらないようにすべて処理する
+        while GLib.MainContext.default().iteration(False):
+            pass
         time.sleep(0.005)
 
 
@@ -275,6 +278,38 @@ def check_reload_config(client):
 CHECKS = [value for name, value in list(globals().items()) if name.startswith("check_")]
 
 
+@contextlib.contextmanager
+def run_fcitx5(bus, env):
+    """akaza を既定の入力メソッドにして fcitx5 を起動し、操作用のオブジェクトを渡す"""
+    config = os.path.join(env["XDG_CONFIG_HOME"], "fcitx5")
+    os.makedirs(config)
+    with open(os.path.join(config, "profile"), "w") as f:
+        f.write(PROFILE)
+    disabled = "wayland,waylandim,xcb,xim,classicui,notificationitem,ibusfrontend"
+    daemon = subprocess.Popen(["fcitx5", f"--disable={disabled}"], env=env)
+    try:
+        wait_until(
+            lambda: bus.name_has_owner("org.fcitx.Fcitx5"),
+            STARTUP_TIMEOUT,
+            "fcitx5 が起動しません",
+        )
+        yield dbus.Interface(
+            bus.get_object("org.fcitx.Fcitx5", "/controller"), "org.fcitx.Fcitx.Controller1"
+        )
+    finally:
+        daemon.terminate()
+        code = daemon.wait(10)
+    assert code == 0, f"fcitx5 が異常終了しました: {code}"
+
+
+def wait_until_ready(client):
+    # 初回は辞書キャッシュを作るので、その間のキーはアプリケーションに渡る
+    if not client.send("Henkan"):
+        client.expect(aux="Akaza: 辞書を準備中…")
+    wait_until(lambda: client.send("Henkan"), STARTUP_TIMEOUT, "akaza の準備ができません")
+    client.expect(aux="")
+
+
 def main():
     prefix = sys.argv[1]
     [addon] = glob.glob(f"{prefix}/lib*/**/fcitx5/akaza.so", recursive=True)
@@ -287,32 +322,14 @@ def main():
         XDG_DATA_DIRS=f"{prefix}/share:/usr/share",
         PATH=f"{install_fake_tools()}:{os.environ['PATH']}",
     )
-    config = os.path.join(os.environ["XDG_CONFIG_HOME"], "fcitx5")
-    os.makedirs(config)
-    with open(os.path.join(config, "profile"), "w") as f:
-        f.write(PROFILE)
 
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     panel = Panel(bus)
-    disabled = "wayland,waylandim,xcb,xim,classicui,notificationitem,ibusfrontend"
-    daemon = subprocess.Popen(["fcitx5", f"--disable={disabled}"], env=env)
-    try:
-        wait_until(
-            lambda: bus.name_has_owner("org.fcitx.Fcitx5"),
-            STARTUP_TIMEOUT,
-            "fcitx5 が起動しません",
-        )
-        controller = dbus.Interface(
-            bus.get_object("org.fcitx.Fcitx5", "/controller"), "org.fcitx.Fcitx.Controller1"
-        )
+    with run_fcitx5(bus, env) as controller:
         client = Client(bus)
         controller.SetCurrentIM("akaza")
-        # 初回は辞書キャッシュを作るので、その間のキーはアプリケーションに渡る
-        if not client.send("Henkan"):
-            client.expect(aux="Akaza: 辞書を準備中…")
-        wait_until(lambda: client.send("Henkan"), STARTUP_TIMEOUT, "akaza の準備ができません")
-        client.expect(aux="")
+        wait_until_ready(client)
         client.ic.FocusOut()
 
         for check in CHECKS:
@@ -324,10 +341,7 @@ def main():
             if check is not check_closed_while_typing:
                 client.ic.DestroyIC()
             print(f"{check.__name__}: OK", flush=True)
-    finally:
-        daemon.terminate()
-        code = daemon.wait(10)
-    assert code == 0, f"fcitx5 が異常終了しました: {code}"
 
 
-main()
+if __name__ == "__main__":
+    main()

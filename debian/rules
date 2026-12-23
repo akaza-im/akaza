@@ -4,6 +4,9 @@
 # デバッグ情報は大きいので、-dbgsym パッケージは作らない
 export DEB_BUILD_OPTIONS += noautodbgsym
 
+# /usr/lib/x86_64-linux-gnu のような場所に入れるため
+DEB_HOST_MULTIARCH ?= $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
+
 MODEL_DIR = debian/akaza-default-model/usr/share/akaza/model/default
 
 %:
@@ -18,8 +21,12 @@ override_dh_auto_test:
 override_dh_auto_build:
 	cargo build --release -p ibus-akaza -p akaza-conf -p akaza-dict -p akaza-data
 	$(MAKE) -B -C ibus-akaza akaza.xml PREFIX=/usr
+	cmake -S fcitx5-akaza -B target/fcitx5-deb \
+		-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib/$(DEB_HOST_MULTIARCH)
+	cmake --build target/fcitx5-deb
 
 override_dh_auto_install:
+	DESTDIR=$(CURDIR)/debian/fcitx5-akaza cmake --install target/fcitx5-deb
 	test -n "$(AKAZA_MODEL_DIR)"
 	install -d $(MODEL_DIR)
 	install -m 0644 $(AKAZA_MODEL_DIR)/* $(MODEL_DIR)/
