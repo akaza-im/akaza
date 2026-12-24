@@ -26,8 +26,16 @@ jobs:
       - name: Install mdBook
         run: |
           mkdir -p "$HOME/.local/bin"
-          curl -sSL https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz | tar xz -C "$HOME/.local/bin"
-          curl -sSL https://github.com/badboy/mdbook-mermaid/releases/download/v0.17.1/mdbook-mermaid-v0.17.1-x86_64-unknown-linux-gnu.tar.gz | tar xz -C "$HOME/.local/bin"
+          # 版を変えるときは SHA256 も一緒に変える
+          install_tool() {
+            curl -sSfL -o "$RUNNER_TEMP/tool.tar.gz" "$1"
+            echo "$2  $RUNNER_TEMP/tool.tar.gz" | sha256sum -c -
+            tar xzf "$RUNNER_TEMP/tool.tar.gz" -C "$HOME/.local/bin"
+          }
+          install_tool https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz \
+            3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
+          install_tool https://github.com/badboy/mdbook-mermaid/releases/download/v0.17.1/mdbook-mermaid-v0.17.1-x86_64-unknown-linux-gnu.tar.gz \
+            9afcfa5b8463afe606d48595a7ae338564302903e626ea5b6edb8007d29393a5
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Generate mermaid assets

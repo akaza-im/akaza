@@ -4,7 +4,13 @@ DESTDIR ?=
 MODELDIR ?= $(DESTDIR)$(DATADIR)/akaza/model/default/
 
 CORPUS_STATS_VERSION ?= v2026.0216.0
-SUDACHI_VERSION ?= 20260116
+
+# 取得するファイルの版を変えるときは、SHA256 も一緒に変える。
+SUDACHI_VERSION = 20260116
+SUDACHI_SHA256_small = 0ad4a03a55ae1f71cd86be615c38b93a649ee7f9a089a1ac9049ea1829586c6d
+SUDACHI_SHA256_core = e74b86d76fd07bfb162aee45f52c57958a4abc1f627ec0013327a64202362499
+SUDACHI_SHA256_notcore = 8a1ca143a0e44b800c4ab0fbdaf646a1e02971108d64f9a9c9183b5602bb7f84
+VIBRATO_IPADIC_SHA256 = 4764f983b7c3a9e1cb6a5ee945e00558efd812980e0dad61224f63ee3b0475d9
 
 # AJIMEE-Bench と SKK-JISYO.L は、値を比べられるようにコミットを固定する。
 # 更新するときは SHA256 も一緒に変える。
@@ -55,8 +61,10 @@ work/unidic/lex_3_1.csv: work/unidic/unidic.zip
 
 work/vibrato/ipadic-mecab-2_7_0.tar.xz:
 	mkdir -p work/vibrato/
-	wget --show-progress --no-clobber -O work/vibrato/ipadic-mecab-2_7_0.tar.xz \
+	wget --show-progress -O $@.tmp \
 		https://github.com/daac-tools/vibrato/releases/download/v0.5.0/ipadic-mecab-2_7_0.tar.xz
+	echo "$(VIBRATO_IPADIC_SHA256)  $@.tmp" | sha256sum -c -
+	mv $@.tmp $@
 
 work/vibrato/ipadic-mecab-2_7_0/system.dic: work/vibrato/ipadic-mecab-2_7_0.tar.xz
 	mkdir -p work/vibrato/
@@ -91,23 +99,12 @@ data/skip_bigram.model: data/bigram.model
 #  Sudachi 辞書ダウンロード（固有名詞の取り込み用）
 # -------------------------------------------------------------------------
 
-work/sudachi/small_lex.csv: | work/sudachi
-	wget -O work/sudachi/small_lex.zip \
-		http://sudachi.s3-website-ap-northeast-1.amazonaws.com/sudachidict-raw/$(SUDACHI_VERSION)/small_lex.zip
-	unzip -o work/sudachi/small_lex.zip -d work/sudachi/
-	rm work/sudachi/small_lex.zip
-
-work/sudachi/core_lex.csv: | work/sudachi
-	wget -O work/sudachi/core_lex.zip \
-		http://sudachi.s3-website-ap-northeast-1.amazonaws.com/sudachidict-raw/$(SUDACHI_VERSION)/core_lex.zip
-	unzip -o work/sudachi/core_lex.zip -d work/sudachi/
-	rm work/sudachi/core_lex.zip
-
-work/sudachi/notcore_lex.csv: | work/sudachi
-	wget -O work/sudachi/notcore_lex.zip \
-		http://sudachi.s3-website-ap-northeast-1.amazonaws.com/sudachidict-raw/$(SUDACHI_VERSION)/notcore_lex.zip
-	unzip -o work/sudachi/notcore_lex.zip -d work/sudachi/
-	rm work/sudachi/notcore_lex.zip
+work/sudachi/%_lex.csv: | work/sudachi
+	wget -O work/sudachi/$*_lex.zip \
+		https://sudachi.s3.ap-northeast-1.amazonaws.com/sudachidict-raw/$(SUDACHI_VERSION)/$*_lex.zip
+	echo "$(SUDACHI_SHA256_$*)  work/sudachi/$*_lex.zip" | sha256sum -c -
+	unzip -o work/sudachi/$*_lex.zip -d work/sudachi/
+	rm work/sudachi/$*_lex.zip
 
 work/sudachi:
 	mkdir -p work/sudachi
