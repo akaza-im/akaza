@@ -30,6 +30,28 @@ fn test_backspace() {
     assert!(!t.send_key("BackSpace"), "空ならアプリケーションに渡す");
 }
 
+/// 入力を消したら、消す前の分節パターンは Tab で選べない
+#[test]
+fn test_tab_after_backspace_ignores_old_suggestion() {
+    for cancel_conversion in [false, true] {
+        let mut t = Harness::new();
+        t.type_text("kisya");
+        if cancel_conversion {
+            t.press("space");
+            t.press("Escape");
+        }
+        t.press("BackSpace");
+        assert!(
+            !t.send_key("Tab"),
+            "選べるものがなければアプリケーションに渡す"
+        );
+        assert_eq!(t.screen.preedit, "き");
+        t.press("Return");
+        assert_eq!(t.screen.committed, "き");
+        assert!(t.learned().is_empty());
+    }
+}
+
 #[test]
 fn test_select_suggestion() {
     let mut t = Harness::new();
