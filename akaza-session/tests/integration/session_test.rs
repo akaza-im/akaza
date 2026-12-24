@@ -442,3 +442,76 @@ fn test_input_started_in_private_field_is_not_learned() {
     t.press("Return");
     assert_eq!(t.learned(), ["記者"]);
 }
+
+/// Ctrl+Delete で、選んでいる候補の学習内容を忘れて変換し直す
+#[test]
+fn test_forget_candidate() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.press("C-Delete");
+    assert_eq!(t.screen.candidates, ["汽車", "記者"]);
+    assert_eq!(t.screen.preedit, "汽車");
+    assert_eq!(t.screen.cursor_pos, 0);
+    assert_eq!(t.screen.committed, "");
+
+    t.press("Return");
+    assert_eq!(t.screen.committed, "汽車");
+    assert_eq!(t.screen.auxiliary_text, None);
+}
+
+/// 文節の区切りと、ほかの文節で選んだ候補は変わらない
+#[test]
+fn test_forget_candidate_keeps_other_clauses() {
+    let mut t = Harness::new();
+    t.type_text("watasino");
+    t.press("space");
+    t.press("space");
+    t.press("Right");
+    assert_eq!(t.screen.preedit, "渡しの");
+    t.press("C-Delete");
+    assert_eq!(t.screen.preedit, "渡し野");
+    assert_eq!(t.screen.candidates, ["野", "の"]);
+    t.press("Left");
+    assert_eq!(t.screen.candidates, ["私", "渡し", "わたし"]);
+
+    // Tab で選んだ分節パターンも残る
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.press("Tab");
+    t.press("C-Delete");
+    assert_eq!(t.screen.preedit, "木社");
+    assert_eq!(t.screen.candidates, ["木"]);
+}
+
+#[test]
+fn test_forget_candidate_that_is_not_learned() {
+    let mut t = Harness::new();
+    t.type_text("mijikai");
+    t.press("space");
+    t.press("space");
+    t.press("C-Delete");
+    assert_eq!(t.screen.preedit, "短");
+    assert_eq!(t.screen.candidates, ["短い", "短"]);
+    assert_eq!(
+        t.screen.auxiliary_text.as_deref(),
+        Some("「短」は学習していません")
+    );
+    // 候補を動かすと、読みの表示に戻る
+    t.press("space");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("みじかい"));
+}
+
+/// サジェストを選んでいるときは何も忘れない。変換していなければアプリケーションに渡す
+#[test]
+fn test_forget_candidate_works_only_in_conversion() {
+    let mut t = Harness::new();
+    assert!(!t.send_key("C-Delete"));
+    t.type_text("kisya");
+    assert!(!t.send_key("C-Delete"));
+    t.press("Tab");
+    t.press("C-Delete");
+    assert_eq!(t.screen.candidates, ["記者", "木社"]);
+    assert_eq!(t.screen.preedit, "木社");
+}

@@ -13,6 +13,7 @@ use crate::graph::candidate::Candidate;
 use crate::graph::word_node::WordNode;
 use crate::kana_trie::cedarwood_kana_trie::CedarwoodKanaTrie;
 use crate::left_context::LeftContext;
+use crate::numeric_counter::normalize_counter_key_for_user_stats;
 use crate::user_side_data::bigram_user_stats::BiGramUserStats;
 use crate::user_side_data::pair_index::PairWord;
 use crate::user_side_data::skip_bigram_user_stats::SkipBigramUserStats;
@@ -341,6 +342,46 @@ impl UserData {
         self.need_save = true;
     }
 
+    /// 単語について学習した内容を忘れる。学習した内容がなければ `false` を返す。
+    ///
+    /// 単語の回数のほかに、その単語を含む bigram と skip-bigram、自動で覚えた複合語を消す。
+    /// 表記と読みの両方が同じものだけが対象で、同じ読みのほかの単語は変わらない。
+    pub fn forget(&mut self, word: &Candidate) -> bool {
+        let key = word.key();
+        let mut keys = vec![key];
+        // 「3回/3かい」のような単語は `<NUM>回/<NUM>かい` として数えている
+        keys.extend(normalize_counter_key_for_user_stats(&keys[0]));
+
+        let mut found = self.unigram_user_stats.forget(&keys);
+        found |= self.bigram_user_stats.forget(&keys);
+        found |= self.skip_bigram_user_stats.forget(&keys);
+        if let Some(surfaces) = self.dict.get_mut(&word.yomi) {
+            let len = surfaces.len();
+            surfaces.retain(|it| *it != word.surface);
+            found |= surfaces.len() != len;
+            if surfaces.is_empty() {
+                self.dict.remove(&word.yomi);
+            }
+        }
+        if !found {
+            return false;
+        }
+
+        // 同じ読みの単語がほかになければ、その読みで区切ることもやめる
+        let is_used = self.dict.contains_key(&word.yomi)
+            || self
+                .unigram_user_stats
+                .word_count
+                .keys()
+                .any(|key| key.split_once('/').is_some_and(|(_, it)| it == word.yomi));
+        if !is_used {
+            self.kana_trie.lock().unwrap().remove(&word.yomi);
+        }
+
+        self.need_save = true;
+        true
+    }
+
     pub fn write_user_files(&mut self) -> Result<()> {
         if self.need_save {
             info!(
@@ -499,6 +540,120 @@ mod tests {
             eos_cost.is_some(),
             "互換→EOS のユーザー bigram が記録されていない"
         );
+    }
+
+    /// 忘れた単語を含む学習データだけが消え、最初から学習していないのと同じ状態になる
+    #[test]
+    fn test_forget() {
+        let word = |yomi: &str, surface: &str| Candidate::new(yomi, surface, 0.0);
+        let others = [word("ごかん", "互換"), word("せい", "性")];
+        let sentence = [
+            word("わたし", "私"),
+            word("の", "の"),
+            word("ごかん", "五感"),
+            word("を", "を"),
+            word("つかう", "使う"),
+        ];
+
+        let mut user_data = UserData::default();
+        user_data.record_entries(&others);
+        for _ in 0..3 {
+            user_data.record_entries(&sentence);
+        }
+        user_data.need_save = false;
+
+        // 表記か読みが違えば、何も消さない
+        assert!(!user_data.forget(&word("ごかん", "語幹")));
+        assert!(!user_data.forget(&word("ごかんかく", "五感")));
+        assert!(!user_data.need_save);
+
+        assert!(user_data.forget(&word("ごかん", "五感")));
+        assert!(user_data.need_save);
+        assert!(
+            !user_data.forget(&word("ごかん", "五感")),
+            "もう残っていない"
+        );
+
+        let unigram = &user_data.unigram_user_stats.word_count;
+        let bigram = &user_data.bigram_user_stats.word_count;
+        let skip_bigram = &user_data.skip_bigram_user_stats.word_count;
+        for key in unigram
+            .keys()
+            .chain(bigram.keys())
+            .chain(skip_bigram.keys())
+        {
+            assert!(!key.contains("五感"), "{key}");
+        }
+        assert_eq!(unigram["を/を"], 3);
+        assert_eq!(bigram["私/わたし\tの/の"], 3);
+        assert_eq!(bigram["を/を\t使う/つかう"], 3);
+        assert_eq!(skip_bigram["の/の\tを/を"], 3);
+        assert_eq!(unigram["互換/ごかん"], 1);
+        // 「互換」が残っているので、読みも残る
+        assert!(user_data.kana_trie.lock().unwrap().contains("ごかん"));
+
+        // コストは、残った学習データを読み込み直したときと同じになる
+        let entries = |it: &FxHashMap<String, u32>| it.clone().into_iter().collect::<Vec<_>>();
+        let reloaded = UserData {
+            unigram_user_stats: build_unigram_stats(entries(unigram)),
+            bigram_user_stats: build_bigram_stats(entries(bigram)),
+            skip_bigram_user_stats: build_skip_bigram_stats(entries(skip_bigram)),
+            ..Default::default()
+        };
+        let nodes = [
+            WordNode::create_bos(),
+            WordNode::new(0, "互換", "ごかん", None, false),
+            WordNode::new(0, "五感", "ごかん", None, false),
+            WordNode::new(0, "を", "を", None, false),
+            WordNode::new(0, "使う", "つかう", None, false),
+        ];
+        for node1 in &nodes {
+            assert_eq!(
+                user_data.get_unigram_cost(node1),
+                reloaded.get_unigram_cost(node1)
+            );
+            for node2 in &nodes {
+                let cost = |data: &UserData| {
+                    let (words1, words2) = (data.pair_words(node1), data.pair_words(node2));
+                    (
+                        data.bigram_cost(words1, words2),
+                        data.skip_bigram_cost(words1, words2),
+                    )
+                };
+                assert_eq!(cost(&user_data), cost(&reloaded));
+            }
+        }
+
+        // もう一度確定すれば、1 回目から数え直す
+        user_data.record_entries(&[word("ごかん", "五感")]);
+        let bigram = &user_data.bigram_user_stats.word_count;
+        assert_eq!(bigram["__BOS__/__BOS__\t五感/ごかん"], 1);
+        assert_eq!(user_data.unigram_user_stats.word_count["五感/ごかん"], 1);
+    }
+
+    #[test]
+    fn test_forget_compound_word() {
+        let compound = Candidate {
+            compound_word: true,
+            ..Candidate::new("あかざかな", "赤座仮名", 0.0)
+        };
+        let mut user_data = UserData::default();
+        for _ in 0..2 {
+            user_data.record_entries(std::slice::from_ref(&compound));
+        }
+        assert!(user_data.forget(&compound));
+        assert!(user_data.dict.is_empty());
+        assert!(!user_data.kana_trie.lock().unwrap().contains("あかざかな"));
+    }
+
+    /// 数字で入力した単語は、数をまとめて学習しているので、まとめて忘れる
+    #[test]
+    fn test_forget_numeric_word() {
+        let mut user_data = UserData::default();
+        user_data.record_entries(&[Candidate::new("3だい", "3台", 0.0)]);
+        assert!(user_data.forget(&Candidate::new("5だい", "5台", 0.0)));
+        assert!(user_data.unigram_user_stats.word_count.is_empty());
+        assert!(user_data.bigram_user_stats.word_count.is_empty());
     }
 
     /// ユーザーが「互換」を多く選択した場合、「五感」よりBOS bigram コストが低くなること

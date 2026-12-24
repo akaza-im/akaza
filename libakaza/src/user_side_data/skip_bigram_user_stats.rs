@@ -55,6 +55,14 @@ impl SkipBigramUserStats {
         self.total_words += 1;
     }
 
+    /// `keys` の単語を含むペアをすべて忘れる。消したものがあれば `true` を返す
+    pub(crate) fn forget(&mut self, keys: &[String]) -> bool {
+        let (unique, total) = self.index.remove_pairs_of(keys, &mut self.word_count);
+        self.unique_words -= unique;
+        self.total_words -= total;
+        unique > 0
+    }
+
     /// 直前に確定した単語からの skip-bigram ペアを記録する。
     pub(crate) fn record_context(&mut self, context: &LeftContext, candidates: &[Candidate]) {
         if let (Some(before), Some(first)) = (context.second_last(), candidates.first()) {

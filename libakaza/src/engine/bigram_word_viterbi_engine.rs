@@ -61,6 +61,16 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> HenkanEngine
         }
     }
 
+    fn forget(&mut self, word: &Candidate) -> bool {
+        match self.user_data.lock() {
+            Ok(mut user_data) => user_data.forget(word),
+            Err(e) => {
+                error!("forget: failed to lock user_data: {}", e);
+                false
+            }
+        }
+    }
+
     fn convert(
         &self,
         yomi: &str,

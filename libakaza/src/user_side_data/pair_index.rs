@@ -40,6 +40,35 @@ impl PairIndex {
         self.counts.insert(pair, count);
     }
 
+    /// どちらかの単語が `words` に含まれるペアを、`word_count` と索引の両方から消す。
+    ///
+    /// 消したペアの種類の数と、出現回数の合計を返す。
+    pub(crate) fn remove_pairs_of(
+        &mut self,
+        words: &[String],
+        word_count: &mut FxHashMap<String, u32>,
+    ) -> (u32, u32) {
+        let ids: Vec<u32> = words
+            .iter()
+            .filter_map(|word| self.word_ids.get(word).copied())
+            .collect();
+        self.counts
+            .retain(|(word1, word2), _| !ids.contains(word1) && !ids.contains(word2));
+
+        let mut removed = (0, 0);
+        word_count.retain(|key, count| {
+            let found = key
+                .split('\t')
+                .any(|word| words.iter().any(|it| it == word));
+            if found {
+                removed.0 += 1;
+                removed.1 += *count;
+            }
+            !found
+        });
+        removed
+    }
+
     fn intern(&mut self, word: &str) -> u32 {
         if let Some(id) = self.word_ids.get(word) {
             return *id;

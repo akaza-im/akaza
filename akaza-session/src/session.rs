@@ -347,6 +347,30 @@ impl Session {
         self.commit_string(ui, self.state.build_string().as_str());
     }
 
+    /// 選んでいる候補について学習した内容を忘れ、変換し直す。
+    ///
+    /// 1 語を選べるのは候補の一覧で文節の候補を選んでいるときだけなので、ほかのときは何もしない。
+    /// サジェストの候補は入力全体の変換結果で、どの語を忘れるのか決められない。
+    pub(crate) fn forget_candidate(&mut self, ui: &mut dyn Frontend) {
+        if self.state.suggest_active || !self.state.candidates_visible {
+            return;
+        }
+        let Some(word) = self.state.selected_candidate().cloned() else {
+            return;
+        };
+        if !self.state.engine.forget(&word) {
+            self.state.set_auxiliary_text(
+                ui,
+                &format!("「{}」は学習していません", word.surface_with_dynamic()),
+            );
+            return;
+        }
+        self.state.left_context.forget(&word);
+        if let Err(e) = self.state.convert_again(ui) {
+            error!("forget_candidate: {}", e);
+        }
+    }
+
     // space key を押して、最初に変換に入る時の処理。
     pub(crate) fn update_candidates(&mut self, ui: &mut dyn Frontend) -> bool {
         if self.state.get_raw_input().is_empty() {

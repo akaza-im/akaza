@@ -149,6 +149,49 @@ fn test_committing_hiragana_does_not_learn_suggestion() {
     ibus.assert_preedit("汽車");
 }
 
+/// Ctrl+Delete で、選んでいる候補の学習内容を忘れる。忘れたことは起動し直しても変わらない
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_forget_candidate() {
+    let ibus = IBusTestHarness::start();
+    ibus.type_text("kisya");
+    ibus.press("space");
+    ibus.press("space");
+    ibus.assert_preedit("汽車");
+    ibus.press("Return");
+    ibus.assert_committed("汽車");
+    ibus.client().reset();
+
+    // 学習したので「汽車」が先に出る。忘れると「記者」に戻る
+    ibus.type_text("kisya");
+    ibus.press("space");
+    ibus.assert_preedit("汽車");
+    // 最後に書かれるファイルなので、これがあれば学習データはすべて保存されている
+    let saved = ibus.data_dir().join("compound_dict.v2.bin");
+    wait_for_file(&saved).unwrap();
+    fs::remove_file(&saved).unwrap();
+    ibus.press_with_ctrl("Delete");
+    ibus.assert_preedit("記者");
+    wait_for_file(&saved).unwrap();
+
+    let restarted = IBusTestHarness::start_with(|data_dir| {
+        for name in [
+            "encryption.key",
+            "unigram.v2.bin",
+            "bigram.v2.bin",
+            "skip_bigram.v2.bin",
+            "compound_dict.v2.bin",
+        ] {
+            fs::copy(ibus.data_dir().join(name), data_dir.join(name))?;
+        }
+        Ok(())
+    });
+    restarted.type_text("kisya");
+    restarted.press("space");
+    restarted.assert_preedit("記者");
+}
+
 /// アプリケーションが「学習しないで」と伝えてきた入力欄では、変換しても学習しない
 #[test]
 #[serial]

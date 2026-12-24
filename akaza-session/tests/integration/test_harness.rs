@@ -35,8 +35,11 @@ const PATHS: &[Path1] = &[
     ),
 ];
 
-/// 決まった結果を返す変換エンジン。学習した内容を記録する
+/// 決まった結果を返す変換エンジン。学習した内容を記録する。
+///
+/// 学習しても候補の順は変わらないが、忘れた候補は、その文節の最後に回る
 struct FakeEngine {
+    forgotten: Vec<String>,
     learned: Rc<RefCell<Vec<String>>>,
 }
 
@@ -48,6 +51,15 @@ impl HenkanEngine for FakeEngine {
     fn learn_with_context(&mut self, candidates: &[Candidate], _context: &LeftContext) {
         let words: Vec<_> = candidates.iter().map(|it| it.surface.as_str()).collect();
         self.learned.borrow_mut().push(words.join("/"));
+    }
+
+    /// 「短」だけは、学習していないことにする
+    fn forget(&mut self, word: &Candidate) -> bool {
+        if word.surface == "短" {
+            return false;
+        }
+        self.forgotten.push(word.surface.clone());
+        true
     }
 
     fn convert(
@@ -97,6 +109,9 @@ impl HenkanEngine for FakeEngine {
             })
             .take(k)
             .collect();
+        for segment in paths.iter_mut().flat_map(|it| &mut it.segments) {
+            segment.sort_by_key(|it| self.forgotten.contains(&it.surface));
+        }
         if paths.is_empty() {
             paths.push(path(vec![hiragana(yomi)]));
         }
@@ -190,6 +205,7 @@ impl Harness {
         edit(&mut config);
         let learned = Rc::default();
         let engine = FakeEngine {
+            forgotten: vec![],
             learned: Rc::clone(&learned),
         };
         Self {
@@ -250,6 +266,7 @@ fn keyval_from_name(name: &str) -> Option<u32> {
         "F7" => 0xffc4,
         "Muhenkan" => 0xff22,
         "Henkan" => 0xff23,
+        "Delete" => 0xffff,
         "Shift_L" => 0xffe1,
         _ => {
             let mut chars = name.chars();
