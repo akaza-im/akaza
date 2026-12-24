@@ -91,6 +91,24 @@ fn test_typing_commits_conversion() {
     assert_eq!(t.screen.preedit, "あ");
 }
 
+/// サジェストが出ていない状態から変換しても、候補の一覧と一緒に読みを表示する
+#[test]
+fn test_show_reading_with_candidates() {
+    let mut t = Harness::new();
+    t.type_text("ki");
+    assert_eq!(t.screen.auxiliary_text, None);
+    t.press("space");
+    assert_eq!(t.screen.candidates, ["き"]);
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("き"));
+
+    let mut t = Harness::with_config(|config| config.live_conversion = true);
+    t.type_text("kisya");
+    assert_eq!(t.screen.auxiliary_text, None);
+    t.press("space");
+    assert_eq!(t.screen.candidates, ["記者", "汽車"]);
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("きしゃ"));
+}
+
 #[test]
 fn test_escape_returns_to_hiragana() {
     let mut t = Harness::new();

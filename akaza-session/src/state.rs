@@ -581,8 +581,13 @@ impl InputState {
 
     /// 候補の一覧の表示を更新する
     pub fn update_candidates(&mut self, ui: &mut dyn Frontend, visible: bool) {
+        let visibility_changed = self.candidates_visible != visible;
         self.candidates_visible = visible;
         ui.update_candidates(&self.candidates, visible);
+        if visibility_changed {
+            // 読みは候補の一覧が出ているときだけ表示するので、一緒に出し入れする
+            self.render_auxiliary_text(ui);
+        }
     }
 
     /// 候補の一覧が出ていれば、今の内容で表示し直す。出ていなければ、隠したままにする
