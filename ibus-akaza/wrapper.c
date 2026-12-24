@@ -78,10 +78,22 @@ static void ibus_akaza_engine_property_activate(
    global_property_activate_cb(global_context, engine, prop_name, prop_state);
 }
 
+// パスワードや暗証番号の入力欄か
+static bool is_password_field(IBusEngine *engine) {
+  guint purpose = IBUS_INPUT_PURPOSE_FREE_FORM;
+  guint hints = IBUS_INPUT_HINT_NONE;
+  ibus_engine_get_content_type(engine, &purpose, &hints);
+  return purpose == IBUS_INPUT_PURPOSE_PASSWORD || purpose == IBUS_INPUT_PURPOSE_PIN;
+}
+
 static gboolean ibus_akaza_engine_process_key_event(IBusEngine *engine,
                                                       guint keyval,
                                                       guint keycode,
                                                       guint modifiers) {
+  // GNOME Shell はこの欄で IME を切り替えるが、ほかの環境ではキーがそのまま届く
+  if (is_password_field(engine)) {
+    return FALSE;
+  }
   return global_key_event_cb(global_context, engine, keyval, keycode, modifiers);
 }
 

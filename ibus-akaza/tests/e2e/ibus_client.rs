@@ -26,6 +26,10 @@ const G_SIGNAL_MATCH_DATA: c_uint = 1 << 4;
 const IBUS_CAP_PREEDIT_TEXT: u32 = 1 << 0;
 const IBUS_CAP_FOCUS: u32 = 1 << 3;
 
+pub const IBUS_INPUT_PURPOSE_FREE_FORM: u32 = 0;
+pub const IBUS_INPUT_PURPOSE_PASSWORD: u32 = 8;
+pub const IBUS_INPUT_PURPOSE_PIN: u32 = 9;
+
 /// 入力コンテキストの作成やエンジンの起動を待つ上限 (ミリ秒)
 const CALL_TIMEOUT_MS: c_int = 30_000;
 
@@ -91,6 +95,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn ibus_input_context_set_capabilities(context: *mut c_void, capabilities: u32);
     fn ibus_input_context_focus_in(context: *mut c_void);
+    fn ibus_input_context_set_content_type(context: *mut c_void, purpose: u32, hints: u32);
     fn ibus_input_context_focus_out(context: *mut c_void);
     fn ibus_input_context_reset(context: *mut c_void);
     fn ibus_input_context_process_key_event(
@@ -295,6 +300,11 @@ impl IBusClient {
             let keyval = ibus_keyval_from_name(c_name.as_ptr());
             ibus_input_context_process_key_event(self.context, keyval, 0, 0) != 0
         }
+    }
+
+    /// 入力欄の種類 (`IBUS_INPUT_PURPOSE_*`) を伝える
+    pub fn set_input_purpose(&self, purpose: u32) {
+        unsafe { ibus_input_context_set_content_type(self.context, purpose, 0) }
     }
 
     /// フォーカスを外して、戻す
