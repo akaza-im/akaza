@@ -58,7 +58,7 @@ v2026.1219.0 を公開ベンチマークで測った。akaza 以外の列は [Ja
 | 1 | [ベンチマークの整備](#1-ベンチマークの整備) | 以降の改善を正しく測る | 小 |
 | 2 | [前の文脈を変換に使う](#2-前の文脈を変換に使う) | 続けて打つときの同音異義語を減らす | 小〜中 |
 | 3 | [文節の候補まで含めた選び直し](#3-文節の候補まで含めた選び直し) | 変換精度を大きく上げる | 大 |
-| 4 | [入力状態の管理を共通にする](#4-入力状態の管理を共通にする) | 3 つの OS に同じ機能を届ける。fcitx5 の土台 | 中〜大 |
+| 4 | [入力状態の管理を共通にする](#4-入力状態の管理を共通にする) | Linux 版と Windows 版に同じ機能を届ける。fcitx5 の土台 | 中〜大 |
 | 5 | [fcitx5 対応](#5-fcitx5-対応) | Linux の利用者を広げる | 中 |
 | 6 | [入力体験の改善](#6-入力体験の改善) | 毎日の手間を減らす | 項目ごとに小〜中 |
 
@@ -119,7 +119,8 @@ v2026.1219.0 を公開ベンチマークで測った。akaza 以外の列は [Ja
 「入力中」「変換中」といった状態の管理を、今は Linux 版 (`ibus-akaza`)、[macOS 版](https://github.com/akaza-im/mac-akaza)、[Windows 版](https://github.com/akaza-im/akaza-ime)がそれぞれ実装している。機能を足すたびに 3 回作ることになり、動きも揃わない。
 
 - キー入力を受け取り、表示内容と確定文字列を返す部分は、OS に依存しない crate `akaza-session` に切り出した（[ADR 0013](https://github.com/akaza-im/akaza/blob/main/docs/adr/0013-extract-session-crate.md)）。`ibus-akaza` はこの上で動いている
-- macOS 版と Windows 版は、動きを確認しながら順に移す
+- Windows 版は、動きを確認しながら移す
+- macOS 版は移さず、Swift の実装を続ける。IME が落ちるとログアウトするまで復帰できないため、IME のプロセスに Rust を入れない（[mac-akaza の ADR 0001](https://github.com/akaza-im/mac-akaza/blob/main/docs/adr/0001-do-not-use-akaza-session.md)）
 
 Karukan は同じ構成で、共通の crate に fcitx5 用と macOS 用のフロントエンドをつないでいる。
 
