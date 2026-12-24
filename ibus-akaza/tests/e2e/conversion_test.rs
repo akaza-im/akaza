@@ -2,6 +2,9 @@ use std::fs;
 
 use serial_test::serial;
 
+use super::ibus_client::{
+    IBUS_INPUT_PURPOSE_FREE_FORM, IBUS_INPUT_PURPOSE_PASSWORD, IBUS_INPUT_PURPOSE_PIN,
+};
 use super::test_harness::{IBusTestHarness, wait_for_file};
 
 /// 変換せずに Enter を押すと、ひらがなのまま確定する
@@ -89,6 +92,31 @@ fn test_enter_passes_through_when_empty() {
 
     assert!(!ibus.send_key("Return"));
     ibus.assert_committed("");
+}
+
+/// パスワードなどの入力欄では変換せず、キーをアプリケーションに渡す
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_keys_pass_through_in_password_field() {
+    let ibus = IBusTestHarness::start();
+
+    for purpose in [IBUS_INPUT_PURPOSE_PASSWORD, IBUS_INPUT_PURPOSE_PIN] {
+        ibus.client().set_input_purpose(purpose);
+        for key in ["a", "space", "Return"] {
+            assert!(!ibus.send_key(key), "purpose={purpose}, key={key}");
+        }
+        ibus.assert_preedit("");
+        ibus.assert_committed("");
+    }
+
+    // ほかの入力欄に戻れば、また変換できる
+    ibus.client()
+        .set_input_purpose(IBUS_INPUT_PURPOSE_FREE_FORM);
+    ibus.type_text("watasi");
+    ibus.press("space");
+    ibus.press("Return");
+    ibus.assert_committed("私");
 }
 
 /// サジェストの候補が出ていても、ひらがなのまま確定したら、その候補は学習しない
