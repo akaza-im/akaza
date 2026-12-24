@@ -1,9 +1,11 @@
 use std::fs;
 
+use ibus_sys::engine::IBUS_INPUT_HINT_PRIVATE;
 use serial_test::serial;
 
 use super::ibus_client::{
-    IBUS_INPUT_PURPOSE_FREE_FORM, IBUS_INPUT_PURPOSE_PASSWORD, IBUS_INPUT_PURPOSE_PIN,
+    IBUS_INPUT_HINT_NONE, IBUS_INPUT_PURPOSE_FREE_FORM, IBUS_INPUT_PURPOSE_PASSWORD,
+    IBUS_INPUT_PURPOSE_PIN,
 };
 use super::test_harness::{IBusTestHarness, wait_for_file};
 
@@ -102,7 +104,8 @@ fn test_keys_pass_through_in_password_field() {
     let ibus = IBusTestHarness::start();
 
     for purpose in [IBUS_INPUT_PURPOSE_PASSWORD, IBUS_INPUT_PURPOSE_PIN] {
-        ibus.client().set_input_purpose(purpose);
+        ibus.client()
+            .set_content_type(purpose, IBUS_INPUT_HINT_NONE);
         for key in ["a", "space", "Return"] {
             assert!(!ibus.send_key(key), "purpose={purpose}, key={key}");
         }
@@ -112,7 +115,7 @@ fn test_keys_pass_through_in_password_field() {
 
     // ほかの入力欄に戻れば、また変換できる
     ibus.client()
-        .set_input_purpose(IBUS_INPUT_PURPOSE_FREE_FORM);
+        .set_content_type(IBUS_INPUT_PURPOSE_FREE_FORM, IBUS_INPUT_HINT_NONE);
     ibus.type_text("watasi");
     ibus.press("space");
     ibus.press("Return");
@@ -141,6 +144,38 @@ fn test_committing_hiragana_does_not_learn_suggestion() {
     ibus.assert_preedit("汽車");
     ibus.press("Return");
     ibus.assert_committed("きしゃきしゃきしゃ汽車");
+    ibus.type_text("kisya");
+    ibus.press("space");
+    ibus.assert_preedit("汽車");
+}
+
+/// アプリケーションが「学習しないで」と伝えてきた入力欄では、変換しても学習しない
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_private_field_does_not_learn() {
+    let ibus = IBusTestHarness::start();
+    let commit_second_candidate = || {
+        ibus.type_text("kisya");
+        ibus.press("space");
+        ibus.assert_preedit("記者");
+        ibus.press("space");
+        ibus.assert_preedit("汽車");
+        ibus.press("Return");
+        ibus.assert_preedit("");
+    };
+
+    ibus.client()
+        .set_content_type(IBUS_INPUT_PURPOSE_FREE_FORM, IBUS_INPUT_HINT_PRIVATE);
+    commit_second_candidate();
+
+    // 学習していないので、ほかの入力欄に移っても「記者」が先に出る
+    ibus.client()
+        .set_content_type(IBUS_INPUT_PURPOSE_FREE_FORM, IBUS_INPUT_HINT_NONE);
+    commit_second_candidate();
+
+    // ほかの入力欄で選んだものは学習する
+    ibus.client().reset();
     ibus.type_text("kisya");
     ibus.press("space");
     ibus.assert_preedit("汽車");

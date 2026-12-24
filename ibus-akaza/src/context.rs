@@ -6,7 +6,7 @@ use log::{error, info, trace, warn};
 
 use akaza_session::input_mode::get_input_mode_from_prop_name;
 use akaza_session::{Frontend, Session};
-use ibus_sys::engine::IBusEngine;
+use ibus_sys::engine::{IBUS_INPUT_HINT_PRIVATE, IBusEngine, ibus_engine_get_content_type};
 use ibus_sys::glib::guint;
 use ibus_sys::ibus_key::IBUS_KEY_VoidSymbol;
 use ibus_sys::keys::ibus_keyval_from_name;
@@ -42,6 +42,7 @@ impl AkazaContext {
         engine: *mut IBusEngine,
         f: impl FnOnce(&mut Session, &mut dyn Frontend) -> T,
     ) -> T {
+        self.session.set_private(is_private_field(engine));
         // SAFETY: engine は IBus がコールバックに渡したもので、コールバックから戻るまで有効
         let mut ui =
             unsafe { IBusFrontend::new(engine, &mut self.lookup_table, &self.prop_controller) };
@@ -154,6 +155,14 @@ impl AkazaContext {
             }
         }
     }
+}
+
+/// アプリケーションが、入力した内容を学習しないように求めている入力欄か
+fn is_private_field(engine: *mut IBusEngine) -> bool {
+    let (mut purpose, mut hints) = (0, 0);
+    // SAFETY: engine は IBus がコールバックに渡したもので、コールバックから戻るまで有効
+    unsafe { ibus_engine_get_content_type(engine, &mut purpose, &mut hints) };
+    hints & IBUS_INPUT_HINT_PRIVATE != 0
 }
 
 fn keyval_from_name(name: &str) -> Option<u32> {

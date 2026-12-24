@@ -18,6 +18,7 @@ use crate::logger;
 #[repr(C)]
 pub struct AkazaUi {
     context: *mut c_void,
+    is_private: bool,
     commit_text: unsafe extern "C" fn(*mut c_void, *const c_char),
     update_preedit: unsafe extern "C" fn(*mut c_void, *const c_char),
     update_auxiliary_text: unsafe extern "C" fn(*mut c_void, *const c_char),
@@ -102,7 +103,10 @@ where
 {
     let (host, mut ui) = unsafe { (&mut *host, &*ui) };
     guard(host, default, |host| match host.session() {
-        Some(session) => f(session, &mut ui),
+        Some(session) => {
+            session.set_private(ui.is_private);
+            f(session, &mut ui)
+        }
         None => default,
     })
 }

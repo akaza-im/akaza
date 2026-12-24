@@ -30,6 +30,8 @@ pub const IBUS_INPUT_PURPOSE_FREE_FORM: u32 = 0;
 pub const IBUS_INPUT_PURPOSE_PASSWORD: u32 = 8;
 pub const IBUS_INPUT_PURPOSE_PIN: u32 = 9;
 
+pub const IBUS_INPUT_HINT_NONE: u32 = 0;
+
 /// 入力コンテキストの作成やエンジンの起動を待つ上限 (ミリ秒)
 const CALL_TIMEOUT_MS: c_int = 30_000;
 
@@ -302,9 +304,9 @@ impl IBusClient {
         }
     }
 
-    /// 入力欄の種類 (`IBUS_INPUT_PURPOSE_*`) を伝える
-    pub fn set_input_purpose(&self, purpose: u32) {
-        unsafe { ibus_input_context_set_content_type(self.context, purpose, 0) }
+    /// 入力欄の種類 (`IBUS_INPUT_PURPOSE_*`) と補足 (`IBUS_INPUT_HINT_*`) を伝える
+    pub fn set_content_type(&self, purpose: u32, hints: u32) {
+        unsafe { ibus_input_context_set_content_type(self.context, purpose, hints) }
     }
 
     /// フォーカスを外して、戻す
