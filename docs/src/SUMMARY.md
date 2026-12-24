@@ -7,6 +7,10 @@
 
 - [ユーザーズマニュアル](user-manual/README.md)
 
+# IME を作る人へ
+
+- [安全な IME を作るための指針](secure-ime-guidelines.md)
+
 # 内部構造
 
 - [内部構造の概要](internals/README.md)
