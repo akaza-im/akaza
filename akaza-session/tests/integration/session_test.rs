@@ -105,6 +105,39 @@ fn test_change_clause_length() {
     assert_eq!(t.screen.auxiliary_text.as_deref(), Some("わたし"));
 }
 
+/// 文節の長さを変えたら、候補の一覧も変わった後の文節のものになる
+#[test]
+fn test_candidates_follow_clause_length() {
+    let mut t = Harness::new();
+    t.type_text("watasino");
+    t.press("space");
+    assert_eq!(t.screen.candidates, ["私", "渡し", "わたし"]);
+    t.press("space");
+    assert_eq!(t.screen.cursor_pos, 1);
+
+    t.press("S-Right");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("わたしの"));
+    assert_eq!(t.screen.candidates, ["わたしの"]);
+    assert_eq!(t.screen.cursor_pos, 0);
+
+    t.press("S-Left");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("わたし"));
+    assert_eq!(t.screen.candidates, ["わたし"]);
+}
+
+/// Tab で分節パターンを切り替えたら、候補の一覧も切り替えた後の文節のものになる
+#[test]
+fn test_candidates_follow_segmentation() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    assert_eq!(t.screen.candidates, ["記者", "汽車"]);
+    t.press("Tab");
+    assert_eq!(t.screen.preedit, "木社");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("き"));
+    assert_eq!(t.screen.candidates, ["木"]);
+}
+
 /// 候補が 1 ページに収まらないときの選択
 #[test]
 fn test_candidate_pages() {

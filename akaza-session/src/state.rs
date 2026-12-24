@@ -321,12 +321,14 @@ impl InputState {
         self.current_segmentation = 0;
         self.force_selected_clause = extend_right(&self.clauses, self.current_clause);
         self.on_force_selected_clause_change(ui);
+        self.refresh_visible_candidates(ui);
     }
 
     pub fn extend_left(&mut self, ui: &mut dyn Frontend) {
         self.current_segmentation = 0;
         self.force_selected_clause = extend_left(&self.clauses, self.current_clause);
         self.on_force_selected_clause_change(ui);
+        self.refresh_visible_candidates(ui);
     }
 
     /// サジェスト中に次の k-best パターンを選択する
@@ -385,6 +387,8 @@ impl InputState {
             self.candidates.set_cursor_pos(self.current_segmentation);
             self.update_candidates(ui, true);
             self.update_preedit(ui);
+        } else {
+            self.refresh_visible_candidates(ui);
         }
         true
     }
@@ -551,6 +555,13 @@ impl InputState {
     pub fn update_candidates(&mut self, ui: &mut dyn Frontend, visible: bool) {
         self.candidates_visible = visible;
         ui.update_candidates(&self.candidates, visible);
+    }
+
+    /// 候補の一覧が出ていれば、今の内容で表示し直す。出ていなければ、隠したままにする
+    fn refresh_visible_candidates(&mut self, ui: &mut dyn Frontend) {
+        if self.candidates_visible {
+            self.update_candidates(ui, !self.candidates.is_empty());
+        }
     }
 
     fn on_node_selected_change(&mut self, ui: &mut dyn Frontend) {
