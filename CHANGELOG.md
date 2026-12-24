@@ -1,5 +1,20 @@
 # Changelog
 
+## [v2026.1224.0](https://github.com/akaza-im/akaza/compare/v2026.1223.0...v2026.1224.0) - 2026-12-24
+
+- 文節を伸縮したとき、候補の一覧も更新する by @tokuhirom in https://github.com/akaza-im/akaza/pull/636
+- ロードマップを、macOS 版では akaza-session を使わない決定に合わせる by @tokuhirom in https://github.com/akaza-im/akaza/pull/637
+- パスワードや暗証番号の入力欄では、ibus 版で変換しない by @tokuhirom in https://github.com/akaza-im/akaza/pull/643
+- ユーザー辞書と ibus-akaza のログを 0600 で作る by @tokuhirom in https://github.com/akaza-im/akaza/pull/646
+- 大文字で始めた入力の文節を縮めたら、ひらがなとして変換し直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/639
+- 入力を消したあと、消す前の変換結果を Tab で選べないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/640
+- 変換を始めたとき、読みも候補の一覧と一緒に表示する by @tokuhirom in https://github.com/akaza-im/akaza/pull/641
+- docs: 将来計画を現状に合わせて書き直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/642
+- ビルドで取得するファイルの SHA256 を固定する by @tokuhirom in https://github.com/akaza-im/akaza/pull/644
+- SKK 辞書に読みのない行があっても、ほかの行を読み込む by @tokuhirom in https://github.com/akaza-im/akaza/pull/645
+- 学習しないよう求められた入力欄では、変換結果を学習しない by @tokuhirom in https://github.com/akaza-im/akaza/pull/647
+- docs: 安全な IME を作るための指針を追加する by @tokuhirom in https://github.com/akaza-im/akaza/pull/648
+
 ## [v2026.1223.0](https://github.com/akaza-im/akaza/compare/v2026.1222.1...v2026.1223.0) - 2026-12-23
 
 - README を現在の実装に合わせ、「開発途中」の注意書きを外す by @tokuhirom in https://github.com/akaza-im/akaza/pull/620
