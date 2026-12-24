@@ -10,6 +10,9 @@ pub trait HenkanEngine {
     /// [`Self::learn`] に加えて、直前の単語とのつながりも覚える。
     fn learn_with_context(&mut self, candidates: &[Candidate], context: &LeftContext);
 
+    /// 単語について学習した内容を忘れる。学習した内容がなければ `false` を返す。
+    fn forget(&mut self, word: &Candidate) -> bool;
+
     fn convert(
         &self,
         yomi: &str,

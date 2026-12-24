@@ -272,6 +272,51 @@ impl InputState {
         collect_first_candidates(&self.clauses, &self.node_selected)
     }
 
+    /// 選択中の文節で選んでいる候補
+    pub(crate) fn selected_candidate(&self) -> Option<&Candidate> {
+        let index = self.node_selected.get(&self.current_clause).unwrap_or(&0);
+        self.clauses.get(self.current_clause)?.get(*index)
+    }
+
+    /// 学習データが変わったあとに変換し直す。
+    ///
+    /// 文節の区切りとほかの文節で選んだ候補は、できるだけ残す。選択中の文節は第 1 候補に戻す。
+    pub(crate) fn convert_again(&mut self, ui: &mut dyn Frontend) -> anyhow::Result<()> {
+        let yomis = |clauses: &[Vec<Candidate>]| -> Vec<String> {
+            let yomi = |clause: &Vec<Candidate>| clause.first().map(|it| it.yomi.clone());
+            clauses.iter().filter_map(yomi).collect()
+        };
+        let old_yomis = yomis(&self.clauses);
+        let old_selected = self.get_first_candidates();
+        let old_clause = self.current_clause;
+
+        self.henkan(ui)?;
+
+        let same = self
+            .segmentation_alternatives
+            .iter()
+            .position(|path| yomis(&path.segments) == old_yomis);
+        self.node_selected.clear();
+        self.current_clause = 0;
+        if let Some(index) = same {
+            self.current_segmentation = index;
+            self.clauses = self.segmentation_alternatives[index].segments.clone();
+            self.current_clause = old_clause;
+            for (i, old) in old_selected.iter().enumerate() {
+                if i == old_clause {
+                    continue;
+                }
+                let index = self.clauses[i]
+                    .iter()
+                    .position(|it| it.surface == old.surface);
+                self.node_selected.insert(i, index.unwrap_or(0));
+            }
+        }
+        self.on_clauses_change(ui);
+        self.update_candidates(ui, !self.candidates.is_empty());
+        Ok(())
+    }
+
     /// 一個右の文節を選択する
     pub fn select_right_clause(&mut self, ui: &mut dyn Frontend) {
         if self.clauses.is_empty() {

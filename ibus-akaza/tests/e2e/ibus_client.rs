@@ -297,10 +297,15 @@ impl IBusClient {
 
     /// キーを 1 つ送る。IME がキーを消費したら true を返す
     pub fn send_key(&self, name: &str) -> bool {
+        self.send_key_with_modifiers(name, 0)
+    }
+
+    /// 修飾キー (`IBusModifierType`) を押しながらキーを送る
+    pub fn send_key_with_modifiers(&self, name: &str, modifiers: u32) -> bool {
         let c_name = CString::new(name).unwrap();
         unsafe {
             let keyval = ibus_keyval_from_name(c_name.as_ptr());
-            ibus_input_context_process_key_event(self.context, keyval, 0, 0) != 0
+            ibus_input_context_process_key_event(self.context, keyval, 0, modifiers) != 0
         }
     }
 

@@ -45,6 +45,10 @@ pub fn commands_map() -> HashMap<&'static str, Command> {
         session.escape(ui);
         true
     });
+    register("forget_candidate", |session, ui| {
+        session.forget_candidate(ui);
+        true
+    });
     register("page_up", |session, ui| {
         session.page_up(ui);
         true

@@ -45,6 +45,11 @@ impl CedarwoodKanaTrie {
         }
         self.words.push(key.to_string());
     }
+
+    pub fn remove(&mut self, key: &str) {
+        // 値は `words` の添字なので、ほかのキーの値がずれないように `words` からは消さない
+        self.cedar.erase(key);
+    }
 }
 
 impl KanaTrie for CedarwoodKanaTrie {
@@ -74,5 +79,18 @@ mod tests {
             vec!("わた", "わたし")
         );
         Ok(())
+    }
+
+    #[test]
+    fn remove_key() {
+        let mut trie =
+            CedarwoodKanaTrie::build(["わたし", "わた", "わし"].map(str::to_string).into());
+        trie.remove("わた");
+        assert!(!trie.contains("わた"));
+        assert_eq!(trie.common_prefix_search("わたしの"), ["わたし"]);
+
+        trie.update("わた");
+        assert_eq!(trie.common_prefix_search("わたしの"), ["わた", "わたし"]);
+        assert_eq!(trie.common_prefix_search("わしの"), ["わし"]);
     }
 }

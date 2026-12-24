@@ -163,6 +163,16 @@
         "Conversion"
       ],
       "key": [
+        "C-Delete",
+        "C-KP_Delete"
+      ],
+      "command": "forget_candidate"
+    },
+    {
+      "states": [
+        "Conversion"
+      ],
+      "key": [
         "Home",
         "End",
         "KP_Home",

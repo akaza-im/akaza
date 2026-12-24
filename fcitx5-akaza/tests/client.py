@@ -33,6 +33,7 @@ KEYSYMS = {
     "Escape": 0xFF1B,
     "Muhenkan": 0xFF22,
     "Henkan": 0xFF23,
+    "Delete": 0xFFFF,
 }
 CONTROL = 1 << 2
 NUM_LOCK = 1 << 4
@@ -199,6 +200,16 @@ def check_convert(client):
     client.expect(preedit="汽車", cursor=1)
     client.press("Return")
     client.expect(preedit="", committed="汽車")
+
+
+def check_forget_candidate(client):
+    # check_convert で「汽車」を学習している
+    client.press(*"kisya", "space")
+    client.expect(preedit="汽車")
+    assert client.send("Delete", CONTROL)
+    client.expect(preedit="記者", candidates=["記者", "汽車", "きしゃ", "キシャ", "ｷｼｬ"], cursor=0, committed="")
+    assert client.send("Delete", CONTROL)
+    client.expect(preedit="記者", aux="「記者」は学習していません")
 
 
 def check_keys_passed_to_application(client):

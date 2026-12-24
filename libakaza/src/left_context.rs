@@ -37,6 +37,16 @@ impl LeftContext {
         self.words.clear();
     }
 
+    /// `word` と、それより前の単語を忘れる。
+    ///
+    /// 途中の単語だけを抜くと、隣り合っていない単語がつながって見えてしまうため。
+    pub fn forget(&mut self, word: &Candidate) {
+        let is_same = |it: &Candidate| it.surface == word.surface && it.yomi == word.yomi;
+        if let Some(pos) = self.words.iter().rposition(is_same) {
+            self.words.drain(..=pos);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.words.is_empty()
     }
@@ -84,6 +94,19 @@ mod tests {
 
         context.clear();
         assert!(context.is_empty());
+    }
+
+    #[test]
+    fn forgets_word() {
+        let context = LeftContext::new(&[word("私"), word("の")]);
+        let forget = |surface| {
+            let mut context = context.clone();
+            context.forget(&word(surface));
+            context
+        };
+        assert_eq!(forget("名前"), context);
+        assert_eq!(forget("私"), LeftContext::new(&[word("の")]));
+        assert!(forget("の").is_empty());
     }
 
     #[test]

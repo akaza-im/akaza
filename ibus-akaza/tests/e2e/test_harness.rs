@@ -174,6 +174,14 @@ impl IBusTestHarness {
         assert!(self.send_key(name), "IME did not handle the key: {name}");
     }
 
+    /// Ctrl を押しながら、IME が消費するはずのキーを 1 つ送る
+    pub fn press_with_ctrl(&self, name: &str) {
+        let handled = self
+            .client()
+            .send_key_with_modifiers(name, akaza_session::key::CONTROL_MASK);
+        assert!(handled, "IME did not handle the key: Ctrl+{name}");
+    }
+
     /// 英字を 1 文字ずつ打つ
     pub fn type_text(&self, text: &str) {
         for ch in text.chars() {
