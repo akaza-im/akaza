@@ -317,7 +317,20 @@ impl InputState {
         build_string_from_clauses(&self.clauses, &self.node_selected)
     }
 
+    /// 大文字で始まる入力や URL を、変換せずに入力のまま 1 文節にしているかどうか。
+    ///
+    /// このとき文節の読みはローマ字なので、変換エンジンに渡すひらがなの読みとは位置が合わない。
+    fn is_unconverted_input(&self) -> bool {
+        matches!(self.clauses.as_slice(), [clause] if clause.first().is_some_and(|it| {
+            it.yomi == self.raw_input && it.yomi != self.romkan.to_hiragana(&self.raw_input)
+        }))
+    }
+
     pub fn extend_right(&mut self, ui: &mut dyn Frontend) {
+        if self.is_unconverted_input() {
+            // 文節は 1 つだけなので、右には伸ばせない
+            return;
+        }
         self.current_segmentation = 0;
         self.force_selected_clause = extend_right(&self.clauses, self.current_clause);
         self.on_force_selected_clause_change(ui);
@@ -325,8 +338,19 @@ impl InputState {
     }
 
     pub fn extend_left(&mut self, ui: &mut dyn Frontend) {
+        let force_selected_clause = if self.is_unconverted_input() {
+            // 縮める操作は、ひらがなとして変換し直す指示とみなす。
+            // NHK のようにひらがなにならないものと、1 文字で縮められないものは、そのままにする
+            let yomi = self.romkan.to_hiragana(&self.raw_input);
+            if yomi.contains(|c: char| c.is_ascii_alphabetic()) || yomi.chars().count() <= 1 {
+                return;
+            }
+            extend_left(&[vec![Candidate::new(&yomi, &yomi, 0_f32)]], 0)
+        } else {
+            extend_left(&self.clauses, self.current_clause)
+        };
         self.current_segmentation = 0;
-        self.force_selected_clause = extend_left(&self.clauses, self.current_clause);
+        self.force_selected_clause = force_selected_clause;
         self.on_force_selected_clause_change(ui);
         self.refresh_visible_candidates(ui);
     }

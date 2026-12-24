@@ -169,6 +169,51 @@ fn test_highlight_stays_in_preedit() {
     assert_eq!(t.screen.highlight, 1..1);
 }
 
+/// 大文字で始まる入力は変換しないが、文節を縮めたら、ひらがなとして変換し直す
+#[test]
+fn test_change_clause_length_of_uppercase_input() {
+    let mut t = Harness::new();
+    t.press("S-A");
+    t.type_text("kane");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "Akane");
+    // 右に文節がないので伸ばせない
+    t.press("S-Right");
+    assert_eq!(t.screen.preedit, "Akane");
+
+    t.press("S-Left");
+    assert_eq!(t.screen.preedit, "あかね");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("あか"));
+    t.press("S-Left");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("あ"));
+    t.press("Return");
+    assert_eq!(t.learned(), ["あ/かね"]);
+}
+
+/// ひらがなにならない入力、1 文字の入力、URL は、文節の長さを変えられない
+#[test]
+fn test_uppercase_input_that_cannot_be_split() {
+    for keys in [&["S-N", "S-H", "S-K"][..], &["S-A"]] {
+        for change in ["S-Left", "S-Right"] {
+            let mut t = Harness::new();
+            for key in keys {
+                t.press(key);
+            }
+            let input = keys.concat().replace("S-", "");
+            t.press("space");
+            t.press(change);
+            assert_eq!(t.screen.preedit, input, "{change}");
+            t.press("Return");
+            assert_eq!(t.screen.committed, input, "{change}");
+        }
+    }
+    let mut t = Harness::new();
+    t.type_text("https://a.jp");
+    t.press("space");
+    t.press("S-Left");
+    assert_eq!(t.screen.preedit, "https://a.jp");
+}
+
 #[test]
 fn test_convert_to_katakana() {
     let mut t = Harness::new();
