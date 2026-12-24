@@ -435,6 +435,10 @@ impl InputState {
         // なので、先にクリアする必要がある。
         self.clear_force_selected_clause(ui);
 
+        // 前の入力の分節パターンを捨てる。残すと、次に変換するまでの間に Tab で選べてしまう。
+        self.segmentation_alternatives.clear();
+        self.current_segmentation = 0;
+
         if self.live_conversion {
             if let Err(e) = self.henkan(ui) {
                 error!("on_raw_input_change: henkan failed: {}", e);
