@@ -1,4 +1,5 @@
 CIRRUS_DATE ?= 20251229
+VIBRATO_IPADIC_SHA256 = 4764f983b7c3a9e1cb6a5ee945e00558efd812980e0dad61224f63ee3b0475d9
 TOKENIZER_OPTS ?=
 CC100_LIMIT ?= 5000000
 CC100_WEIGHT ?= 0.3
@@ -92,8 +93,10 @@ work/cc100/extracted/_SUCCESS: work/cc100/ja.txt.xz
 
 work/vibrato/ipadic-mecab-2_7_0.tar.xz:
 	mkdir -p work/vibrato/
-	wget --show-progress --no-clobber -O work/vibrato/ipadic-mecab-2_7_0.tar.xz \
+	wget --show-progress -O $@.tmp \
 		https://github.com/daac-tools/vibrato/releases/download/v0.5.0/ipadic-mecab-2_7_0.tar.xz
+	echo "$(VIBRATO_IPADIC_SHA256)  $@.tmp" | sha256sum -c -
+	mv $@.tmp $@
 
 work/vibrato/ipadic-mecab-2_7_0/system.dic: work/vibrato/ipadic-mecab-2_7_0.tar.xz
 	mkdir -p work/vibrato/
