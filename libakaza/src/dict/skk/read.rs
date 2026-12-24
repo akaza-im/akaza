@@ -60,6 +60,10 @@ pub fn parse_skkdict(src: &str) -> Result<HashMap<String, Vec<String>>> {
             info!("Invalid line: {}", line);
             continue;
         };
+        if yomi.is_empty() {
+            info!("No reading: {}", line);
+            continue;
+        }
 
         // 読み仮名がアルファベットのものは除外する。
         // `kk /株式会社/` のようなエントリーがライブコンバージョン時に邪魔になるため。
@@ -80,7 +84,6 @@ pub fn parse_skkdict(src: &str) -> Result<HashMap<String, Vec<String>>> {
             .map(|s| comment_regex.replace(s, "").to_string())
             .filter(|it| !it.is_empty())
             .collect();
-        assert!(!yomi.is_empty(), "yomi must not empty: line={line}");
         target.insert(yomi.to_string(), surfaces);
     }
 
@@ -142,6 +145,19 @@ mod tests {
             kk /株式会社/\n";
         let dict = parse_skkdict(src)?;
         assert_eq!(dict.get("kk"), None);
+
+        Ok(())
+    }
+
+    /// 読みのない行があっても、ほかの行は読み込む
+    #[test]
+    fn line_without_reading() -> anyhow::Result<()> {
+        let src = ";; okuri-nasi entries.\n \
+            /粉/\n\
+            お /尾/\n";
+        let dict = parse_skkdict(src)?;
+        assert_eq!(dict.len(), 1);
+        assert_eq!(*dict.get("お").unwrap(), vec!["尾".to_string()]);
 
         Ok(())
     }
