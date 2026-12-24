@@ -73,6 +73,9 @@ public:
     Ui(AkazaEngine *engine, fcitx::InputContext *ic)
         : engine_(engine), ic_(ic) {
         ui_.context = this;
+        // パスワード欄でも、利用者の設定によっては入力メソッドが有効になる
+        ui_.isPrivate = ic->capabilityFlags().testAny(
+            fcitx::CapabilityFlag::PasswordOrSensitive);
         ui_.commitText = [](void *context, const char *text) {
             self(context)->ic_->commitString(text);
         };

@@ -23,6 +23,7 @@ RECEIVE_TIMEOUT = 5
 
 PREEDIT = 1 << 1
 FORMATTED_PREEDIT = 1 << 4
+SENSITIVE = 1 << 36
 CLIENT_SIDE_PANEL = 1 << 39
 
 KEYSYMS = {
@@ -120,8 +121,12 @@ class Client:
         self.ic.connect_to_signal("CommitString", self.on_commit)
         self.ic.connect_to_signal("UpdateFormattedPreedit", self.on_preedit)
         self.ic.connect_to_signal("UpdateClientSideUI", self.on_ui)
-        self.ic.SetCapability(dbus.UInt64(PREEDIT | FORMATTED_PREEDIT | CLIENT_SIDE_PANEL))
+        self.set_capability()
         self.ic.FocusIn()
+
+    def set_capability(self, extra=0):
+        flags = PREEDIT | FORMATTED_PREEDIT | CLIENT_SIDE_PANEL | extra
+        self.ic.SetCapability(dbus.UInt64(flags))
 
     def on_commit(self, text):
         self.committed += text
@@ -173,6 +178,18 @@ def check_left_context(client):
     client.ic.Reset()
     client.press(*"kisya", "space")
     client.expect(preedit="記者", committed="のの")
+
+
+def check_private_field_does_not_learn(client):
+    client.set_capability(SENSITIVE)
+    client.press(*"kisya", "space")
+    client.expect(preedit="記者")
+    client.press("space", "Return")
+    client.expect(preedit="", committed="汽車")
+    # 学習していれば「汽車」が先に出る
+    client.set_capability()
+    client.press(*"kisya", "space")
+    client.expect(preedit="記者", committed="汽車")
 
 
 def check_convert(client):

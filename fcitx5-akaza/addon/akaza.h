@@ -23,6 +23,8 @@ enum AkazaInputMode {
 // 文字列は UTF-8 で、関数から戻るまで有効。空なら表示しない。
 struct AkazaUi {
     void *context;
+    // 確定した内容を学習してほしくない入力欄か
+    bool isPrivate;
     void (*commitText)(void *context, const char *text);
     void (*updatePreedit)(void *context, const char *text);
     void (*updateAuxiliaryText)(void *context, const char *text);

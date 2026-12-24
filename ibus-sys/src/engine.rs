@@ -34,7 +34,16 @@ unsafe extern "C" {
 
     pub fn ibus_engine_register_properties(engine: *mut IBusEngine, prop_list: *mut IBusPropList);
 
+    pub fn ibus_engine_get_content_type(
+        engine: *mut IBusEngine,
+        purpose: *mut guint,
+        hints: *mut guint,
+    );
+
     pub fn ibus_engine_update_property(engine: *mut IBusEngine, prop: *mut IBusProperty);
 }
+
+/// 入力した内容を学習しないように求める `IBusInputHints` のフラグ
+pub const IBUS_INPUT_HINT_PRIVATE: guint = 1 << 11;
 
 pub type IBusEngine = [u64; 11usize];

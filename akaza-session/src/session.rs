@@ -31,6 +31,8 @@ pub struct Session {
 
     // ==== 現在の入力状態を保持 ====
     state: InputState,
+    /// 学習してほしくない入力欄にいるか
+    private: bool,
 }
 
 impl Session {
@@ -54,6 +56,7 @@ impl Session {
             space_style: config.space_style,
             use_left_context: config.use_left_context,
             keymap: KeyvalMap::new(keymap, keyval_from_name),
+            private: false,
         })
     }
 
@@ -110,6 +113,22 @@ impl Session {
     /// 直前に確定した語を忘れ、次の変換を文頭から始まるものとして扱う。
     pub fn clear_left_context(&mut self) {
         self.state.left_context.clear();
+    }
+
+    /// 学習してほしくない入力欄かどうかを伝える。`true` の間は、確定した内容を学習しない。
+    ///
+    /// ほかの操作の前に、毎回呼んでよい。
+    pub fn set_private(&mut self, private: bool) {
+        if private == self.private {
+            return;
+        }
+        if !private && !self.state.get_raw_input().is_empty() {
+            // 学習してほしくない欄で打った内容が残っている間は、欄が変わっても学習しない
+            return;
+        }
+        self.private = private;
+        // 前の欄で確定した語とのつながりを、次の欄で学習しない
+        self.clear_left_context();
     }
 
     fn handle_key_event(
@@ -315,12 +334,12 @@ impl Session {
         self.clear_left_context();
     }
 
-    /// 変換結果を確定し、学習する。
+    /// 変換結果を確定し、学習する。学習してほしくない入力欄では、確定だけをする。
     ///
     /// ひらがなのまま確定する [`Self::commit_preedit`] では学習しない。サジェストの表示中は、
     /// 選んでいない候補が `clauses` に入っているため。
     pub fn commit_candidate(&mut self, ui: &mut dyn Frontend) {
-        if !self.state.clauses.is_empty() {
+        if !self.private && !self.state.clauses.is_empty() {
             self.state
                 .engine
                 .learn_with_context(&self.state.get_first_candidates(), &self.state.left_context);

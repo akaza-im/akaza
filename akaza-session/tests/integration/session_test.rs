@@ -403,3 +403,42 @@ fn test_left_context() {
         assert_eq!(t.screen.preedit, expected, "{name}");
     }
 }
+
+/// 学習してほしくない入力欄では、変換はできるが学習はしない
+#[test]
+fn test_private_field_does_not_learn() {
+    let mut t = Harness::new();
+    t.session.set_private(true);
+    t.type_text("kisya");
+    t.press("space");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "記者");
+    assert!(t.learned().is_empty());
+
+    // ほかの入力欄に移れば、また学習する。前の欄で確定した語は文脈に使わない
+    t.session.set_private(false);
+    t.type_text("kisya");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "記者");
+    t.press("Return");
+    assert_eq!(t.learned(), ["記者"]);
+}
+
+/// 学習してほしくない入力欄で打った内容は、欄が変わってから確定しても学習しない
+#[test]
+fn test_input_started_in_private_field_is_not_learned() {
+    let mut t = Harness::new();
+    t.session.set_private(true);
+    t.type_text("kisya");
+    t.session.set_private(false);
+    t.press("space");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "記者");
+    assert!(t.learned().is_empty());
+
+    t.session.set_private(false);
+    t.type_text("kisya");
+    t.press("space");
+    t.press("Return");
+    assert_eq!(t.learned(), ["記者"]);
+}
