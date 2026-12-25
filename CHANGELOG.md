@@ -1,5 +1,10 @@
 # Changelog
 
+## [v2026.1225.0](https://github.com/akaza-im/akaza/compare/v2026.1224.0...v2026.1225.0) - 2026-12-25
+
+- 変換中に Ctrl+Delete で、選んでいる単語の学習内容を忘れる by @tokuhirom in https://github.com/akaza-im/akaza/pull/649
+- rsmarisa を 1.0.0 に更新 by @tokuhirom in https://github.com/akaza-im/akaza/pull/651
+
 ## [v2026.1224.0](https://github.com/akaza-im/akaza/compare/v2026.1223.0...v2026.1224.0) - 2026-12-24
 
 - 文節を伸縮したとき、候補の一覧も更新する by @tokuhirom in https://github.com/akaza-im/akaza/pull/636
