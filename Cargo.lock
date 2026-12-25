@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-conf"
-version = "2026.1224.0"
+version = "2026.1225.0"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-data"
-version = "2026.1224.0"
+version = "2026.1225.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-dict"
-version = "2026.1224.0"
+version = "2026.1225.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-session"
-version = "2026.1224.0"
+version = "2026.1225.0"
 dependencies = [
  "anyhow",
  "kelp",
@@ -317,9 +317,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -327,9 +327,9 @@ dependencies = [
 
 [[package]]
 name = "cedarwood"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa7c526229524153ba5c10d8353866e7459708ee3c1a90d0ac3c2b938fe399bf"
+checksum = "7f3d336fff326b789ece4ff51d442f1ffc4862fb45a0b2a7432cba021489b457"
 dependencies = [
  "smallvec",
 ]
@@ -643,7 +643,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fcitx5-akaza"
-version = "2026.1224.0"
+version = "2026.1225.0"
 dependencies = [
  "akaza-session",
  "anyhow",
@@ -1108,7 +1108,7 @@ dependencies = [
 
 [[package]]
 name = "ibus-akaza"
-version = "2026.1224.0"
+version = "2026.1225.0"
 dependencies = [
  "akaza-session",
  "anyhow",
@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "ibus-sys"
-version = "2026.1224.0"
+version = "2026.1225.0"
 
 [[package]]
 name = "indexmap"
@@ -1262,7 +1262,7 @@ checksum = "70048d97b51d107a6cf295d42210d298f0eb7d37f0518b88c816a74b8ce15f41"
 
 [[package]]
 name = "libakaza"
-version = "2026.1224.0"
+version = "2026.1225.0"
 dependencies = [
  "aes",
  "anyhow",
