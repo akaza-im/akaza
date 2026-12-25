@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-conf"
-version = "2026.1222.1"
+version = "2026.1224.0"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-data"
-version = "2026.1222.1"
+version = "2026.1224.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-dict"
-version = "2026.1222.1"
+version = "2026.1224.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-session"
-version = "2026.1222.1"
+version = "2026.1224.0"
 dependencies = [
  "anyhow",
  "kelp",
@@ -643,7 +643,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fcitx5-akaza"
-version = "2026.1222.1"
+version = "2026.1224.0"
 dependencies = [
  "akaza-session",
  "anyhow",
@@ -1108,7 +1108,7 @@ dependencies = [
 
 [[package]]
 name = "ibus-akaza"
-version = "2026.1222.1"
+version = "2026.1224.0"
 dependencies = [
  "akaza-session",
  "anyhow",
@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "ibus-sys"
-version = "2026.1222.1"
+version = "2026.1224.0"
 
 [[package]]
 name = "indexmap"
@@ -1262,7 +1262,7 @@ checksum = "70048d97b51d107a6cf295d42210d298f0eb7d37f0518b88c816a74b8ce15f41"
 
 [[package]]
 name = "libakaza"
-version = "2026.1222.1"
+version = "2026.1224.0"
 dependencies = [
  "aes",
  "anyhow",
@@ -1672,9 +1672,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rsmarisa"
-version = "0.4.4"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6309ef3af580bf0c636fb638638519e414eb6545443c521aa1332c131db4a019"
+checksum = "87037ae49b03fc16b1b1ee49ff14ed27850563da4e31b3e2548ce942844607e9"
 dependencies = [
  "clap",
  "memmap2",
