@@ -389,19 +389,59 @@ impl UserData {
             return false;
         }
 
-        // 同じ読みの単語がほかになければ、その読みで区切ることもやめる
-        let is_used = self.dict.contains_key(&word.yomi)
+        self.remove_unused_yomi(&word.yomi);
+        self.need_save = true;
+        true
+    }
+
+    /// 単語を登録する。次の変換から候補に出る。すでに登録されていれば `false` を返す。
+    pub fn add_word(&mut self, yomi: &str, surface: &str) -> bool {
+        if yomi.is_empty() || surface.is_empty() {
+            return false;
+        }
+        let surfaces = self.dict.entry(yomi.to_string()).or_default();
+        if surfaces.iter().any(|it| it == surface) {
+            return false;
+        }
+        surfaces.push(surface.to_string());
+
+        let mut kana_trie = self.kana_trie.lock().unwrap();
+        if !kana_trie.contains(yomi) {
+            kana_trie.update(yomi);
+        }
+        self.need_save = true;
+        true
+    }
+
+    /// 登録した単語を消す。学習した内容は残る。登録されていなければ `false` を返す。
+    pub fn remove_word(&mut self, yomi: &str, surface: &str) -> bool {
+        let Some(surfaces) = self.dict.get_mut(yomi) else {
+            return false;
+        };
+        let len = surfaces.len();
+        surfaces.retain(|it| it != surface);
+        if surfaces.len() == len {
+            return false;
+        }
+        if surfaces.is_empty() {
+            self.dict.remove(yomi);
+        }
+        self.remove_unused_yomi(yomi);
+        self.need_save = true;
+        true
+    }
+
+    /// その読みの単語がもうなければ、その読みで区切ることをやめる
+    fn remove_unused_yomi(&self, yomi: &str) {
+        let is_used = self.dict.contains_key(yomi)
             || self
                 .unigram_user_stats
                 .word_count
                 .keys()
-                .any(|key| key.split_once('/').is_some_and(|(_, it)| it == word.yomi));
+                .any(|key| key.split_once('/').is_some_and(|(_, it)| it == yomi));
         if !is_used {
-            self.kana_trie.lock().unwrap().remove(&word.yomi);
+            self.kana_trie.lock().unwrap().remove(yomi);
         }
-
-        self.need_save = true;
-        true
     }
 
     pub fn write_user_files(&mut self) -> Result<()> {
@@ -676,6 +716,35 @@ mod tests {
         assert!(user_data.forget(&compound));
         assert!(user_data.dict.is_empty());
         assert!(!user_data.kana_trie.lock().unwrap().contains("あかざかな"));
+    }
+
+    #[test]
+    fn test_add_and_remove_word() {
+        let has_yomi = |data: &UserData| data.kana_trie.lock().unwrap().contains("あかざ");
+        let mut user_data = UserData::default();
+
+        assert!(user_data.add_word("あかざ", "藜"));
+        assert!(user_data.need_save);
+        assert!(!user_data.add_word("あかざ", "藜"), "重ねて登録しない");
+        assert!(user_data.add_word("あかざ", "赤座"));
+        assert_eq!(user_data.dict["あかざ"], ["藜", "赤座"]);
+        assert!(has_yomi(&user_data));
+
+        assert!(user_data.remove_word("あかざ", "藜"));
+        assert!(!user_data.remove_word("あかざ", "藜"));
+        assert!(has_yomi(&user_data));
+        assert!(user_data.remove_word("あかざ", "赤座"));
+        assert!(user_data.dict.is_empty());
+        assert!(!has_yomi(&user_data));
+
+        // 学習した内容があれば、読みは残る
+        user_data.add_word("あかざ", "藜");
+        user_data.record_entries(&[Candidate::new("あかざ", "藜", 0.0)]);
+        assert!(user_data.remove_word("あかざ", "藜"));
+        assert!(has_yomi(&user_data));
+
+        assert!(!user_data.add_word("", "藜"));
+        assert!(!user_data.add_word("あかざ", ""));
     }
 
     /// 数字で入力した単語は、数をまとめて学習しているので、まとめて忘れる
