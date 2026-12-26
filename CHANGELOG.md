@@ -1,5 +1,9 @@
 # Changelog
 
+## [v2026.1226.1](https://github.com/akaza-im/akaza/compare/v2026.1226.0...v2026.1226.1) - 2026-12-26
+
+- UserData に、単語を登録・削除するメソッドを足す by @tokuhirom in https://github.com/akaza-im/akaza/pull/658
+
 ## [v2026.1226.0](https://github.com/akaza-im/akaza/compare/v2026.1225.0...v2026.1226.0) - 2026-12-26
 
 - Bump the github-actions group with 2 updates by @dependabot[bot] in https://github.com/akaza-im/akaza/pull/653
