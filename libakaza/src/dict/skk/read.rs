@@ -6,7 +6,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use encoding_rs::Encoding;
 use log::info;
-use regex::Regex;
 
 use crate::dict::merge_dict::merge_dict;
 use crate::dict::skk::ari2nasi::Ari2Nasi;
@@ -24,8 +23,7 @@ pub fn read_skkdict(
     let mut buf: Vec<u8> = Vec::new();
     BufReader::new(file).read_to_end(&mut buf)?;
     let (decoded, _, _) = encoding.decode(buf.as_slice());
-    let decoded = decoded.to_string();
-    parse_skkdict(decoded.as_str())
+    parse_skkdict(&decoded)
 }
 
 /**
@@ -35,8 +33,6 @@ pub fn parse_skkdict(src: &str) -> Result<HashMap<String, Vec<String>>> {
     let mut ari: HashMap<String, Vec<String>> = HashMap::new();
     let mut nasi: HashMap<String, Vec<String>> = HashMap::new();
     let mut target = &mut ari;
-
-    let comment_regex = Regex::new(";.*")?;
 
     for line in src.lines() {
         if line.starts_with(";;") {
@@ -81,8 +77,10 @@ pub fn parse_skkdict(src: &str) -> Result<HashMap<String, Vec<String>>> {
             .trim_start_matches('/')
             .trim_end_matches('/')
             .split('/')
-            .map(|s| comment_regex.replace(s, "").to_string())
+            // `;` より後ろは注釈
+            .map(|s| s.split_once(';').map_or(s, |(surface, _)| surface))
             .filter(|it| !it.is_empty())
+            .map(str::to_string)
             .collect();
         target.insert(yomi.to_string(), surfaces);
     }
@@ -145,6 +143,17 @@ mod tests {
             kk /株式会社/\n";
         let dict = parse_skkdict(src)?;
         assert_eq!(dict.get("kk"), None);
+
+        Ok(())
+    }
+
+    /// 候補の `;` より後ろは注釈なので取り除く
+    #[test]
+    fn annotation() -> anyhow::Result<()> {
+        let src = ";; okuri-nasi entries.\n\
+            こうえん /公園;park/講演;speech;lecture/後援/\n";
+        let dict = parse_skkdict(src)?;
+        assert_eq!(*dict.get("こうえん").unwrap(), vec!["公園", "講演", "後援"]);
 
         Ok(())
     }

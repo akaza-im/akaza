@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::thread;
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -12,8 +13,16 @@ use crate::dict::skk::read::read_skkdict;
 
 pub fn load_dicts(dict_configs: &[DictConfig]) -> Result<HashMap<String, Vec<String>>> {
     let mut dicts: Vec<HashMap<String, Vec<String>>> = Vec::new();
-    for dict_config in dict_configs {
-        match load_dict(dict_config) {
+    // 辞書ごとに別のスレッドで読む。優先順位は変わらないように、結果は設定の順に並べる
+    let loaded: Vec<_> = thread::scope(|scope| {
+        let threads: Vec<_> = dict_configs
+            .iter()
+            .map(|dict_config| scope.spawn(move || load_dict(dict_config)))
+            .collect();
+        threads.into_iter().map(|it| it.join().unwrap()).collect()
+    });
+    for (dict_config, loaded) in dict_configs.iter().zip(loaded) {
+        match loaded {
             Ok(dict) => {
                 dicts.push(dict);
             }
