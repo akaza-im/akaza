@@ -6,6 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 
 use super::v2_codec;
 
@@ -152,6 +153,24 @@ fn write_v2_encrypted(path: &str, key: &[u8], plaintext: &[u8]) -> Result<()> {
     fs::rename(&tmp_path, path)?;
 
     Ok(())
+}
+
+/// 読み込めなかったファイルを、同じディレクトリに別名で残す。残した先のパスを返す。
+///
+/// 名前は `<元の名前>.unreadable`。すでにあれば `.unreadable.1`, `.unreadable.2`, ... とする。
+pub(crate) fn set_aside(path: &Path) -> Result<PathBuf> {
+    let mut base = path.as_os_str().to_owned();
+    base.push(".unreadable");
+    let mut dest = PathBuf::from(&base);
+    let mut n = 0;
+    while dest.try_exists()? {
+        n += 1;
+        let mut name = base.clone();
+        name.push(format!(".{n}"));
+        dest = PathBuf::from(name);
+    }
+    fs::rename(path, &dest)?;
+    Ok(dest)
 }
 
 #[cfg(test)]
