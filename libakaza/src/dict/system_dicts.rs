@@ -8,7 +8,7 @@ use crate::atomic_file::replace_file;
 use crate::config::DictConfig;
 use crate::dict::cache_process::{self, CacheProcess};
 use crate::dict::lexicon::{self, Lexicon};
-use crate::dict::loader::load_dicts;
+use crate::dict::loader::with_candidates;
 use crate::lm::system_unigram_lm::MarisaSystemUnigramLM;
 use crate::xdg_dirs::BaseDirectories;
 
@@ -142,7 +142,9 @@ fn build_lexicon(dicts: &[DictConfig], unigram_model: &str) -> Result<Vec<u8>> {
     // 読み込んでいる間にファイルが変わったら次回作り直せるように、先に取得する
     let source_key = source_key(dicts, unigram_model)?;
     let open_lm = || MarisaSystemUnigramLM::load(unigram_model);
-    lexicon::build(load_dicts(dicts)?, open_lm, &source_key)
+    with_candidates(dicts, |candidates| {
+        lexicon::build(candidates, open_lm, &source_key)
+    })
 }
 
 /// キャッシュの作成元を表す文字列。これが一致する間だけ、キャッシュを使い続ける。

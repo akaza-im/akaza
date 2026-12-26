@@ -13,28 +13,60 @@ const KANA: std::ops::Range<u32> = 0x3040..0x3100;
 
 type Table = Vec<String>;
 
-fn convert(text: &str, table: &'static OnceLock<Table>, convert: fn(&str) -> String) -> String {
+/// 1 文字ずつ変換して `f` に渡す。`f` が `false` を返したら、そこでやめて `false` を返す。
+fn convert_each(
+    text: &str,
+    table: &'static OnceLock<Table>,
+    convert: fn(&str) -> String,
+    mut f: impl FnMut(&str) -> bool,
+) -> bool {
     let table = table.get_or_init(|| {
         KANA.map(|code| convert(char::from_u32(code).unwrap().encode_utf8(&mut [0; 4])))
             .collect()
     });
-    let mut converted = String::with_capacity(text.len());
-    for c in text.chars() {
+    text.chars().all(|c| {
+        let mut buf = [0; 4];
         match (c as u32).checked_sub(KANA.start) {
-            Some(index) if (index as usize) < table.len() => {
-                converted.push_str(&table[index as usize])
-            }
-            _ if c.is_ascii() => converted.push(c),
-            _ => converted.push_str(&convert(c.encode_utf8(&mut [0; 4]))),
+            Some(index) if (index as usize) < table.len() => f(&table[index as usize]),
+            _ if c.is_ascii() => f(c.encode_utf8(&mut buf)),
+            _ => f(&convert(c.encode_utf8(&mut buf))),
         }
-    }
+    })
+}
+
+fn convert(text: &str, table: &'static OnceLock<Table>, convert: fn(&str) -> String) -> String {
+    let mut converted = String::with_capacity(text.len());
+    convert_each(text, table, convert, |c| {
+        converted.push_str(c);
+        true
+    });
     converted
+}
+
+static KATAKANA: OnceLock<Table> = OnceLock::new();
+
+fn char_to_katakana(c: &str) -> String {
+    hira2kata(c, ConvOption::default())
 }
 
 /// ひらがなを全角カタカナにする
 pub(crate) fn to_katakana(text: &str) -> String {
-    static TABLE: OnceLock<Table> = OnceLock::new();
-    convert(text, &TABLE, |c| hira2kata(c, ConvOption::default()))
+    convert(text, &KATAKANA, char_to_katakana)
+}
+
+/// `text` が、`hiragana` を全角カタカナにしたものか。変換した文字列を作らずに調べる。
+pub(crate) fn is_katakana_of(text: &str, hiragana: &str) -> bool {
+    let mut rest = text;
+    let matched = convert_each(hiragana, &KATAKANA, char_to_katakana, |c| {
+        match rest.strip_prefix(c) {
+            Some(it) => {
+                rest = it;
+                true
+            }
+            None => false,
+        }
+    });
+    matched && rest.is_empty()
 }
 
 /// 全角カタカナなどを半角にする
@@ -55,5 +87,16 @@ mod tests {
         text.push_str("東京タワーがぱゔ🍣");
         assert_eq!(to_katakana(&text), hira2kata(&text, ConvOption::default()));
         assert_eq!(to_halfwidth(&text), z2h(&text, ConvOption::default()));
+    }
+
+    #[test]
+    fn compares_without_converting() {
+        assert!(is_katakana_of("タコ", "たこ"));
+        assert!(is_katakana_of("ラーメン1", "らーめん1"));
+        assert!(is_katakana_of("", ""));
+        assert!(!is_katakana_of("たこ", "たこ"));
+        assert!(!is_katakana_of("タコ", "たこや"));
+        assert!(!is_katakana_of("タコヤキ", "たこ"));
+        assert!(!is_katakana_of("蛸", "たこ"));
     }
 }
