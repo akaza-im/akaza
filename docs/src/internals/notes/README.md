@@ -14,6 +14,7 @@
 - [構造化パーセプトロン評価レポート](structured-perceptron-evaluation.md) — スコアベース構造化パーセプトロンの実装と評価結果
 - [OSS 日本語 IME の動向調査 (2026-12)](oss-ime-trends-2026-12.md) — 他の OSS IME の変換方式・機能・精度の調査
 - [Jasmine との精度差の調査と選び直しの試作 (2026-12)](jasmine-gap-2026-12.md) — 差の原因の切り分けと、word2vec・単語 3-gram・2-gram の計算式などを試した結果
+- [辞書キャッシュの作成の高速化 (2026-12)](dict-cache-build-speed-2026-12.md) — プロファイルの結果と、採用した案・効かなかった案の実測
 - 前処理
   - [漢方薬の読み問題](preproc/kanpoyaku.md) — kytea の分割誤り対応
   - [MeCab 形態素解析](preproc/mecab.md) — 形態素解析の粒度問題

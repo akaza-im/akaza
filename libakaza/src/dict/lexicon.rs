@@ -38,7 +38,6 @@
 //! ```
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fs::File;
 use std::ops::Range;
 use std::sync::Arc;
@@ -48,11 +47,12 @@ use anyhow::{Context, Result, ensure};
 use memmap2::Mmap;
 use rsmarisa::grimoire::io::Writer;
 use rsmarisa::{Agent, Keyset, Trie};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
+use crate::dict::candidates::Candidates;
 use crate::kana_kanji::base::{KanaKanjiDict, ScoredSurface};
 use crate::kana_trie::base::KanaTrie;
-use crate::katakana::to_katakana;
+use crate::katakana::{is_katakana_of, to_katakana};
 use crate::lm::base::SystemUnigramLM;
 use crate::lm::ngram_table::{BitWriter, Bytes, bit_width, read_bits};
 use crate::lm::word_lookup::find_word;
@@ -294,72 +294,61 @@ impl KanaTrie for Lexicon {
     }
 }
 
-/// 辞書の 1 行。候補の種別を調べるために、読みのカタカナ表記も持つ。
-struct DictRow<'a> {
-    yomi: &'a str,
-    katakana: String,
-    surfaces: &'a [String],
-}
-
-impl DictRow<'_> {
-    fn kind(&self, surface: &str) -> u32 {
-        if surface == self.yomi {
-            KIND_YOMI
-        } else if surface == self.katakana {
-            KIND_KATAKANA
-        } else {
-            KIND_SURFACE
-        }
-    }
-}
-
 /// 辞書と言語モデルから、索引のファイルの中身を作る。
 ///
 /// 候補は 100 万件を超えるので、言語モデルは複数のスレッドで引く。言語モデルはスレッド間で共有
 /// できないため、スレッドごとに `open_lm` で開く。結果はスレッドの数によらず同じになる。
 pub(crate) fn build<L: SystemUnigramLM>(
-    dict: HashMap<String, Vec<String>>,
+    dict: &Candidates,
     open_lm: impl Fn() -> Result<L> + Sync,
     source_key: &str,
 ) -> Result<Vec<u8>> {
-    let mut dict: Vec<DictRow> = dict
-        .iter()
-        .filter(|(yomi, surfaces)| !yomi.is_empty() && !surfaces.is_empty())
-        .map(|(yomi, surfaces)| DictRow {
-            yomi,
-            katakana: to_katakana(yomi),
-            surfaces,
-        })
-        .collect();
+    // 候補ごとの種別と、KIND_SURFACE なら表記の番号。候補の通し番号順に並ぶ
+    let mut kinds: Vec<(u32, u32)> = Vec::new();
+    let mut surfaces: Vec<&str> = Vec::new();
+    let mut surface_indexes: FxHashMap<&str, u32> = FxHashMap::default();
+    for row in 0..dict.len() {
+        let yomi = dict.yomi(row);
+        kinds.extend(dict.surfaces(row).iter().map(|surface| {
+            if *surface == yomi {
+                (KIND_YOMI, 0)
+            } else if is_katakana_of(surface, yomi) {
+                (KIND_KATAKANA, 0)
+            } else {
+                let index = *surface_indexes.entry(surface).or_insert_with(|| {
+                    surfaces.push(surface);
+                    surfaces.len() as u32 - 1
+                });
+                (KIND_SURFACE, index)
+            }
+        }));
+    }
+    drop(surface_indexes);
 
-    let (surfaces, yomis) = thread::scope(|scope| {
-        let yomis = scope.spawn(|| build_trie(dict.iter().map(|row| row.yomi)));
-        let surfaces: FxHashSet<&str> = dict
-            .iter()
-            .flat_map(|row| row.surfaces.iter().map(move |surface| (row, surface)))
-            .filter(|(row, surface)| row.kind(surface) == KIND_SURFACE)
-            .map(|(_, surface)| surface.as_str())
-            .collect();
-        (build_trie(surfaces.into_iter()), yomis.join().unwrap())
+    let (surface_trie, yomi_trie) = thread::scope(|scope| {
+        let yomis = scope.spawn(|| build_trie((0..dict.len()).map(|row| dict.yomi(row))));
+        (build_trie(surfaces.iter().copied()), yomis.join().unwrap())
     });
-    let (surface_trie, surface_ids) = surfaces?;
-    let (yomi_trie, yomi_ids) = yomis?;
-    dict.sort_by_cached_key(|row| yomi_ids[row.yomi]);
+    let (surface_trie, surface_ids) = surface_trie?;
+    let (yomi_trie, yomi_ids) = yomi_trie?;
+    // 読みの ID 順に並べた、dict の行番号
+    let mut order = vec![0; dict.len()];
+    for (row, id) in yomi_ids.iter().enumerate() {
+        order[*id as usize] = row;
+    }
 
-    let words = find_words(&dict, open_lm)?;
+    let words = find_words(dict, &order, open_lm)?;
 
     let mut costs: Vec<f32> = Vec::new();
     let mut cost_indexes: FxHashMap<u32, u32> = FxHashMap::default();
     let mut max_word_id = 0;
-    let mut rows: Vec<Vec<Entry>> = Vec::with_capacity(dict.len());
-    let mut words = words.into_iter().flatten();
-    for dict_row in &dict {
-        // zip は表記を先に取り出すので、行の終わりで次の行の結果を読み飛ばすことはない
-        let row = dict_row.surfaces.iter().zip(&mut words);
-        let row = row.map(|(surface, word)| {
-            let kind = dict_row.kind(surface);
+    let candidates = order.iter().flat_map(|row| dict.range(*row));
+    let entries: Vec<Entry> = candidates
+        .zip(words.into_iter().flatten())
+        .map(|(candidate, word)| {
+            let (kind, surface) = kinds[candidate];
             let surface_id = match kind {
-                KIND_SURFACE => surface_ids[surface.as_str()],
+                KIND_SURFACE => surface_ids[surface as usize],
                 _ => 0,
             };
             let word = word.map(|(word_id, cost)| {
@@ -375,9 +364,8 @@ pub(crate) fn build<L: SystemUnigramLM>(
                 surface_id,
                 word,
             }
-        });
-        rows.push(row.collect());
-    }
+        })
+        .collect();
 
     let widths = Widths {
         surface: bit_width(surface_ids.len() as u32),
@@ -394,12 +382,14 @@ pub(crate) fn build<L: SystemUnigramLM>(
 
     let mut row_offsets = Vec::new();
     let mut writer = BitWriter::default();
-    for (i, row) in rows.iter().enumerate() {
+    let mut entries = entries.iter();
+    for (i, row) in order.iter().enumerate() {
         if i % ROWS_PER_BLOCK == 0 {
             row_offsets.extend(u32::try_from(writer.len)?.to_le_bytes());
         }
-        for (j, entry) in row.iter().enumerate() {
-            let is_last = j + 1 == row.len();
+        let len = dict.range(*row).len();
+        for (j, entry) in entries.by_ref().take(len).enumerate() {
+            let is_last = j + 1 == len;
             let flags = is_last as u32 | entry.kind << 1 | (entry.word.is_some() as u32) << 3;
             writer.push(flags, 4);
             if entry.kind == KIND_SURFACE {
@@ -422,7 +412,7 @@ pub(crate) fn build<L: SystemUnigramLM>(
         &trie_bytes(&surface_trie)?,
     ];
     let mut out = MAGIC.to_vec();
-    out.extend(u32::try_from(rows.len())?.to_le_bytes());
+    out.extend(u32::try_from(dict.len())?.to_le_bytes());
     out.extend([
         widths.surface as u8,
         widths.word_id as u8,
@@ -443,24 +433,29 @@ pub(crate) fn build<L: SystemUnigramLM>(
 /// 言語モデルで見つかった単語の ID とコスト
 type FoundWord = Option<(i32, f32)>;
 
-/// すべての候補を言語モデルで引き、辞書の順に並べて返す。外側の `Vec` はスレッドごとの区切り。
+/// すべての候補を言語モデルで引き、`order` の順に並べて返す。
+///
+/// 外側の `Vec` はスレッドごとの区切り。
 fn find_words<L: SystemUnigramLM>(
-    dict: &[DictRow],
+    dict: &Candidates,
+    order: &[usize],
     open_lm: impl Fn() -> Result<L> + Sync,
 ) -> Result<Vec<Vec<FoundWord>>> {
     let num_threads = thread::available_parallelism().map_or(1, |it| it.get());
-    let chunk_len = dict.len().div_ceil(num_threads).max(1);
+    let chunk_len = order.len().div_ceil(num_threads).max(1);
     let open_lm = &open_lm;
     thread::scope(|scope| {
-        let threads: Vec<_> = dict
+        let threads: Vec<_> = order
             .chunks(chunk_len)
             .map(|chunk| {
                 scope.spawn(move || {
                     let lm = open_lm()?;
                     let words = chunk.iter().flat_map(|row| {
-                        let surfaces = row.surfaces.iter();
-                        surfaces.map(|surface| find_word(&lm, surface, row.yomi))
+                        let yomi = dict.yomi(*row);
+                        let surfaces = dict.surfaces(*row).iter();
+                        surfaces.map(move |surface| (surface, yomi))
                     });
+                    let words = words.map(|(surface, yomi)| find_word(&lm, surface, yomi));
                     Ok(words.collect())
                 })
             })
@@ -469,16 +464,15 @@ fn find_words<L: SystemUnigramLM>(
     })
 }
 
-/// trie を作り、キーと ID の対応も返す。
-fn build_trie<'a>(keys: impl Iterator<Item = &'a str>) -> Result<(Trie, FxHashMap<&'a str, u32>)> {
-    let keys: Vec<&str> = keys.collect();
+/// trie を作り、渡した順に並べたキーの ID も返す。
+fn build_trie<'a>(keys: impl Iterator<Item = &'a str>) -> Result<(Trie, Vec<u32>)> {
     let mut keyset = Keyset::new();
-    for key in &keys {
+    for key in keys {
         keyset.push_back_str(key)?;
     }
     let mut trie = Trie::new();
     trie.build(&mut keyset, 0);
-    let ids = (0..keys.len()).map(|i| (keys[i], keyset.get(i).id() as u32));
+    let ids = (0..keyset.num_keys()).map(|i| keyset.get(i).id() as u32);
     Ok((trie, ids.collect()))
 }
 
@@ -494,7 +488,10 @@ fn u32_at(bytes: &[u8], pos: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
+    use crate::dict::candidates::CandidatesBuilder;
     use crate::lm::system_unigram_lm::MarisaSystemUnigramLMBuilder;
 
     fn strings(items: &[&str]) -> Vec<String> {
@@ -511,7 +508,15 @@ mod tests {
     }
 
     fn lexicon(dict: HashMap<String, Vec<String>>, words: &[(&str, f32)]) -> Lexicon {
-        Lexicon::from_bytes(build(dict, || Ok(lm(words)), "key").unwrap()).unwrap()
+        Lexicon::from_bytes(lexicon_bytes(dict, words)).unwrap()
+    }
+
+    fn lexicon_bytes(dict: HashMap<String, Vec<String>>, words: &[(&str, f32)]) -> Vec<u8> {
+        let mut builder = CandidatesBuilder::default();
+        for (yomi, surfaces) in &dict {
+            builder.add(yomi, surfaces.iter().map(String::as_str));
+        }
+        build(&builder.build(), || Ok(lm(words)), "key").unwrap()
     }
 
     /// 言語モデルを引かない (引いたら失敗する) ことを確かめるためのモデル
@@ -617,7 +622,7 @@ mod tests {
     #[test]
     fn rejects_broken_file() {
         let dict = HashMap::from([("たこ".to_string(), strings(&["凧"]))]);
-        let bytes = build(dict, || Ok(lm(&[])), "key").unwrap();
+        let bytes = lexicon_bytes(dict, &[]);
         for len in 0..bytes.len() {
             assert!(Lexicon::from_bytes(bytes[..len].to_vec()).is_err());
         }

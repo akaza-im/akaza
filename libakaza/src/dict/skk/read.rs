@@ -1,93 +1,142 @@
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufReader, Read};
+use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use encoding_rs::Encoding;
 use log::info;
+use rustc_hash::FxHashMap;
 
+use crate::dict::candidates::CandidatesBuilder;
 use crate::dict::merge_dict::merge_dict;
 use crate::dict::skk::ari2nasi::Ari2Nasi;
-
-enum ParserState {
-    OkuriAri,
-    OkuriNasi,
-}
 
 pub fn read_skkdict(
     path: &Path,
     encoding: &'static Encoding,
 ) -> Result<HashMap<String, Vec<String>>> {
-    let file = File::open(path).with_context(|| path.to_string_lossy().to_string())?;
-    let mut buf: Vec<u8> = Vec::new();
-    BufReader::new(file).read_to_end(&mut buf)?;
-    let (decoded, _, _) = encoding.decode(buf.as_slice());
-    parse_skkdict(&decoded)
+    parse_skkdict(&read_text(path, encoding)?)
+}
+
+/// 辞書ファイルを読み、UTF-8 にする
+pub(crate) fn read_text(path: &Path, encoding: &'static Encoding) -> Result<String> {
+    let bytes = fs::read(path).with_context(|| path.to_string_lossy().to_string())?;
+    Ok(encoding.decode(&bytes).0.into_owned())
 }
 
 /**
  * SKK 辞書をパースします。
  */
 pub fn parse_skkdict(src: &str) -> Result<HashMap<String, Vec<String>>> {
-    let mut ari: HashMap<String, Vec<String>> = HashMap::new();
-    let mut nasi: HashMap<String, Vec<String>> = HashMap::new();
-    let mut target = &mut ari;
+    let dict = SkkDict::parse(src)?;
+    let nasi = dict.okuri_nasi.iter().map(|(yomi, surfaces)| {
+        let surfaces = split_surfaces(surfaces).map(str::to_string).collect();
+        (yomi.to_string(), surfaces)
+    });
+    let nasi = nasi.collect();
+    Ok(merge_dict(vec![dict.okuri_ari, nasi]))
+}
 
-    for line in src.lines() {
-        if line.starts_with(";;") {
-            if line.contains(";; okuri-ari entries.") {
-                target = &mut ari;
-                continue;
-            } else if line.contains(";; okuri-nasi entries.") {
-                target = &mut nasi;
-                continue;
-            } else {
-                // skip comment
+/// パースした SKK 辞書。大半を占める送りなしの項目は、元のテキストを直接参照する。
+pub(crate) struct SkkDict<'a> {
+    /// 送りありの項目を、送り仮名を補って展開したもの
+    okuri_ari: HashMap<String, Vec<String>>,
+    /// 読みと、`/` で区切られたままの候補
+    okuri_nasi: Vec<(&'a str, &'a str)>,
+}
+
+/// 辞書の行を、ファイルの順に並べたもの。
+///
+/// `HashMap` の順にたどると、テキストの離れた場所を読むことになり、キャッシュが効かず遅い。
+#[derive(Default)]
+struct Lines<'a> {
+    lines: Vec<(&'a str, &'a str)>,
+    indexes: FxHashMap<&'a str, usize>,
+}
+
+impl<'a> Lines<'a> {
+    /// 行を追加する。同じ読みの行がすでにあれば置き換える。
+    fn insert(&mut self, yomi: &'a str, surfaces: &'a str) {
+        let index = *self.indexes.entry(yomi).or_insert(self.lines.len());
+        match self.lines.get_mut(index) {
+            Some(line) => line.1 = surfaces,
+            None => self.lines.push((yomi, surfaces)),
+        }
+    }
+}
+
+impl<'a> SkkDict<'a> {
+    pub(crate) fn parse(src: &'a str) -> Result<Self> {
+        // 同じ読みの行が 2 つ以上あれば、最後の行を使う
+        let mut ari = Lines::default();
+        let mut nasi = Lines::default();
+        let mut target = &mut ari;
+
+        for line in src.lines() {
+            if line.starts_with(";;") {
+                if line.contains(";; okuri-ari entries.") {
+                    target = &mut ari;
+                } else if line.contains(";; okuri-nasi entries.") {
+                    target = &mut nasi;
+                }
                 continue;
             }
-        }
-        if line.is_empty() {
-            // skip empty line
-            continue;
+            if line.is_empty() {
+                // skip empty line
+                continue;
+            }
+
+            let Some((yomi, surfaces)) = line.split_once(' ') else {
+                info!("Invalid line: {}", line);
+                continue;
+            };
+            if yomi.is_empty() {
+                info!("No reading: {}", line);
+                continue;
+            }
+
+            // 読み仮名がアルファベットのものは除外する。
+            // `kk /株式会社/` のようなエントリーがライブコンバージョン時に邪魔になるため。
+            // https://github.com/akaza-im/akaza/issues/260
+            if yomi.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                continue;
+            }
+
+            target.insert(yomi, surfaces);
         }
 
-        let Some((yomi, surfaces)) = line.split_once(' ') else {
-            info!("Invalid line: {}", line);
-            continue;
-        };
-        if yomi.is_empty() {
-            info!("No reading: {}", line);
-            continue;
-        }
-
-        // 読み仮名がアルファベットのものは除外する。
-        // `kk /株式会社/` のようなエントリーがライブコンバージョン時に邪魔になるため。
-        // https://github.com/akaza-im/akaza/issues/260
-        if let Some(first_yomi_char) = yomi.chars().next()
-            && first_yomi_char.is_ascii_alphabetic()
-        {
-            continue;
-        }
-
-        // example:
-        // とくひろ /徳宏/徳大/徳寛/督弘/
-        // 末尾の slash が抜けてる場合もあるエントリーが SKK-JISYO.L に入っていたりするので注意。
-        let surfaces: Vec<String> = surfaces
-            .trim_start_matches('/')
-            .trim_end_matches('/')
-            .split('/')
-            // `;` より後ろは注釈
-            .map(|s| s.split_once(';').map_or(s, |(surface, _)| surface))
-            .filter(|it| !it.is_empty())
-            .map(str::to_string)
-            .collect();
-        target.insert(yomi.to_string(), surfaces);
+        let ari = ari.lines.into_iter().map(|(yomi, surfaces)| {
+            let surfaces = split_surfaces(surfaces).map(str::to_string).collect();
+            (yomi.to_string(), surfaces)
+        });
+        Ok(SkkDict {
+            okuri_ari: Ari2Nasi::default().ari2nasi(&ari.collect())?,
+            okuri_nasi: nasi.lines,
+        })
     }
 
-    let ari2nasi = Ari2Nasi::default();
-    let ari = ari2nasi.ari2nasi(&ari)?;
-    Ok(merge_dict(vec![ari, nasi]))
+    /// すべての候補を `builder` に追加する
+    pub(crate) fn add_to<'b>(&'b self, builder: &mut CandidatesBuilder<'b>) {
+        for (yomi, surfaces) in &self.okuri_ari {
+            builder.add(yomi, surfaces.iter().map(String::as_str));
+        }
+        for (yomi, surfaces) in &self.okuri_nasi {
+            builder.add(yomi, split_surfaces(surfaces));
+        }
+    }
+}
+
+// example:
+// とくひろ /徳宏/徳大/徳寛/督弘/
+// 末尾の slash が抜けてる場合もあるエントリーが SKK-JISYO.L に入っていたりするので注意。
+fn split_surfaces(surfaces: &str) -> impl Iterator<Item = &str> {
+    surfaces
+        .trim_start_matches('/')
+        .trim_end_matches('/')
+        .split('/')
+        // `;` より後ろは注釈
+        .map(|s| s.split_once(';').map_or(s, |(surface, _)| surface))
+        .filter(|it| !it.is_empty())
 }
 
 #[cfg(test)]
@@ -154,6 +203,36 @@ mod tests {
             こうえん /公園;park/講演;speech;lecture/後援/\n";
         let dict = parse_skkdict(src)?;
         assert_eq!(*dict.get("こうえん").unwrap(), vec!["公園", "講演", "後援"]);
+
+        Ok(())
+    }
+
+    /// 同じ読みの行が 2 つあれば、後の行を使う
+    #[test]
+    fn duplicated_lines() -> anyhow::Result<()> {
+        let src = ";; okuri-nasi entries.\n\
+            お /尾/\n\
+            お /緒/\n";
+        let dict = parse_skkdict(src)?;
+        assert_eq!(*dict.get("お").unwrap(), vec!["緒".to_string()]);
+
+        Ok(())
+    }
+
+    /// 送りありと送りなしで読みが重なれば、送りありの候補を先に並べる
+    #[test]
+    fn adds_okuri_ari_first() -> anyhow::Result<()> {
+        let src = ";; okuri-ari entries.\n\
+            いu /言/\n\
+            ;; okuri-nasi entries.\n\
+            いう /云う;注釈/言う/\n";
+        let dict = SkkDict::parse(src)?;
+        let mut builder = CandidatesBuilder::default();
+        dict.add_to(&mut builder);
+        let candidates = builder.build();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates.surfaces(0), ["言う", "云う"]);
+        assert_eq!(parse_skkdict(src)?["いう"], ["言う", "云う"]);
 
         Ok(())
     }

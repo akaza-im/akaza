@@ -1,63 +1,55 @@
-use std::collections::HashMap;
 use std::path::Path;
-use std::thread;
-use std::time::SystemTime;
+use std::time::Instant;
 
 use anyhow::Result;
 use encoding_rs::{EUC_JP, UTF_8};
 use log::{error, info};
 
 use crate::config::{DictConfig, DictEncoding, DictType};
-use crate::dict::merge_dict::merge_dict;
-use crate::dict::skk::read::read_skkdict;
+use crate::dict::candidates::{Candidates, CandidatesBuilder};
+use crate::dict::skk::read::{SkkDict, read_text};
 
-pub fn load_dicts(dict_configs: &[DictConfig]) -> Result<HashMap<String, Vec<String>>> {
-    let mut dicts: Vec<HashMap<String, Vec<String>>> = Vec::new();
-    // 辞書ごとに別のスレッドで読む。優先順位は変わらないように、結果は設定の順に並べる
-    let loaded: Vec<_> = thread::scope(|scope| {
-        let threads: Vec<_> = dict_configs
-            .iter()
-            .map(|dict_config| scope.spawn(move || load_dict(dict_config)))
-            .collect();
-        threads.into_iter().map(|it| it.join().unwrap()).collect()
-    });
-    for (dict_config, loaded) in dict_configs.iter().zip(loaded) {
-        match loaded {
-            Ok(dict) => {
-                dicts.push(dict);
-            }
-            Err(err) => {
-                error!("Cannot load dictionary: {:?}. {}", dict_config, err);
-                // 一顧の辞書の読み込みに失敗しても、他の辞書は読み込むべきなので
-                // 処理は続行する
-            }
-        }
+/// 設定された順に辞書を読み込み、候補を読みごとにまとめて `f` に渡す。
+///
+/// 候補は辞書のテキストを直接参照するので、返さずに `f` の中だけで使わせる。
+pub(crate) fn with_candidates<T>(
+    dict_configs: &[DictConfig],
+    f: impl FnOnce(&Candidates) -> T,
+) -> T {
+    // 1 つの辞書の読み込みに失敗しても、ほかの辞書は使えるように、処理は続ける
+    let texts: Vec<_> = dict_configs
+        .iter()
+        .filter_map(|dict| log_error(dict, load_text(dict)).map(|text| (dict, text)))
+        .collect();
+    let dicts: Vec<SkkDict> = texts
+        .iter()
+        .filter_map(|(dict, text)| log_error(dict, SkkDict::parse(text)))
+        .collect();
+
+    let mut builder = CandidatesBuilder::default();
+    for dict in &dicts {
+        dict.add_to(&mut builder);
     }
-    Ok(merge_dict(dicts))
+    f(&builder.build())
 }
 
-pub fn load_dict(dict: &DictConfig) -> Result<HashMap<String, Vec<String>>> {
-    info!(
-        "Loading dictionary: {} {:?} {}",
-        dict.path, dict.encoding, dict.dict_type
-    );
+fn log_error<T>(dict: &DictConfig, result: Result<T>) -> Option<T> {
+    result
+        .inspect_err(|err| error!("Cannot load dictionary: {dict:?}. {err}"))
+        .ok()
+}
+
+fn load_text(dict: &DictConfig) -> Result<String> {
     let encoding = match &dict.encoding {
         DictEncoding::EucJp => EUC_JP,
         DictEncoding::Utf8 => UTF_8,
     };
-
     match dict.dict_type {
         DictType::SKK => {
-            let t1 = SystemTime::now();
-            let merged = read_skkdict(Path::new(dict.path.as_str()), encoding)?;
-            let t2 = SystemTime::now();
-            info!(
-                "Loaded {}: {} entries in {} msec",
-                dict.path,
-                merged.len(),
-                t2.duration_since(t1).unwrap().as_millis()
-            );
-            Ok(merged)
+            let start = Instant::now();
+            let text = read_text(Path::new(&dict.path), encoding)?;
+            info!("Read {dict:?} in {:?}", start.elapsed());
+            Ok(text)
         }
     }
 }
