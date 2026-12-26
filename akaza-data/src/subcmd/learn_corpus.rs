@@ -12,6 +12,7 @@ use crate::wordcnt::wordcnt_bigram::WordcntBigram;
 use crate::wordcnt::wordcnt_skip_bigram::WordcntSkipBigram;
 use crate::wordcnt::wordcnt_unigram::WordcntUnigram;
 use libakaza::corpus::{FullAnnotationCorpus, read_corpus_file};
+use libakaza::cost::calc_cost;
 use libakaza::dict::skk::read::read_skkdict;
 use libakaza::graph::graph_builder::GraphBuilder;
 use libakaza::graph::graph_resolver::GraphResolver;
@@ -289,14 +290,20 @@ impl LearningService {
     pub fn save_unigram(&self, dst_unigram: &str) -> anyhow::Result<()> {
         let metadata = ModelMetadata::now(env!("CARGO_PKG_VERSION"));
         // unigram
+        // 学習で件数が更新され、コーパス中の未知語も追加されているため、
+        // total_words / unique_words は現在のデータから再計算する。
+        // 保存するコストも再計算後の値で求め直し、メタデータと一致させる。
+        let (total_words, unique_words) = self.system_unigram_lm.word_stats();
         let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
-        for (key, (_, cost)) in self.system_unigram_lm.as_hash_map() {
-            unigram_builder.add(key.as_str(), cost);
+        for key in self.system_unigram_lm.as_hash_map().keys() {
+            let (_, cnt) = self
+                .system_unigram_lm
+                .find_cnt(key)
+                .expect("key from as_hash_map must exist in the unigram map");
+            unigram_builder.add(key.as_str(), calc_cost(cnt, total_words, unique_words));
         }
-        // ↓本来なら現在のデータで再調整すべきだが、一旦元のものを使う。
-        // TODO あとで整理する
-        unigram_builder.set_unique_words(self.system_unigram_lm.unique_words);
-        unigram_builder.set_total_words(self.system_unigram_lm.total_words);
+        unigram_builder.set_unique_words(unique_words);
+        unigram_builder.set_total_words(total_words);
         unigram_builder.set_metadata(metadata);
         info!("Save unigram to {}", dst_unigram);
         unigram_builder.save(dst_unigram)?;

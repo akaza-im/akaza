@@ -49,6 +49,22 @@ impl OnMemorySystemUnigramLM {
     pub fn find_cnt(&self, word: &str) -> Option<(i32, u32)> {
         self.map.borrow().get(word).copied()
     }
+
+    /// 現在の map の内容から (total_words, unique_words) を再計算する。
+    ///
+    /// 学習で件数が更新されたり、コーパス中の未知語が追加されたりすると、
+    /// 構築時に渡された total_words / unique_words は古くなるため、
+    /// 保存時などにこちらで求め直す。
+    pub fn word_stats(&self) -> (u32, u32) {
+        let map = self.map.borrow();
+        let total_words = map
+            .values()
+            .map(|(_, cnt)| u64::from(*cnt))
+            .sum::<u64>()
+            .min(u64::from(u32::MAX)) as u32;
+        let unique_words = map.len().min(u32::MAX as usize) as u32;
+        (total_words, unique_words)
+    }
 }
 
 impl SystemUnigramLM for OnMemorySystemUnigramLM {
@@ -74,5 +90,26 @@ impl SystemUnigramLM for OnMemorySystemUnigramLM {
                 )
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_stats_recomputes_from_current_map() {
+        // 構築時の total_words / unique_words が古い値でも、
+        // 現在の map（学習後の件数・追加された語）から再計算される。
+        let map = Rc::new(RefCell::new(FxHashMap::from_iter([
+            ("私/わたし".to_string(), (0_i32, 3_u32)),
+            ("彼/かれ".to_string(), (1_i32, 42_u32)),
+        ])));
+        let lm = OnMemorySystemUnigramLM::new(map, 999, 999);
+        assert_eq!(lm.word_stats(), (45, 2));
+
+        // 学習で件数が変わった場合も追随する。
+        lm.update("私/わたし", 8);
+        assert_eq!(lm.word_stats(), (50, 2));
     }
 }
