@@ -141,8 +141,8 @@ fn open_if_fresh(
 fn build_lexicon(dicts: &[DictConfig], unigram_model: &str) -> Result<Vec<u8>> {
     // 読み込んでいる間にファイルが変わったら次回作り直せるように、先に取得する
     let source_key = source_key(dicts, unigram_model)?;
-    let lm = MarisaSystemUnigramLM::load(unigram_model)?;
-    lexicon::build(load_dicts(dicts)?, &lm, &source_key)
+    let open_lm = || MarisaSystemUnigramLM::load(unigram_model);
+    lexicon::build(load_dicts(dicts)?, open_lm, &source_key)
 }
 
 /// キャッシュの作成元を表す文字列。これが一致する間だけ、キャッシュを使い続ける。

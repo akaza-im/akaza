@@ -42,6 +42,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::ops::Range;
 use std::sync::Arc;
+use std::thread;
 
 use anyhow::{Context, Result, ensure};
 use memmap2::Mmap;
@@ -293,50 +294,75 @@ impl KanaTrie for Lexicon {
     }
 }
 
+/// 辞書の 1 行。候補の種別を調べるために、読みのカタカナ表記も持つ。
+struct DictRow<'a> {
+    yomi: &'a str,
+    katakana: String,
+    surfaces: &'a [String],
+}
+
+impl DictRow<'_> {
+    fn kind(&self, surface: &str) -> u32 {
+        if surface == self.yomi {
+            KIND_YOMI
+        } else if surface == self.katakana {
+            KIND_KATAKANA
+        } else {
+            KIND_SURFACE
+        }
+    }
+}
+
 /// 辞書と言語モデルから、索引のファイルの中身を作る。
-pub(crate) fn build(
+///
+/// 候補は 100 万件を超えるので、言語モデルは複数のスレッドで引く。言語モデルはスレッド間で共有
+/// できないため、スレッドごとに `open_lm` で開く。結果はスレッドの数によらず同じになる。
+pub(crate) fn build<L: SystemUnigramLM>(
     dict: HashMap<String, Vec<String>>,
-    lm: &dyn SystemUnigramLM,
+    open_lm: impl Fn() -> Result<L> + Sync,
     source_key: &str,
 ) -> Result<Vec<u8>> {
-    let katakanas: HashMap<&str, String> = dict
-        .keys()
-        .map(|yomi| (yomi.as_str(), to_katakana(yomi)))
-        .collect();
-    let mut dict: Vec<(&str, &Vec<String>)> = dict
+    let mut dict: Vec<DictRow> = dict
         .iter()
-        .map(|(yomi, surfaces)| (yomi.as_str(), surfaces))
         .filter(|(yomi, surfaces)| !yomi.is_empty() && !surfaces.is_empty())
+        .map(|(yomi, surfaces)| DictRow {
+            yomi,
+            katakana: to_katakana(yomi),
+            surfaces,
+        })
         .collect();
 
-    let mut surfaces: FxHashSet<&str> = FxHashSet::default();
-    for (yomi, candidates) in &dict {
-        surfaces.extend(
-            candidates
-                .iter()
-                .filter(|surface| surface != yomi && **surface != katakanas[yomi])
-                .map(String::as_str),
-        );
-    }
-    let (surface_trie, surface_ids) = build_trie(surfaces.into_iter())?;
-    let (yomi_trie, yomi_ids) = build_trie(dict.iter().map(|(yomi, _)| *yomi))?;
-    dict.sort_by_cached_key(|(yomi, _)| yomi_ids[yomi]);
+    let (surfaces, yomis) = thread::scope(|scope| {
+        let yomis = scope.spawn(|| build_trie(dict.iter().map(|row| row.yomi)));
+        let surfaces: FxHashSet<&str> = dict
+            .iter()
+            .flat_map(|row| row.surfaces.iter().map(move |surface| (row, surface)))
+            .filter(|(row, surface)| row.kind(surface) == KIND_SURFACE)
+            .map(|(_, surface)| surface.as_str())
+            .collect();
+        (build_trie(surfaces.into_iter()), yomis.join().unwrap())
+    });
+    let (surface_trie, surface_ids) = surfaces?;
+    let (yomi_trie, yomi_ids) = yomis?;
+    dict.sort_by_cached_key(|row| yomi_ids[row.yomi]);
+
+    let words = find_words(&dict, open_lm)?;
 
     let mut costs: Vec<f32> = Vec::new();
     let mut cost_indexes: FxHashMap<u32, u32> = FxHashMap::default();
     let mut max_word_id = 0;
     let mut rows: Vec<Vec<Entry>> = Vec::with_capacity(dict.len());
-    for (yomi, surfaces) in &dict {
-        let katakana = &katakanas[yomi];
-        let row = surfaces.iter().map(|surface| {
-            let (kind, surface_id) = if surface == yomi {
-                (KIND_YOMI, 0)
-            } else if surface == katakana {
-                (KIND_KATAKANA, 0)
-            } else {
-                (KIND_SURFACE, surface_ids[surface.as_str()])
+    let mut words = words.into_iter().flatten();
+    for dict_row in &dict {
+        // zip は表記を先に取り出すので、行の終わりで次の行の結果を読み飛ばすことはない
+        let row = dict_row.surfaces.iter().zip(&mut words);
+        let row = row.map(|(surface, word)| {
+            let kind = dict_row.kind(surface);
+            let surface_id = match kind {
+                KIND_SURFACE => surface_ids[surface.as_str()],
+                _ => 0,
             };
-            let word = find_word(lm, surface, yomi).map(|(word_id, cost)| {
+            let word = word.map(|(word_id, cost)| {
                 let index = *cost_indexes.entry(cost.to_bits()).or_insert_with(|| {
                     costs.push(cost);
                     costs.len() as u32 - 1
@@ -414,6 +440,35 @@ pub(crate) fn build(
     Ok(out)
 }
 
+/// 言語モデルで見つかった単語の ID とコスト
+type FoundWord = Option<(i32, f32)>;
+
+/// すべての候補を言語モデルで引き、辞書の順に並べて返す。外側の `Vec` はスレッドごとの区切り。
+fn find_words<L: SystemUnigramLM>(
+    dict: &[DictRow],
+    open_lm: impl Fn() -> Result<L> + Sync,
+) -> Result<Vec<Vec<FoundWord>>> {
+    let num_threads = thread::available_parallelism().map_or(1, |it| it.get());
+    let chunk_len = dict.len().div_ceil(num_threads).max(1);
+    let open_lm = &open_lm;
+    thread::scope(|scope| {
+        let threads: Vec<_> = dict
+            .chunks(chunk_len)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let lm = open_lm()?;
+                    let words = chunk.iter().flat_map(|row| {
+                        let surfaces = row.surfaces.iter();
+                        surfaces.map(|surface| find_word(&lm, surface, row.yomi))
+                    });
+                    Ok(words.collect())
+                })
+            })
+            .collect();
+        threads.into_iter().map(|it| it.join().unwrap()).collect()
+    })
+}
+
 /// trie を作り、キーと ID の対応も返す。
 fn build_trie<'a>(keys: impl Iterator<Item = &'a str>) -> Result<(Trie, FxHashMap<&'a str, u32>)> {
     let keys: Vec<&str> = keys.collect();
@@ -455,8 +510,8 @@ mod tests {
         builder.build().unwrap()
     }
 
-    fn lexicon(dict: HashMap<String, Vec<String>>, lm: &dyn SystemUnigramLM) -> Lexicon {
-        Lexicon::from_bytes(build(dict, lm, "key").unwrap()).unwrap()
+    fn lexicon(dict: HashMap<String, Vec<String>>, words: &[(&str, f32)]) -> Lexicon {
+        Lexicon::from_bytes(build(dict, || Ok(lm(words)), "key").unwrap()).unwrap()
     }
 
     /// 言語モデルを引かない (引いたら失敗する) ことを確かめるためのモデル
@@ -476,16 +531,17 @@ mod tests {
 
     #[test]
     fn keeps_order_and_scores() {
-        let lm = lm(&[
+        let words = [
             ("蛸/たこ", 1.5),
             ("たこ/たこ", 2.5),
             ("<NUM>回/<NUM>かい", 3.25),
-        ]);
+        ];
+        let lm = lm(&words);
         let dict = HashMap::from([
             ("たこ".to_string(), strings(&["凧", "タコ", "蛸", "たこ"])),
             ("かい".to_string(), strings(&["貝", "回"])),
         ]);
-        let lexicon = lexicon(dict, &lm);
+        let lexicon = lexicon(dict, &words);
 
         let found = lexicon.get_scored("たこ", &Unreachable);
         let got: Vec<_> = found
@@ -520,8 +576,22 @@ mod tests {
             (yomi.clone(), surfaces)
         });
         let dict: HashMap<String, Vec<String>> = dict.collect();
-        let lexicon = lexicon(dict.clone(), &lm(&[]));
+        let keys: Vec<String> = (0..1000).map(|i| format!("表記{i}-0/よみ{i}")).collect();
+        let costs: Vec<(&str, f32)> = keys
+            .iter()
+            .map(String::as_str)
+            .zip((0..).map(|i| i as f32))
+            .collect();
+        let lm = lm(&costs);
+        let lexicon = lexicon(dict.clone(), &costs);
         for (yomi, surfaces) in dict {
+            // 言語モデルはスレッドに分けて引くので、ほかの行の結果と入れ替わっていないことも確かめる
+            for (surface, scored) in surfaces.iter().zip(lexicon.get_scored(&yomi, &Unreachable)) {
+                assert_eq!(
+                    scored.word_id_and_score,
+                    lm.find(&format!("{surface}/{yomi}"))
+                );
+            }
             assert_eq!(lexicon.get(&yomi), Some(surfaces));
         }
     }
@@ -529,7 +599,7 @@ mod tests {
     #[test]
     fn searches_common_prefix() {
         let dict = ["わ", "わた", "わたし", "わし"].map(|yomi| (yomi.into(), strings(&["x"])));
-        let lexicon = lexicon(HashMap::from(dict), &lm(&[]));
+        let lexicon = lexicon(HashMap::from(dict), &[]);
         assert_eq!(
             lexicon.common_prefix_search("わたしの"),
             vec!["わ", "わた", "わたし"]
@@ -539,7 +609,7 @@ mod tests {
 
     #[test]
     fn empty_dict() {
-        let lexicon = lexicon(HashMap::new(), &lm(&[]));
+        let lexicon = lexicon(HashMap::new(), &[]);
         assert_eq!(lexicon.get("あ"), Some(vec![]));
         assert!(lexicon.common_prefix_search("あ").is_empty());
     }
@@ -547,7 +617,7 @@ mod tests {
     #[test]
     fn rejects_broken_file() {
         let dict = HashMap::from([("たこ".to_string(), strings(&["凧"]))]);
-        let bytes = build(dict, &lm(&[]), "key").unwrap();
+        let bytes = build(dict, || Ok(lm(&[])), "key").unwrap();
         for len in 0..bytes.len() {
             assert!(Lexicon::from_bytes(bytes[..len].to_vec()).is_err());
         }
