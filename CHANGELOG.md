@@ -1,5 +1,13 @@
 # Changelog
 
+## [v2026.1226.0](https://github.com/akaza-im/akaza/compare/v2026.1225.0...v2026.1226.0) - 2026-12-26
+
+- Bump the github-actions group with 2 updates by @dependabot[bot] in https://github.com/akaza-im/akaza/pull/653
+- Bump the cargo-minor-patch group with 5 updates by @dependabot[bot] in https://github.com/akaza-im/akaza/pull/652
+- 読み込めなかった学習データを、保存のときに上書きせず残す by @tokuhirom in https://github.com/akaza-im/akaza/pull/655
+- 辞書キャッシュの作成を並列化して速くする by @tokuhirom in https://github.com/akaza-im/akaza/pull/656
+- 辞書キャッシュの作成で、文字列のコピーとハッシュの計算を減らす by @tokuhirom in https://github.com/akaza-im/akaza/pull/657
+
 ## [v2026.1225.0](https://github.com/akaza-im/akaza/compare/v2026.1224.0...v2026.1225.0) - 2026-12-25
 
 - 変換中に Ctrl+Delete で、選んでいる単語の学習内容を忘れる by @tokuhirom in https://github.com/akaza-im/akaza/pull/649
