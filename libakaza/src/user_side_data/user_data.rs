@@ -19,8 +19,8 @@ use crate::user_side_data::pair_index::PairWord;
 use crate::user_side_data::skip_bigram_user_stats::SkipBigramUserStats;
 use crate::user_side_data::unigram_user_stats::UniGramUserStats;
 use crate::user_side_data::user_stats_utils::{
-    read_user_dict_v2, read_user_stats_file, read_user_stats_file_v2, write_user_dict_v2,
-    write_user_stats_file, write_user_stats_file_v2,
+    read_user_dict_v2, read_user_stats_file, read_user_stats_file_v2, set_aside,
+    write_user_dict_v2, write_user_stats_file, write_user_stats_file_v2,
 };
 
 /**
@@ -56,6 +56,9 @@ pub struct UserData {
 
     encryption_key: Option<Vec<u8>>,
 
+    /// 読み込めなかった v2 ファイル。上書きすると元に戻せないので、保存の前に別名で残す。
+    unreadable_v2_paths: Vec<String>,
+
     pub dict: FxHashMap<String, Vec<String>>,
 
     pub(crate) need_save: bool,
@@ -68,6 +71,7 @@ fn load_user_stats(
     v2_path: &str,
     key: Option<&[u8]>,
     label: &str,
+    unreadable_v2_paths: &mut Vec<String>,
 ) -> Vec<(String, u32)> {
     // v2 ファイルがあり、鍵もあれば v2 を試す
     if let Some(key) = key
@@ -77,6 +81,7 @@ fn load_user_stats(
             Ok(dat) => return dat,
             Err(err) => {
                 warn!("Cannot load v2 {} data from {}: {}", label, v2_path, err);
+                unreadable_v2_paths.push(v2_path.to_string());
             }
         }
     }
@@ -95,6 +100,7 @@ fn load_user_dict(
     dict_path: &str,
     dict_v2_path: &str,
     key: Option<&[u8]>,
+    unreadable_v2_paths: &mut Vec<String>,
 ) -> FxHashMap<String, Vec<String>> {
     // v2 暗号化ファイルを試す
     if let Some(key) = key
@@ -104,6 +110,7 @@ fn load_user_dict(
             Ok(dict) => return dict,
             Err(err) => {
                 warn!("Cannot load v2 dict data from {}: {}", dict_v2_path, err);
+                unreadable_v2_paths.push(dict_v2_path.to_string());
             }
         }
     }
@@ -249,17 +256,31 @@ impl UserData {
         // ユーザーデータが読み込めないことは fatal エラーではない。
         // 初回起動時にはデータがないので。
         // データがなければ初期状態から始める
-        let unigram_dat = load_user_stats(unigram_path, unigram_v2_path, key, "unigram");
+        let mut unreadable = Vec::new();
+        let unigram_dat = load_user_stats(
+            unigram_path,
+            unigram_v2_path,
+            key,
+            "unigram",
+            &mut unreadable,
+        );
         let unigram_user_stats = build_unigram_stats(unigram_dat);
 
-        let bigram_dat = load_user_stats(bigram_path, bigram_v2_path, key, "bigram");
+        let bigram_dat =
+            load_user_stats(bigram_path, bigram_v2_path, key, "bigram", &mut unreadable);
         let bigram_user_stats = build_bigram_stats(bigram_dat);
 
-        let skip_bigram_dat =
-            load_user_stats(skip_bigram_path, skip_bigram_v2_path, key, "skip-bigram");
+        let skip_bigram_dat = load_user_stats(
+            skip_bigram_path,
+            skip_bigram_v2_path,
+            key,
+            "skip-bigram",
+            &mut unreadable,
+        );
         let skip_bigram_user_stats = build_skip_bigram_stats(skip_bigram_dat);
 
-        let dict: FxHashMap<String, Vec<String>> = load_user_dict(dict_path, dict_v2_path, key);
+        let dict: FxHashMap<String, Vec<String>> =
+            load_user_dict(dict_path, dict_v2_path, key, &mut unreadable);
 
         // cedarwood トライを構築する。
         // キャッシュせずに動的に構築する方向性。
@@ -296,6 +317,7 @@ impl UserData {
             skip_bigram_v2_path: Some(skip_bigram_v2_path.to_string()),
             dict_v2_path: Some(dict_v2_path.to_string()),
             encryption_key: key.map(|k| k.to_vec()),
+            unreadable_v2_paths: unreadable,
             need_save: false,
         }
     }
@@ -393,6 +415,16 @@ impl UserData {
                 self.skip_bigram_path,
                 self.skip_bigram_user_stats.word_count.len(),
             );
+
+            // 読み込めなかったファイルを別名で残せなければ、上書きせずにエラーを返す
+            while let Some(path) = self.unreadable_v2_paths.last() {
+                let path = Path::new(path);
+                if path.try_exists()? {
+                    let kept = set_aside(path)?;
+                    warn!("Kept unreadable user data as {}", kept.display());
+                }
+                self.unreadable_v2_paths.pop();
+            }
 
             if let Some(key) = &self.encryption_key {
                 // v2 暗号化形式で保存
@@ -813,6 +845,62 @@ mod tests {
             cost.is_some(),
             "v2 から読み込んだデータでコストが取得できるべき"
         );
+    }
+
+    fn load_from_dir(dir: &Path, key: &[u8]) -> UserData {
+        let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        UserData::load(
+            &path("unigram.v1.txt"),
+            &path("bigram.v1.txt"),
+            &path("skip_bigram.v1.txt"),
+            &path("compound_dict.v1.txt"),
+            &path("unigram.v2.bin"),
+            &path("bigram.v2.bin"),
+            &path("skip_bigram.v2.bin"),
+            &path("compound_dict.v2.bin"),
+            Some(key),
+        )
+    }
+
+    /// 鍵が変わって読み込めなくなった学習データは、保存しても消えず、別名で残る
+    #[test]
+    fn test_keep_unreadable_v2_files_on_save() {
+        const FILES: [&str; 4] = [
+            "unigram.v2.bin",
+            "bigram.v2.bin",
+            "skip_bigram.v2.bin",
+            "compound_dict.v2.bin",
+        ];
+        let tmpdir = tempfile::TempDir::new().unwrap();
+        let dir = tmpdir.path();
+        let learn = |key: &[u8], surface: &str| {
+            let mut user_data = load_from_dir(dir, key);
+            user_data.record_entries(&[Candidate::new("わたし", surface, 0_f32)]);
+            user_data.write_user_files().unwrap();
+        };
+        let read_all = |suffix: &str| {
+            FILES.map(|name| std::fs::read(dir.join(format!("{name}{suffix}"))).unwrap())
+        };
+
+        learn(&[1u8; 32], "渡し");
+        let first = read_all("");
+
+        // 読み込んだだけでは、ファイルを動かさない
+        load_from_dir(dir, &[2u8; 32]);
+        assert_eq!(read_all(""), first);
+
+        learn(&[2u8; 32], "私");
+        assert_eq!(read_all(".unreadable"), first);
+        let second = read_all("");
+
+        // 2 回目も、前に残したファイルを上書きしない
+        learn(&[3u8; 32], "わたし");
+        assert_eq!(read_all(".unreadable"), first);
+        assert_eq!(read_all(".unreadable.1"), second);
+
+        // 読み込めたときは、別名のファイルを増やさない
+        learn(&[3u8; 32], "わたし");
+        assert!(!dir.join("unigram.v2.bin.unreadable.2").exists());
     }
 
     #[test]

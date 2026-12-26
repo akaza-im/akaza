@@ -4,6 +4,8 @@ use std::path::Path;
 use anyhow::Result;
 use log::{info, warn};
 
+use crate::user_side_data::user_stats_utils::set_aside;
+
 const KEY_LEN: usize = 32;
 
 /// 暗号化鍵を読み込む。なければ生成して保存する。
@@ -20,6 +22,8 @@ pub fn load_or_create_encryption_key(key_path: &Path) -> Result<Vec<u8>> {
             "Invalid encryption key size ({} bytes), regenerating",
             key.len()
         );
+        // 元の鍵を取り戻せるかもしれないので、上書きせずに残す
+        set_aside(key_path)?;
     }
 
     let mut key = vec![0u8; KEY_LEN];
@@ -96,5 +100,9 @@ mod tests {
         let key = load_or_create_encryption_key(&key_path).unwrap();
         assert_eq!(key.len(), KEY_LEN);
         assert_ne!(key, b"short");
+
+        // 元のファイルは別名で残る
+        let kept = tmpdir.path().join("encryption.key.unreadable");
+        assert_eq!(fs::read(kept).unwrap(), b"short");
     }
 }
