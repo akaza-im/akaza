@@ -21,6 +21,9 @@ use crate::input_mode::{INPUT_MODE_HALFWIDTH_KATAKANA, INPUT_MODE_KATAKANA, Inpu
 /// サジェストに出す予測の数
 const MAX_PREDICTIONS: usize = 3;
 
+/// 変換で求める分節パターンの数
+const CONVERT_K: usize = 5;
+
 pub struct InputState {
     pub(crate) input_mode: InputMode,
     raw_input: String,
@@ -218,8 +221,16 @@ impl InputState {
             cost,
             &self.left_context,
         ) {
-            self.correction = Some(correction.romaji);
-            self.segmentation_alternatives.insert(0, correction.path);
+            // Space で変換したときと同じ結果を見せるため、同じ条件で変換する
+            match self.convert(&correction) {
+                Ok(paths) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        self.correction = Some(correction);
+                        self.segmentation_alternatives.insert(0, path);
+                    }
+                }
+                Err(e) => error!("insert_correction: convert failed: {}", e),
+            }
         }
     }
 
@@ -243,7 +254,7 @@ impl InputState {
             return false;
         };
         self.leave_suggest();
-        self.typed_input = Some(std::mem::replace(&mut self.raw_input, correction.romaji));
+        self.typed_input = Some(std::mem::replace(&mut self.raw_input, correction));
         true
     }
 
@@ -306,6 +317,16 @@ impl InputState {
         self.suggest_candidate_selected = false;
     }
 
+    /// ローマ字を、今の文節の区切りの指定と文脈で変換する
+    fn convert(&self, romaji: &str) -> anyhow::Result<Vec<KBestPath>> {
+        self.engine.convert_k_best_with_context(
+            &self.romkan.to_hiragana(romaji),
+            Some(&self.force_selected_clause),
+            CONVERT_K,
+            &self.left_context,
+        )
+    }
+
     pub(crate) fn henkan(&mut self, ui: &mut dyn Frontend) -> anyhow::Result<()> {
         self.prediction_count = 0;
         self.correction = None;
@@ -332,12 +353,7 @@ impl InputState {
                 )])];
                 self.set_clauses(ui, clauses);
             } else {
-                let paths = self.engine.convert_k_best_with_context(
-                    self.romkan.to_hiragana(&yomi).as_str(),
-                    Some(&self.force_selected_clause),
-                    5,
-                    &self.left_context,
-                )?;
+                let paths = self.convert(&yomi)?;
                 self.segmentation_alternatives = paths;
                 self.current_segmentation = 0;
                 if self.suggest_active && self.force_selected_clause.is_empty() {

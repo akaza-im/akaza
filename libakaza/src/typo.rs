@@ -4,17 +4,8 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::engine::base::HenkanEngine;
-use crate::graph::graph_resolver::KBestPath;
 use crate::left_context::LeftContext;
 use crate::romkan::RomKanConverter;
-
-/// 打ち間違いを直した結果
-pub struct Correction {
-    /// 直したローマ字
-    pub romaji: String,
-    /// 直したローマ字の変換結果
-    pub path: KBestPath,
-}
 
 /// ローマ字の変え方
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,7 +39,7 @@ const MIN_YOMI_CHARS: usize = 4;
 const MAX_SWAP_LEN: usize = 40;
 const MAX_OTHER_LEN: usize = 20;
 
-/// かなにならない文字が残るローマ字を、1 か所だけ直して、最も自然に変換できるものを返す。
+/// かなにならない文字が残るローマ字を、1 か所だけ直して、最も自然に変換できるローマ字を返す。
 ///
 /// `cost` は、打ったとおりに変換したときの `rerank_cost`。残る文字がないとき、大文字を含むとき、
 /// 1 か所では直らないとき、直しても十分に自然にならないときは `None` を返す。
@@ -58,7 +49,7 @@ pub fn correct_unconverted(
     romaji: &str,
     cost: f32,
     context: &LeftContext,
-) -> Option<Correction> {
+) -> Option<String> {
     if !is_correctable(romkan, romaji) {
         return None;
     }
@@ -82,7 +73,7 @@ pub fn correct_unnatural(
     romaji: &str,
     cost: f32,
     context: &LeftContext,
-) -> Option<Correction> {
+) -> Option<String> {
     if !is_correctable(romkan, romaji) || romkan.find_unconverted(romaji).is_some() {
         return None;
     }
@@ -115,7 +106,9 @@ pub fn correct_unnatural(
         .or_else(|| select(engine, romkan, others, threshold, cost, context))
 }
 
-/// 直した候補をそれぞれ変換し、最も自然なものを選ぶ
+/// 直した候補をそれぞれ変換し、最も自然なものを選ぶ。
+///
+/// 速くするため 1 つの経路だけで比べる。表示する変換結果は、呼び出し側で変換し直して作る。
 fn select(
     engine: &dyn HenkanEngine,
     romkan: &RomKanConverter,
@@ -123,8 +116,8 @@ fn select(
     threshold: impl Fn(Edit) -> Threshold,
     cost: f32,
     context: &LeftContext,
-) -> Option<Correction> {
-    let mut best: Option<(f32, Correction)> = None;
+) -> Option<String> {
+    let mut best: Option<(f32, String)> = None;
     for (romaji, edit) in candidates {
         let Threshold { min_gain, penalty } = threshold(edit);
         let yomi = romkan.to_hiragana(&romaji);
@@ -136,10 +129,10 @@ fn select(
         };
         let new_cost = path.rerank_cost + penalty;
         if new_cost + min_gain < cost && best.as_ref().is_none_or(|(it, _)| new_cost < *it) {
-            best = Some((new_cost, Correction { romaji, path }));
+            best = Some((new_cost, romaji));
         }
     }
-    best.map(|(_, correction)| correction)
+    best.map(|(_, romaji)| romaji)
 }
 
 /// ローマ字の打ち間違いとして扱える入力かどうか

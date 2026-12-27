@@ -747,6 +747,16 @@ fn test_correct_typo() {
     assert_eq!(t.screen.preedit, "わたしの");
 }
 
+/// サジェストに出した変換結果と、Space を押したときの変換結果が変わらない
+#[test]
+fn test_typo_correction_is_same_after_conversion() {
+    let mut t = Harness::new();
+    t.type_text("tkoei");
+    assert_eq!(t.screen.candidates, ["時計", "tこえい"]);
+    t.press("space");
+    assert_eq!(t.screen.preedit, "時計");
+}
+
 /// 直してほしくないときは、打ったとおりに確定や変換ができる
 #[test]
 fn test_reject_typo_correction() {
