@@ -515,3 +515,23 @@ fn test_forget_candidate_works_only_in_conversion() {
     assert_eq!(t.screen.candidates, ["記者", "木社"]);
     assert_eq!(t.screen.preedit, "木社");
 }
+
+/// サジェストの候補は、クリックや Page Up でも一覧のとおりに選べる
+#[test]
+fn test_select_suggestion_by_click_and_page_key() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.session.click_candidate(&mut t.screen, 1);
+    assert_eq!(t.screen.committed, "木社");
+    assert_eq!(t.learned(), ["木/社"]);
+
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("Page_Up");
+    assert_eq!(t.screen.cursor_pos, 1);
+    assert_eq!(t.screen.preedit, "木社");
+    t.press("1");
+    assert_eq!(t.screen.preedit, "記者");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "記者");
+}
