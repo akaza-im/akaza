@@ -12,21 +12,15 @@ use crate::user_side_data::user_data::{ENCRYPTED_DICT_FILES, ENCRYPTED_STATS_FIL
 use crate::user_side_data::user_stats_utils::{decrypt_v2, set_aside, write_v2_encrypted};
 use crate::user_side_data::v2_codec;
 
-/// デフォルトのディレクトリにある学習データを、鍵ファイルの鍵から `new_key` に移す。
+/// `dir` の学習データを `new_key` で暗号化し直す。
 ///
 /// 学習データを読み込む前に、起動のたびに呼ぶ。鍵ファイルがなければ何もしない。
 /// エラーを返したときは、古い鍵のままのファイルが残っていることがある。
 /// `new_key` で保存すると学習内容が失われるので、学習データを読み書きせずに続けること。
-pub fn migrate_from_default_key_file(new_key: &[u8]) -> Result<()> {
-    let basedir = crate::xdg_dirs::BaseDirectories::with_prefix("akaza")?;
-    migrate_from_key_file(&basedir.get_data_home(), new_key)
-}
-
-/// `dir` の学習データを `new_key` で暗号化し直す。
 ///
 /// 鍵ファイルは、暗号化し直すファイルがなかったとき、つまり次の起動で消す。
 /// 更新前のプロセスが、終了するときに古い鍵で保存することがあるため。
-fn migrate_from_key_file(dir: &Path, new_key: &[u8]) -> Result<()> {
+pub fn migrate_from_key_file(dir: &Path, new_key: &[u8]) -> Result<()> {
     if new_key.len() != KEY_LEN {
         bail!(
             "encryption key must be {KEY_LEN} bytes, got {} bytes",
@@ -89,6 +83,14 @@ fn reencrypt(
     write_v2_encrypted(path_str, new_key, &plaintext)
         .with_context(|| format!("Cannot re-encrypt {}", path.display()))?;
     Ok(true)
+}
+
+/// `dir` に、暗号化した学習データがあるか。
+pub fn has_encrypted_data(dir: &Path) -> bool {
+    ENCRYPTED_STATS_FILES
+        .iter()
+        .chain(&ENCRYPTED_DICT_FILES)
+        .any(|name| dir.join(name).exists())
 }
 
 fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>> {

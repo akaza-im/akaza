@@ -61,6 +61,20 @@ pub struct Config {
     /// 詳細は docs/adr/0018 を参照。
     #[serde(default)]
     pub use_prediction: bool,
+
+    /// 学習データの暗号鍵の置き場所。Linux 版だけで使う。詳細は docs/adr/0019 を参照。
+    #[serde(default)]
+    pub encryption_key_storage: EncryptionKeyStorage,
+}
+
+/// 学習データの暗号鍵の置き場所。
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, Deserialize, Default)]
+pub enum EncryptionKeyStorage {
+    /// `~/.local/share/akaza/encryption.key`
+    #[default]
+    File,
+    /// Secret Service (GNOME Keyring / KWallet)
+    SecretService,
 }
 
 /// 句読点スタイル（`.` と `,` の変換先）。
@@ -530,6 +544,7 @@ mod tests {
             space_style: SpaceStyle::Fullwidth,
             use_left_context: true,
             use_prediction: true,
+            encryption_key_storage: EncryptionKeyStorage::SecretService,
         }
     }
 
@@ -566,6 +581,7 @@ symbol_style: Japanese
 space_style: Fullwidth
 use_left_context: true
 use_prediction: true
+encryption_key_storage: SecretService
 ";
         let config = sample_config();
         let yml = serde_saphyr::to_string(&config).unwrap();
@@ -601,6 +617,7 @@ engine:
         assert_eq!(config.space_style, SpaceStyle::Halfwidth);
         assert!(config.use_left_context);
         assert!(!config.use_prediction);
+        assert_eq!(config.encryption_key_storage, EncryptionKeyStorage::File);
         assert_eq!(config.engine.dicts.len(), 2);
         assert_eq!(config.engine.dicts[0].encoding, DictEncoding::EucJp);
         assert_eq!(config.engine.dicts[1].encoding, Utf8);

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use log::{error, info};
 use serde::Serialize;
 
+use akaza_user_data::find_key;
 use libakaza::config::{Config, DictConfig, DictEncoding, DictType, DictUsage};
 use libakaza::engine::base::HenkanEngine;
 use libakaza::engine::bigram_word_viterbi_engine::{
@@ -15,7 +16,6 @@ use libakaza::graph::graph_resolver::KBestPath;
 use libakaza::graph::reranking::ReRankingWeights;
 use libakaza::kana_kanji::base::KanaKanjiDict;
 use libakaza::lm::base::{SystemBigramLM, SystemUnigramLM};
-use libakaza::user_side_data::encryption_key::load_or_create_default_encryption_key;
 use libakaza::user_side_data::user_data::UserData;
 
 #[derive(Debug, Serialize)]
@@ -101,10 +101,10 @@ pub fn check(opts: CheckOptions) -> anyhow::Result<()> {
                 }
             }
         } else {
-            match load_or_create_default_encryption_key() {
-                Ok(k) => Some(k),
+            match find_key(config.encryption_key_storage) {
+                Ok(k) => k,
                 Err(err) => {
-                    info!("No encryption key available: {}", err);
+                    error!("Cannot use the encryption key: {err:#}");
                     None
                 }
             }

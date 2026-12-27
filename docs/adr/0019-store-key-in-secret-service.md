@@ -1,6 +1,6 @@
 # 0019. Linux 版の暗号鍵を Secret Service (GNOME Keyring / KWallet) に預けられるようにする
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 - Related: [0018](0018-predict-from-phrase-history.md)、[ユーザーデータの保護](../src/internals/data-protection.md)
 
@@ -35,24 +35,28 @@ encryption_key_storage: SecretService   # 既定は File
 | 保管庫がロックされている | 変換はそのまま使えるようにし、学習データは読みも書きもしない。パスワードを尋ねる画面は出さない。ほかのアプリケーションやユーザーが保管庫を開いたら、学習データを読み込んで学習を始める |
 | Secret Service や既定の保管庫がない | ロック中と同じ扱いにし、理由をログに出す |
 
-- 問い合わせは変換とは別のスレッドで行い、待つ時間に上限を付ける。応答しない保管庫のせいで、入力が止まらないようにするため
+- 問い合わせは変換とは別のスレッドで行い、1 回の応答を待つ時間を 2 秒までにする。応答しない保管庫のせいで、入力が止まらないようにするため。取れなければ、30 秒までの間隔で試し続ける
+- 鍵を待つ間に学習した内容は、保管庫が開いた時点で捨て、保存してあった学習データに置き換える
 - `akaza-data` は鍵を読むだけで、作らない
 
 ### 今の学習データの移行
 
 新しい鍵を作り、学習データを暗号化し直す。今の鍵をそのまま預けると、過去のバックアップにある `encryption.key` で、これからの学習データも読めてしまう。
 
-暗号化し直したあと、`encryption.key` は次の起動で消す。更新前のプロセスが、終了するときに古い鍵で書くことがあるためである。設定を `File` に戻したときは、逆向きに同じことをする。
+暗号化し直したあと、`encryption.key` は次の起動で消す。更新前のプロセスが、終了するときに古い鍵で書くことがあるためである。設定を `File` に戻したときは、保管庫の鍵を鍵ファイルに書く。もう一度 `SecretService` にすると、平文で置かれていた鍵は使わず、新しい鍵を作る。
 
 3 つのプログラムが同じデータを読むので、対応は同じリリースにまとめて入れる。
 
 ### 使うライブラリ
 
-`dbus-secret-service` を使う。Linux 版だけの依存とし、mac 版が使う libakaza には入れない。
+D-Bus の crate `dbus` を使い、必要な 6 つの呼び出しだけを新しい crate `akaza-user-data` に書く。mac 版が使う libakaza には、D-Bus の依存を入れない。
+
+Secret Service 用の crate は、ロックされた保管庫を開くときや値を保存するときに、パスワードを尋ねる画面を自動で出す。一方、パスワードが空の保管庫も最初はロックされていて、開く操作を呼ばないと使えない。「開こうとはするが、画面は出さない」には、仕様の呼び出しを直接使う必要がある。
 
 | crate | 依存する crate の数 | うち新しく増える数 | 備考 |
 |---|---|---|---|
-| `dbus-secret-service` 4.2 | 11 | 8 | 同期 API。C の libdbus を使う |
+| `dbus` 0.9（採用） | 3 | 2 | 同期 API。C の libdbus を使う |
+| `dbus-secret-service` 4.2 | 11 | 8 | 上の `dbus` を使う。画面を自動で出す |
 | `secret-service` 6.0 | 44 | 22 | zbus を使う |
 | `oo7` 0.7 | 81 | 50 | 非同期 API のみ |
 
@@ -60,7 +64,7 @@ encryption_key_storage: SecretService   # 既定は File
 
 ## 確かめたこと
 
-Ubuntu 24.04 の GNOME Keyring 46.1 を画面のない環境で動かし、`dbus-secret-service` などから呼んだ。
+Ubuntu 24.04 の GNOME Keyring 46.1 を画面のない環境で動かして調べた。鍵の作成、ロック中の待機、開いたあとの移行、鍵ファイルへの復帰は、`akaza-user-data/tests/gnome_keyring.rs` で CI でも確かめる。
 
 | 状態 | 結果 |
 |---|---|
@@ -68,12 +72,12 @@ Ubuntu 24.04 の GNOME Keyring 46.1 を画面のない環境で動かし、`dbus
 | 一度も保管庫を作っていない | 既定の保管庫がないと分かる |
 | 開いている | 約 2 ms で鍵を読める。別のプログラム (`secret-tool`) が預けた値も、確認なしで読める |
 | ロック中 | 鍵があることは分かり、中身は `IsLocked` で読めない。`Prompt()` を呼ばない限り、パスワードを尋ねる画面は出ない |
-| 保管庫のパスワードが空 | **預けた値が、平文でファイルに書かれる** |
+| 保管庫のパスワードが空 | 画面を出さずに開ける。ただし、**預けた値が、平文でファイルに書かれる** |
 
 デスクトップごとの状況は次のとおり。
 
 - **Pop!_OS 24.04 (COSMIC)**: `cosmic-session` 1.12.0 は `gnome-keyring` に依存し、`cosmic-greeter` 1.12.0 の PAM の設定には `pam_gnome_keyring.so` がある。パスワードでログインすれば開く構成である（パッケージの中身を見たもので、実機では試していない）
-- **KDE**: KWallet は KDE Frameworks 5.97 から Secret Service に対応した（[Arch Linux の報告](https://bugs.archlinux.org/task/75616)）。Ubuntu 22.04 の版はそれより古く、使えない見込み。ログイン時に自動で開かなくなる不具合が[報告され](https://bugs.kde.org/show_bug.cgi?id=509680)、修正後にも再発の報告がある。動作は試していない
+- **KDE**: KWallet は KDE Frameworks 5.97 から Secret Service に対応した（[Arch Linux の報告](https://bugs.archlinux.org/task/75616)）。Ubuntu 22.04 の版はそれより古く、使えない見込み。ログイン時に自動で開かなくなる不具合が[報告され](https://bugs.kde.org/show_bug.cgi?id=509680)、修正後にも再発の報告がある。Ubuntu 24.04 の kwalletd5 では、保管庫がまだない状態で、画面を出さずに待つことだけを確かめた。鍵を預けて読む動作は試していない
 - **自動ログイン、指紋でのログイン**: パスワードが保管庫に渡らないので、ロックされたままになる
 - **ウィンドウマネージャーだけの環境**: Secret Service がないことがある
 
@@ -97,4 +101,4 @@ Ubuntu 24.04 の GNOME Keyring 46.1 を画面のない環境で動かし、`dbus
 - 悪い点: ロックされている間は、前の学習が効かず、新しい学習もしない
 - 悪い点: `SecretService` を選んだあとで古い版の akaza に戻すと、新しい鍵ファイルが作られ、学習は最初からになる
 - 注意点: 過去のバックアップにある鍵と学習データの組は、これからも読める
-- 今後やること: 実装し、`data-protection.md` と README に設定の説明を足す。GNOME、COSMIC、KDE の実機で確かめてから、既定を変えるか決める
+- 今後やること: GNOME、COSMIC、KDE の実機で確かめてから、既定を変えるか決める

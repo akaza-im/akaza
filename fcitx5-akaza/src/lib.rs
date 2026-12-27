@@ -6,4 +6,3 @@
 mod ffi;
 mod host;
 mod logger;
-mod user_data_saver;

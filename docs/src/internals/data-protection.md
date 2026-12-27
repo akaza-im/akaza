@@ -41,31 +41,37 @@ Akaza はユーザーの変換履歴を学習データとして保存する。�
 
 ```
 ┌─────────────────────────────────────────┐
-│  フロントエンド (鍵の管理)                  │
-│  ibus-akaza / mac-akaza:                │
-│    encryption.key ファイル (0600)         │
-│    将来: macOS Keychain 等               │
+│  akaza-user-data (Linux 版の鍵の管理)      │
+│  鍵ファイルか Secret Service から鍵を得る    │
 ├─────────────────────────────────────────┤
-│  libakaza (暗号化・復号ロジック + 鍵管理)    │
+│  libakaza (暗号化・復号ロジック + 鍵ファイル) │
 │  encryption_key モジュールで鍵生成・読込    │
+│  key_migration で鍵を変えたときの移行       │
 │  user_stats_utils で AES256 CBC 暗号化   │
 └─────────────────────────────────────────┘
 ```
 
-**libakaza** は暗号化・復号のロジック、バイナリ形式の読み書き、および鍵ファイルの生成・読み込みを担当する。
-
-**各フロントエンド** は libakaza の `load_or_create_default_encryption_key()` を呼び出し、取得した鍵を `UserData` に渡す:
-
-- **ibus-akaza** (Linux): `~/.local/share/akaza/encryption.key` を `0600` パーミッションで保存
-- **mac-akaza** (macOS): 同上。将来的に Keychain への移行が可能
+- **ibus-akaza、fcitx5-akaza、akaza-data** (Linux): `akaza-user-data` を通して鍵を得る。既定では `~/.local/share/akaza/encryption.key` に `0600` で保存する
+- **mac-akaza** (macOS): libakaza の `load_or_create_default_encryption_key()` で、同じ形の鍵ファイルを使う。将来的に Keychain への移行が可能
 
 この分離により、プラットフォームごとに鍵の保護レベルを独立して向上させることができる。
+
+### 鍵を Secret Service に預ける (Linux)
+
+`config.yml` に `encryption_key_storage: SecretService` と書くと、鍵を GNOME Keyring や KWallet に預ける。学習データのフォルダだけが漏れても、鍵がないので読めない。
+
+- 保管庫がロックされているときや、ないときは、学習データを読み書きしない。変換は続けられる。パスワードを尋ねる画面は出さず、保管庫が開いたら学習データを読み込む
+- 保管庫のパスワードが空だと、鍵は保管庫のファイルに平文で残る
+- 保管庫を作り直すと、それまでの学習データは読めなくなる
+- 保管庫が開いている間は、同じユーザーの権限で動くプログラムも鍵を読める
+
+比べた案と実測は [ADR 0019](https://github.com/akaza-im/akaza/blob/main/docs/adr/0019-store-key-in-secret-service.md) を参照。
 
 ### 難読化の仕組み
 
 Mozc と同様に AES256 CBC を使用してユーザー統計データを難読化する。
 
-1. 初回起動時にランダムな 32 バイト鍵を生成し、鍵ファイル (`encryption.key`) に保存する
+1. 初回起動時にランダムな 32 バイト鍵を生成し、鍵ファイル (`encryption.key`) か Secret Service に保存する
 2. 統計データの保存時に AES256 CBC で暗号化する
 3. 統計データの読み込み時に復号する
 
@@ -117,7 +123,7 @@ Mozc の設計文書にも明記されているとおり、この難読化は同
 
 ### 鍵ファイルをやめるとき
 
-OS の保管庫などに鍵を移すフロントエンドは、起動時に `key_migration::migrate_from_default_key_file()` へ新しい鍵を渡す。次のように、2 回の起動に分けて移行する。
+鍵を OS の保管庫などに移すときは、`key_migration` が、次のように、2 回の起動に分けて移行する。
 
 1. 古い `encryption.key` で読める学習データを、新しい鍵で暗号化し直す。鍵ファイルは残す。
 2. 次の起動で、暗号化し直すファイルが残っていなければ、`encryption.key` を消す。

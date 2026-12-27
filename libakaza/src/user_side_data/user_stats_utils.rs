@@ -59,7 +59,7 @@ pub(crate) fn write_user_stats_file(path: &str, word_count: &FxHashMap<String, u
 
 /// Read v2 encrypted binary file.
 /// Format: [magic 4B: "AKZ\x01"][IV 16B][encrypted v2_codec(Vec<(String, u32)>)]
-pub(crate) fn read_user_stats_file_v2(path: &str, key: &[u8]) -> Result<Vec<(String, u32)>> {
+pub fn read_user_stats_file_v2(path: &str, key: &[u8]) -> Result<Vec<(String, u32)>> {
     let decrypted = read_v2_decrypted(path, key)?;
     let result =
         v2_codec::decode_stats(&decrypted).context("Failed to deserialize v2 user stats")?;
@@ -107,11 +107,7 @@ pub(crate) fn write_user_stats_file_v2(
 }
 
 /// [`write_user_stats_file_v2`] と同じ形式で、並び順を保って書く。
-pub(crate) fn write_user_entries_v2(
-    path: &str,
-    key: &[u8],
-    entries: &[(String, u32)],
-) -> Result<()> {
+pub fn write_user_entries_v2(path: &str, key: &[u8], entries: &[(String, u32)]) -> Result<()> {
     if key.len() != 32 {
         bail!("encryption key must be 32 bytes, got {} bytes", key.len());
     }

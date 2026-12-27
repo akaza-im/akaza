@@ -1,24 +1,22 @@
 #![allow(non_upper_case_globals)]
 
 use std::ffi::{CStr, c_char, c_void};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::{Arc, Mutex};
-use std::{fs::OpenOptions, thread, time};
 
 use anyhow::Result;
 use clap::Parser;
-use log::{error, info, warn};
+use log::{error, info};
 
 use ibus_sys::core::{ibus_main, ibus_quit, to_gboolean};
 use ibus_sys::engine::IBusEngine;
 use ibus_sys::glib::{g_timeout_add, gboolean, gchar, gpointer, guint};
 use libakaza::config::Config;
 use libakaza::dict::cache_process;
-use libakaza::user_side_data::encryption_key::load_or_create_default_encryption_key;
-use libakaza::user_side_data::user_data::UserData;
 
 use akaza_session::user_dict::add_default_user_dict;
+use akaza_user_data::UserDataStore;
 use ibus_akaza_lib::data_dir;
 use ibus_akaza_lib::engine_host::{EngineHost, Progress};
 use ibus_akaza_lib::wrapper_bindings::{ibus_akaza_init, ibus_akaza_set_callback};
@@ -121,16 +119,6 @@ unsafe extern "C" fn poll_engine(context: gpointer) -> gboolean {
     to_gboolean(progress == Progress::Loading)
 }
 
-fn load_user_data(key: Option<&[u8]>) -> Arc<Mutex<UserData>> {
-    match UserData::load_from_default_path(key) {
-        Ok(user_data) => Arc::new(Mutex::new(user_data)),
-        Err(err) => {
-            error!("Cannot load user data: {}", err);
-            Arc::new(Mutex::new(UserData::default()))
-        }
-    }
-}
-
 #[derive(Debug, clap::Parser)]
 #[command(author, version, about, long_about = None)]
 struct IBusAkazaArgs {
@@ -181,46 +169,15 @@ fn main() -> Result<()> {
 fn run(ibus: bool) -> Result<()> {
     info!("Starting ibus-akaza(rust version)");
 
-    let encryption_key = match load_or_create_default_encryption_key() {
-        Ok(key) => Some(key),
-        Err(err) => {
-            warn!(
-                "Cannot load/create encryption key, user data will not be encrypted: {}",
-                err
-            );
-            None
-        }
-    };
-
     let mut config = Config::load()?;
     add_default_user_dict(&mut config, &data_dir()?);
 
+    // 学習データは別スレッドで定期的に保存され、この関数を抜けるときにも保存される
+    let user_data = UserDataStore::start(config.encryption_key_storage)?;
+
     unsafe {
-        let user_data = load_user_data(encryption_key.as_deref());
         // コールバックと run() の両方から触るので、参照ではなくポインタで持つ
-        let host = Box::into_raw(Box::new(EngineHost::start(config, user_data.clone())?));
-
-        // ユーザー辞書をバックグラウンドで保存するスレッド。
-        thread::Builder::new()
-            .name("user-data-save-thread".to_string())
-            .spawn(move || {
-                let interval = time::Duration::from_secs(3);
-
-                // スレッド内で雑に例外投げるとスレッドとまっちゃうので丁寧めに処理する。
-                loop {
-                    match user_data.lock() {
-                        Ok(mut data) => {
-                            if let Err(e) = data.write_user_files() {
-                                warn!("Cannot save user stats file: {}", e);
-                            }
-                        }
-                        _ => {
-                            warn!("Cannot get mutex for saving user data")
-                        }
-                    };
-                    thread::sleep(interval);
-                }
-            })?;
+        let host = Box::into_raw(Box::new(EngineHost::start(config, user_data.user_data())?));
 
         ibus_akaza_set_callback(
             host as *mut c_void,

@@ -13,6 +13,7 @@ crate-type = ["staticlib", "lib"]
 anyhow = "1.0"
 log = { version = "0.4", features = ["std"] }
 akaza-session = { path = "../akaza-session" }
+akaza-user-data = { path = "../akaza-user-data" }
 libakaza = { path = "../libakaza" }
 xdg = "3"
 

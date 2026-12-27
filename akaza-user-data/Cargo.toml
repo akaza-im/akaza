@@ -1,0 +1,15 @@
+[package]
+name = "akaza-user-data"
+version = "2026.1226.1"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+dbus = "0.9"
+log = "0.4"
+libakaza = { path = "../libakaza" }
+xdg = "3"
+
+[dev-dependencies]
+tempfile = "3"

@@ -236,6 +236,7 @@ BOS（文頭）と EOS（文末）に `word_id` を付与し、bigram モデル�
 * curl (モデルのダウンロード用)
 * pkg-config
 * libibus-1.0-dev
+* libdbus-1-dev
 * libgtk-4-dev
 
 ## Install 方法
@@ -277,7 +278,7 @@ Ubuntu/Debian の場合:
 
 ```bash
 sudo apt-get update
-sudo apt-get install build-essential curl git ibus libibus-1.0-dev libgtk-4-dev pkg-config skkdic
+sudo apt-get install build-essential curl git ibus libibus-1.0-dev libdbus-1-dev libgtk-4-dev pkg-config skkdic
 ```
 
 #### 2. Rust のインストール
@@ -373,6 +374,23 @@ use_prediction: true
 
 オフに戻しても、それまでに覚えた語句は `~/.local/share/akaza/phrase_history.v2.bin` に残ります。消すときは、設定をオフに戻して再起動したあと、このファイルを削除してください。
 
+#### 学習データの暗号鍵の置き場所
+
+学習データは暗号化して保存しますが、既定では、鍵も同じフォルダのファイル (`encryption.key`) に置きます。鍵を GNOME Keyring や KWallet に預けると、フォルダだけがバックアップなどから漏れても、中身を読めなくなります。預けるには、`config.yml` に次の行を書き、`ibus restart`（fcitx5 では `fcitx5 -rd`）を実行します。
+
+```yaml
+encryption_key_storage: SecretService
+```
+
+今の学習データは、自動で新しい鍵に移ります。元の `encryption.key` は、その次に起動したときに消えます。
+
+- キーリングがロックされている間は、変換はできますが、学習は止まり、前に学習した内容も使いません。自動ログインや指紋でログインしたときは、ほかのアプリケーションなどでキーリングを開くまでこの状態が続きます
+- キーリングのパスワードを空にしていると、鍵は平文のファイルに残ります
+- キーリングを作り直すと、それまでの学習データは読めなくなります
+- 学習が始まらないときの理由は、IBus では `~/.cache/akaza/logs/ibus-akaza.log` に、fcitx5 ではそのログに出ます
+
+元に戻すには、`File` と書いて再起動します。GNOME Keyring で動作を確かめています。KWallet での保存と読み込みは、まだ確かめていません。
+
 #### Keymap の設定
 
 `config.yml` の `keymap` には、JSON ファイルのパスを書きます。省略したときは、`default.json` を以下の順番で探します。
@@ -454,6 +472,7 @@ engine:
 | **ibus-akaza** | IBus エンジン本体 |
 | **fcitx5-akaza** | fcitx5 のアドオン（[開発中](fcitx5-akaza/README.md)） |
 | **akaza-session** | キー入力から表示内容と確定文字列を決める、入力状態の管理（IBus や fcitx5 に依存しない） |
+| **akaza-user-data** | Linux 版の学習データの保存と、暗号鍵の管理（鍵ファイル / Secret Service） |
 | **libakaza** | かな漢字変換エンジンのコアロジック |
 | **akaza-conf** | GUI 設定ツール (GTK4) |
 | **akaza-dict** | GUI 辞書編集ツール (GTK4) |

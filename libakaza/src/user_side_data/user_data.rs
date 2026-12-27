@@ -266,6 +266,23 @@ impl UserData {
         Ok(user_data)
     }
 
+    /// 中身を `loaded` に置き換える。
+    ///
+    /// 変換エンジンは `kana_trie` を共有しているので、入れ物はそのまま使う。
+    pub fn replace(&mut self, mut loaded: UserData) {
+        std::mem::swap(
+            &mut *self.kana_trie.lock().unwrap(),
+            &mut *loaded.kana_trie.lock().unwrap(),
+        );
+        loaded.kana_trie = self.kana_trie.clone();
+        *self = loaded;
+    }
+
+    /// 学習した単語の種類の数
+    pub fn unigram_len(&self) -> usize {
+        self.unigram_user_stats.word_count.len()
+    }
+
     /// 予測に使う語句を読み込み、以後はこのファイルに保存する。
     ///
     /// 確定した文がそのまま残るので、暗号化の鍵がないときは読み書きしない。
