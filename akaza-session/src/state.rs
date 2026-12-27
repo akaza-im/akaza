@@ -102,7 +102,13 @@ impl InputState {
         self.input_mode = *input_mode;
     }
 
+    /// 候補の一覧の `candidate_pos` 番目を選ぶ
     pub fn select_candidate(&mut self, ui: &mut dyn Frontend, candidate_pos: usize) {
+        if self.suggest_active {
+            // サジェストの一覧に並ぶのは、文節の候補ではなく、入力全体の変換結果
+            self.select_suggestion(ui, candidate_pos);
+            return;
+        }
         self.node_selected
             .insert(self.current_clause, candidate_pos);
 
@@ -400,20 +406,28 @@ impl InputState {
         self.refresh_visible_candidates(ui);
     }
 
+    /// サジェストの `index` 番目の変換結果を選ぶ
+    fn select_suggestion(&mut self, ui: &mut dyn Frontend, index: usize) {
+        let Some(path) = self.segmentation_alternatives.get(index) else {
+            return;
+        };
+        self.clauses = path.segments.clone();
+        self.current_segmentation = index;
+        self.node_selected.clear();
+        self.current_clause = 0;
+        self.suggest_candidate_selected = true;
+        self.candidates.set_cursor_pos(index);
+        self.update_candidates(ui, true);
+        self.update_preedit(ui);
+    }
+
     /// サジェスト中に次の k-best パターンを選択する
     pub fn suggest_select_next(&mut self, ui: &mut dyn Frontend) -> bool {
         if self.segmentation_alternatives.len() <= 1 {
             return false;
         }
         if self.candidates.cursor_down() {
-            let idx = self.candidates.cursor_pos();
-            self.current_segmentation = idx;
-            self.clauses = self.segmentation_alternatives[idx].segments.clone();
-            self.node_selected.clear();
-            self.current_clause = 0;
-            self.suggest_candidate_selected = true;
-            self.update_candidates(ui, true);
-            self.update_preedit(ui);
+            self.select_suggestion(ui, self.candidates.cursor_pos());
         }
         true
     }
@@ -424,14 +438,7 @@ impl InputState {
             return false;
         }
         if self.candidates.cursor_up() {
-            let idx = self.candidates.cursor_pos();
-            self.current_segmentation = idx;
-            self.clauses = self.segmentation_alternatives[idx].segments.clone();
-            self.node_selected.clear();
-            self.current_clause = 0;
-            self.suggest_candidate_selected = true;
-            self.update_candidates(ui, true);
-            self.update_preedit(ui);
+            self.select_suggestion(ui, self.candidates.cursor_pos());
         }
         true
     }
