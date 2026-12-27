@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -94,8 +95,10 @@ struct Position<'a> {
     infos: Vec<NodeInfo>,
     /// 全ノードの通し番号での、最初のノードの番号
     first_id: usize,
-    /// ノードごとの k-best エントリ (コスト昇順)。BOS は空
-    entries: Vec<Vec<KBestEntry>>,
+    /// 全ノードの k-best エントリをつなげたもの。ノードごとに `Vec` を作ると確保の回数が多くなる
+    entries: Vec<KBestEntry>,
+    /// ノードごとの、`entries` の中での範囲。BOS にはエントリがないので空
+    entry_ranges: Vec<Range<u32>>,
 }
 
 /// ノードごとに 1 回だけ計算しておく値
@@ -108,7 +111,14 @@ struct NodeInfo {
 impl Position<'_> {
     /// ノードまでの最小コスト。BOS では `None`
     fn best_cost(&self, index: usize) -> Option<f32> {
-        Some(self.entries.get(index)?.first()?.cost)
+        Some(self.entries_of(index).first()?.cost)
+    }
+
+    /// ノードの k-best エントリ (コスト昇順)。BOS では空
+    fn entries_of(&self, index: usize) -> &[KBestEntry] {
+        self.entry_ranges.get(index).map_or(&[], |range| {
+            &self.entries[range.start as usize..range.end as usize]
+        })
     }
 }
 
@@ -258,7 +268,8 @@ impl GraphResolver {
                     nodes,
                     infos: nodes.iter().map(node_info).collect(),
                     first_id,
-                    entries: Vec::with_capacity(nodes.len()),
+                    entries: Vec::with_capacity(if end_pos == 0 { 0 } else { nodes.len() * k }),
+                    entry_ranges: Vec::with_capacity(nodes.len()),
                 })
             })
             .collect();
@@ -268,6 +279,9 @@ impl GraphResolver {
         // k-best では1つの prev の k 本のパスが同じ祖父を共有することが多い。
         // 値と一緒に、どの現ノードのときに計算したかを記録し、現ノードが変わったら無効とみなす。
         let mut skip_cache: Vec<(usize, f32)> = vec![(usize::MAX, 0.0); num_nodes];
+
+        // 計算中のノードのエントリ。ノードごとに空にして使い回す
+        let mut entries: Vec<KBestEntry> = Vec::with_capacity(k);
 
         // 前向きに動的計画法でたどる
         for end_pos in 1..positions.len() {
@@ -296,7 +310,7 @@ impl GraphResolver {
                 let is_eos = node.surface == "__EOS__";
                 let compute_skip = !is_eos && self.skip_bigram_weight != 0.0;
                 // 上位 k 件だけをコスト昇順で保持する（全件を集めてソートするより速い）。
-                let mut entries: Vec<KBestEntry> = Vec::with_capacity(k);
+                entries.clear();
                 for (prev_index, prev_node) in prev.nodes.iter().enumerate() {
                     let user_cost = user_data
                         .bigram_cost(prev.infos[prev_index].user_words, node_info.user_words);
@@ -327,7 +341,7 @@ impl GraphResolver {
                         (0.0, edge_cost, 1)
                     };
 
-                    let prev_entries = prev.entries.get(prev_index).map_or(&[][..], Vec::as_slice);
+                    let prev_entries = prev.entries_of(prev_index);
                     if prev_entries.is_empty() {
                         // 始点 (BOS か直前の単語): コスト 0 として扱う。
                         // skip-bigram は、さらに前の単語がわかるときだけ使う
@@ -418,10 +432,13 @@ impl GraphResolver {
                     );
                 }
 
-                position.entries.push(entries);
+                let start = position.entries.len() as u32;
+                position.entries.append(&mut entries);
+                let end = position.entries.len() as u32;
+                position.entry_ranges.push(start..end);
             }
             for (index, last) in duplicated_nodes(position.nodes) {
-                position.entries[index] = position.entries[last].clone();
+                position.entry_ranges[index] = position.entry_ranges[last].clone();
             }
         }
 
@@ -434,7 +451,7 @@ impl GraphResolver {
             .first()
             .with_context(|| format!("EOS node list is empty at position {}", eos_pos))?;
         // EOS の k-best エントリからそれぞれパスを抽出
-        let eos_entries = &eos_position.entries[0];
+        let eos_entries = eos_position.entries_of(0);
         let breakdown = BreakdownContext {
             lattice,
             user_data: &user_data,
@@ -442,42 +459,41 @@ impl GraphResolver {
         };
 
         let mut all_paths: Vec<KBestPath> = Vec::with_capacity(k);
-        let mut seen_patterns: FxHashSet<Vec<(i32, usize)>> =
+        let mut seen_patterns: FxHashSet<Vec<usize>> =
             FxHashSet::with_capacity_and_hasher(k, Default::default());
 
+        // 経路上のノードと、その位置・終了位置
+        let mut steps: Vec<(&WordNode, &Position, i32)> = Vec::new();
         for eos_entry in eos_entries {
-            let mut path: Vec<Vec<Candidate>> = Vec::new();
-            let mut word_ids: Vec<Option<i32>> = Vec::new();
             let path_cost = eos_entry.cost; // EOS エントリの累積コスト = 真のパスコスト
             let mut end_pos = eos.start_pos;
             let mut entry = eos_entry;
 
             // BOS (位置 0) に着くまで戻る
+            steps.clear();
             while end_pos != 0 {
                 let position = position_at(&positions, end_pos)
                     .with_context(|| format!("Node list not found at position {end_pos}"))?;
                 let index = entry.prev_index as usize;
                 let node = &position.nodes[index];
-                path.push(breakdown.get_candidates(node, position, end_pos));
-                word_ids.push(node.word_id_and_score.map(|(id, _)| id));
-                entry = &position.entries[index][entry.prev_rank as usize];
+                steps.push((node, position, end_pos));
+                entry = &position.entries_of(index)[entry.prev_rank as usize];
                 end_pos = node.start_pos;
             }
-            path.reverse();
-            word_ids.reverse();
+            steps.reverse();
 
-            // 重複排除: 分節パターン（各文節の (start_pos, yomi_len)）でハッシュ
-            let pattern: Vec<(i32, usize)> = path
-                .iter()
-                .filter_map(|clause| {
-                    clause.first().map(|c| (0i32, c.yomi.len())) // start_pos は順序で決まるので yomi_len のみ使う
-                })
-                .collect();
-
-            if !seen_patterns.contains(&pattern) {
-                seen_patterns.insert(pattern);
+            // 重複排除: 分節パターンは各文節の読みの長さで決まる。
+            // 候補を作るのは重いので、捨てる経路の分は作らない
+            let pattern: Vec<usize> = steps.iter().map(|(node, ..)| node.yomi.len()).collect();
+            if seen_patterns.insert(pattern) {
+                let segments = steps.iter().map(|(node, position, end_pos)| {
+                    breakdown.get_candidates(node, position, *end_pos)
+                });
+                let word_ids = steps
+                    .iter()
+                    .map(|(node, ..)| node.word_id_and_score.map(|(id, _)| id));
                 all_paths.push(KBestPath {
-                    segments: path,
+                    segments: segments.collect(),
                     cost: path_cost,
                     viterbi_cost: path_cost,
                     unigram_cost: eos_entry.unigram_cost_sum,
@@ -486,7 +502,7 @@ impl GraphResolver {
                     unknown_bigram_count: eos_entry.unknown_bigram_count,
                     token_count: eos_entry.token_count,
                     rerank_cost: path_cost,
-                    word_ids,
+                    word_ids: word_ids.collect(),
                     skip_bigram_cost: eos_entry.skip_bigram_cost_sum,
                 });
             }
@@ -520,7 +536,7 @@ struct BreakdownContext<'a, U: SystemUnigramLM, B: SystemBigramLM> {
     positions: &'a Positions<'a>,
 }
 
-impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
+impl<'a, U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'a, U, B> {
     /// `node` と同じ範囲の候補を返す。`position` は `end_pos` で終わるノードの一覧。
     fn get_candidates(&self, node: &WordNode, position: &Position, end_pos: i32) -> Vec<Candidate> {
         let mut strict_results: Vec<Candidate> = position
@@ -565,8 +581,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
                 node.yomi.len(),
                 node.start_pos,
                 &mut candidates,
-                String::new(),
-                String::new(),
+                &mut Vec::new(),
+                0,
                 end_pos,
                 0,
                 0_f32,
@@ -581,6 +597,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
         strict_results
     }
 
+    /// - `words`: ここまでに選んだ単語。末尾の単語から順に並ぶ
+    /// - `words_yomi_len`: `words` の読みの長さの合計
     /// - `tail_cost`: 末尾から辿った場合のコスト
     #[allow(clippy::too_many_arguments)]
     fn collect_breakdown_results(
@@ -589,8 +607,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
         required_len: usize,
         min_start_pos: i32,
         strict_results: &mut Vec<Candidate>,
-        cur_surface: String,
-        cur_yomi: String,
+        words: &mut Vec<&'a WordNode>,
+        words_yomi_len: usize,
         end_pos: i32,
         depth: i32,
         tail_cost: f32,
@@ -599,17 +617,19 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
         if depth > 4 {
             // depth が深過ぎたら諦める。
             debug!(
-                "collect_splited_results: too deep: node_yomi={:?}, cur_surface={:?}",
-                node_yomi, cur_surface
+                "collect_splited_results: too deep: node_yomi={:?}",
+                node_yomi
             );
             return;
         }
 
-        if cur_yomi.len() == node_yomi.len() {
-            trace!("Insert strict_results: {}/{}", cur_surface, cur_yomi);
+        if words_yomi_len == node_yomi.len() {
+            let surface = concat_reversed(words, |word| &word.surface);
+            let yomi = concat_reversed(words, |word| &word.yomi);
+            trace!("Insert strict_results: {}/{}", surface, yomi);
             strict_results.push(Candidate {
-                surface: cur_surface,
-                yomi: cur_yomi,
+                surface,
+                yomi,
                 cost: tail_cost,
                 compound_word: true,
             });
@@ -681,20 +701,32 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'_, U, B> {
                 );
                 continue; // Skip this breakdown candidate
             }
+            words.push(target.node);
             self.collect_breakdown_results(
                 node_yomi,
                 required_len - target.node.yomi.len(),
                 min_start_pos,
                 strict_results,
-                target.node.surface.clone() + cur_surface.as_str(),
-                target.node.yomi.clone() + cur_yomi.as_str(),
+                words,
+                words_yomi_len + target.node.yomi.len(),
                 end_pos - (target.node.yomi.len() as i32),
                 depth + 1,
                 tail_cost + target.tail_cost,
                 Some((target.node, target.info)),
-            )
+            );
+            words.pop();
         }
     }
+}
+
+/// `words` の文字列を後ろから順につなげる。長さを先に数え、確保を 1 回で済ませる
+fn concat_reversed(words: &[&WordNode], text: impl Fn(&WordNode) -> &str) -> String {
+    let len = words.iter().map(|word| text(word).len()).sum();
+    let mut buf = String::with_capacity(len);
+    for word in words.iter().rev() {
+        buf.push_str(text(word));
+    }
+    buf
 }
 
 #[derive(Debug)]
@@ -1266,6 +1298,26 @@ mod tests {
                 clause_counts
             );
         }
+
+        // 分節パターンは重複せず、単語 ID は文節と 1 対 1 で並ぶ
+        let patterns: Vec<Vec<&str>> = paths
+            .iter()
+            .map(|path| path.segments.iter().map(|it| it[0].yomi.as_str()).collect())
+            .collect();
+        let unique: FxHashSet<_> = patterns.iter().collect();
+        assert_eq!(unique.len(), patterns.len(), "{patterns:?}");
+        for path in &paths {
+            assert_eq!(path.word_ids.len(), path.segments.len());
+        }
+
+        // 1 文節のパスには、単語を順につなげた候補も入る
+        let whole = paths.iter().find(|path| path.segments.len() == 1).unwrap();
+        let compound = whole.segments[0]
+            .iter()
+            .find(|it| it.surface == "来たかな")
+            .unwrap();
+        assert_eq!(compound.yomi, "きたかな");
+        assert!(compound.compound_word);
 
         Ok(())
     }
