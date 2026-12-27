@@ -68,15 +68,21 @@ pub(crate) fn read_user_stats_file_v2(path: &str, key: &[u8]) -> Result<Vec<(Str
 
 /// Common v2 encrypted read logic. Returns decrypted plaintext bytes.
 fn read_v2_decrypted(path: &str, key: &[u8]) -> Result<Vec<u8>> {
+    decrypt_v2(&fs::read(path)?, key).with_context(|| format!("Cannot decrypt {path}"))
+}
+
+/// v2 形式のファイルの内容を復号する。
+///
+/// 鍵が違っていても、たまたま復号に成功することがある。正しく読めたかは、復号した内容を解釈して確かめること。
+pub(crate) fn decrypt_v2(data: &[u8], key: &[u8]) -> Result<Vec<u8>> {
     if key.len() != 32 {
         bail!("encryption key must be 32 bytes, got {} bytes", key.len());
     }
-    let data = fs::read(path)?;
     if data.len() < V2_MAGIC.len() + IV_LEN {
-        bail!("v2 file too short: {}", path);
+        bail!("v2 file too short");
     }
     if &data[..4] != V2_MAGIC {
-        bail!("Invalid v2 magic in: {}", path);
+        bail!("Invalid v2 magic");
     }
     let iv = &data[4..4 + IV_LEN];
     let ciphertext = &data[4 + IV_LEN..];
@@ -141,7 +147,7 @@ pub(crate) fn read_user_dict_v2(path: &str, key: &[u8]) -> Result<FxHashMap<Stri
 }
 
 /// Common v2 encrypted write logic.
-fn write_v2_encrypted(path: &str, key: &[u8], plaintext: &[u8]) -> Result<()> {
+pub(crate) fn write_v2_encrypted(path: &str, key: &[u8], plaintext: &[u8]) -> Result<()> {
     let mut iv = [0u8; IV_LEN];
     rand::fill(&mut iv);
 

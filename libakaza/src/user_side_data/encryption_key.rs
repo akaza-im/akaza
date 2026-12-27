@@ -6,7 +6,15 @@ use log::{info, warn};
 
 use crate::user_side_data::user_stats_utils::set_aside;
 
-const KEY_LEN: usize = 32;
+pub(crate) const KEY_LEN: usize = 32;
+pub(crate) const KEY_FILE: &str = "encryption.key";
+
+/// 暗号化鍵を新しく作る。保存はしない。
+pub fn generate_encryption_key() -> Vec<u8> {
+    let mut key = vec![0u8; KEY_LEN];
+    rand::fill(&mut key);
+    key
+}
 
 /// 暗号化鍵を読み込む。なければ生成して保存する。
 ///
@@ -26,8 +34,7 @@ pub fn load_or_create_encryption_key(key_path: &Path) -> Result<Vec<u8>> {
         set_aside(key_path)?;
     }
 
-    let mut key = vec![0u8; KEY_LEN];
-    rand::fill(&mut key);
+    let key = generate_encryption_key();
 
     // 親ディレクトリがなければ作成
     if let Some(parent) = key_path.parent() {
@@ -65,7 +72,7 @@ pub fn load_or_create_encryption_key(key_path: &Path) -> Result<Vec<u8>> {
 /// デフォルトの鍵ファイルパスから暗号化鍵を読み込む。なければ生成する。
 pub fn load_or_create_default_encryption_key() -> Result<Vec<u8>> {
     let basedir = crate::xdg_dirs::BaseDirectories::with_prefix("akaza")?;
-    let key_path = basedir.place_data_file(Path::new("encryption.key"))?;
+    let key_path = basedir.place_data_file(Path::new(KEY_FILE))?;
     load_or_create_encryption_key(&key_path)
 }
 
