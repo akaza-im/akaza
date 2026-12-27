@@ -697,3 +697,24 @@ fn test_phrase_is_not_learned() {
     commit_watasino(&mut t);
     assert_no_prediction(&mut t);
 }
+
+/// 学習しない欄では、ほかの欄で覚えた語句も出さない
+#[test]
+fn test_prediction_is_hidden_in_private_field() {
+    let mut t = harness_with_phrase();
+    t.session.set_private(true);
+    t.type_text("wata");
+    assert_eq!(t.screen.candidates, ["わた"]);
+    t.press("Return");
+    t.session.set_private(false);
+    t.type_text("wata");
+    assert_eq!(t.screen.candidates, ["わた", "私の"]);
+
+    // 設定でオフなら、欄を移ってもオフのまま
+    let mut t = Harness::with_config(|config| config.use_prediction = false);
+    t.session.set_private(true);
+    t.session.set_private(false);
+    commit_watasino(&mut t);
+    t.type_text("wata");
+    assert_eq!(t.screen.candidates, ["わた"]);
+}

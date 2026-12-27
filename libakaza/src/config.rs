@@ -57,9 +57,9 @@ pub struct Config {
     #[serde(default = "default_use_left_context")]
     pub use_left_context: bool,
 
-    /// 確定した語句を覚え、サジェストにその続きを出す。省略時は出す。
+    /// 確定した語句を覚え、サジェストにその続きを出す。省略時は覚えず、出さない。
     /// 詳細は docs/adr/0018 を参照。
-    #[serde(default = "default_use_prediction")]
+    #[serde(default)]
     pub use_prediction: bool,
 }
 
@@ -259,10 +259,6 @@ fn default_live_conversion() -> bool {
 }
 
 fn default_use_left_context() -> bool {
-    true
-}
-
-fn default_use_prediction() -> bool {
     true
 }
 
@@ -604,7 +600,7 @@ engine:
         assert_eq!(config.symbol_style, SymbolStyle::TableDefault);
         assert_eq!(config.space_style, SpaceStyle::Halfwidth);
         assert!(config.use_left_context);
-        assert!(config.use_prediction);
+        assert!(!config.use_prediction);
         assert_eq!(config.engine.dicts.len(), 2);
         assert_eq!(config.engine.dicts[0].encoding, DictEncoding::EucJp);
         assert_eq!(config.engine.dicts[1].encoding, Utf8);
@@ -655,7 +651,7 @@ engine:
         assert_eq!(config.keymap, default_keymap());
         assert!(!config.live_conversion);
         assert!(config.use_left_context);
-        assert!(config.use_prediction);
+        assert!(!config.use_prediction);
         assert_eq!(config.engine.convert_k, 10);
     }
 
@@ -664,7 +660,7 @@ engine:
     fn test_disable_left_context() {
         let config: Config = serde_saphyr::from_str("use_left_context: false").unwrap();
         assert!(!config.use_left_context);
-        let config: Config = serde_saphyr::from_str("use_prediction: false").unwrap();
-        assert!(!config.use_prediction);
+        let config: Config = serde_saphyr::from_str("use_prediction: true").unwrap();
+        assert!(config.use_prediction);
     }
 }

@@ -28,8 +28,8 @@ pub struct Session {
     space_style: SpaceStyle,
     /// 直前に確定した語を次の変換に使うか。使わないときは `left_context` を常に空にしておく
     use_left_context: bool,
-    /// 確定した語句を、続きの予測に使うために覚えるか
-    learn_phrases: bool,
+    /// 確定した語句を覚えて、続きを予測するか
+    use_prediction: bool,
 
     // ==== 現在の入力状態を保持 ====
     state: InputState,
@@ -64,7 +64,7 @@ impl Session {
             space_style: config.space_style,
             use_left_context: config.use_left_context,
             // ライブ変換ではサジェストを出さないので、使わない語句を残さない
-            learn_phrases: config.use_prediction && !config.live_conversion,
+            use_prediction: config.use_prediction && !config.live_conversion,
             keymap: KeyvalMap::new(keymap, keyval_from_name),
             private: false,
         })
@@ -125,7 +125,8 @@ impl Session {
         self.state.left_context.clear();
     }
 
-    /// 学習してほしくない入力欄かどうかを伝える。`true` の間は、確定した内容を学習しない。
+    /// 学習してほしくない入力欄かどうかを伝える。`true` の間は、確定した内容を学習せず、
+    /// 覚えた語句の予測も出さない。
     ///
     /// ほかの操作の前に、毎回呼んでよい。
     pub fn set_private(&mut self, private: bool) {
@@ -137,6 +138,8 @@ impl Session {
             return;
         }
         self.private = private;
+        // 前に確定した文が、画面を見ているほかの人に見えないようにする
+        self.state.use_prediction = self.use_prediction && !private;
         // 前の欄で確定した語とのつながりを、次の欄で学習しない
         self.clear_left_context();
     }
@@ -363,7 +366,7 @@ impl Session {
             self.state
                 .engine
                 .learn_with_context(&words, &self.state.left_context);
-            if self.learn_phrases {
+            if self.use_prediction {
                 self.state.engine.learn_phrase(&words);
             }
         }

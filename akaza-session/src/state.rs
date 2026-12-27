@@ -43,8 +43,8 @@ pub struct InputState {
     pub(crate) candidates: CandidateList,
     pub romkan: RomKanConverter,
     pub(crate) engine: Box<dyn HenkanEngine>,
-    /// 確定した語句を覚えて、サジェストにその続きを出すか
-    use_prediction: bool,
+    /// サジェストに、覚えた語句の続きを出すか
+    pub(crate) use_prediction: bool,
     /// k-best の分節パターン候補。サジェスト中は、1-best の次に予測を挟む
     segmentation_alternatives: Vec<KBestPath>,
     /// `segmentation_alternatives` に挟んだ予測の数

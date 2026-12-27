@@ -27,9 +27,9 @@ impl Phrase {
         let yomi: String = words.iter().map(|it| it.yomi.as_str()).collect();
         // 英数字を含む語句は、番号や URL のように、覚えても役に立たず、残したくないものが多い
         let has_ascii = yomi.contains(|c: char| c.is_ascii_alphanumeric());
-        // 保存するときの区切り文字
-        let has_separator = words.iter().any(|it| it.surface.contains(['\t', '\n']));
-        if has_ascii || has_separator || !YOMI_LEN.contains(&yomi.chars().count()) {
+        // 保存するときの区切り文字のタブのほか、端末に確定すると誤動作につながる文字も除く
+        let has_control = words.iter().any(|it| it.surface.contains(char::is_control));
+        if has_ascii || has_control || !YOMI_LEN.contains(&yomi.chars().count()) {
             return None;
         }
         let words = words
@@ -64,9 +64,11 @@ impl PhraseHistory {
                 .collect();
             Phrase::new(&words?, count)
         };
-        PhraseHistory {
+        let mut history = PhraseHistory {
             phrases: entries.into_iter().filter_map(parse).collect(),
-        }
+        };
+        history.forget_excess();
+        history
     }
 
     /// 保存する内容。`表記/読み` をタブでつないだものと回数を、最後に使ったのが古い順に並べる
@@ -76,10 +78,6 @@ impl PhraseHistory {
             keys.join("\t")
         };
         self.phrases.iter().map(|it| (key(it), it.count)).collect()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.phrases.is_empty()
     }
 
     /// 確定した単語の並びを、句読点などで区切って覚える。覚えたものがあれば `true` を返す
@@ -93,9 +91,13 @@ impl PhraseHistory {
                 recorded = true;
             }
         }
+        self.forget_excess();
+        recorded
+    }
+
+    fn forget_excess(&mut self) {
         let excess = self.phrases.len().saturating_sub(MAX_PHRASES);
         self.phrases.drain(..excess);
-        recorded
     }
 
     /// 読みが `prefixes` のどれかで始まる語句を、よく使う順に `limit` 個まで返す。
@@ -214,7 +216,8 @@ mod tests {
             assert!(!history.record(&words(text)), "{text}");
         }
         assert!(!history.record(&[]));
-        assert!(history.is_empty());
+        assert!(!history.record(&[Candidate::new("せいぎょもじ", "制御\u{1b}[2J文字", 0.0)]));
+        assert!(history.phrases.is_empty());
     }
 
     #[test]
@@ -231,6 +234,13 @@ mod tests {
         assert_eq!(history.phrases.len(), MAX_PHRASES);
         assert_eq!(predict(&history, &["さいし"]), ["最初の"]);
         assert!(predict(&history, &["にば"]).is_empty());
+
+        // 上限を超えるファイルを読み込んでも、新しいものだけを残す
+        let mut entries = vec![("二番目/にばんめ".to_string(), 1)];
+        entries.extend(history.entries());
+        let restored = PhraseHistory::new(entries);
+        assert_eq!(restored.phrases.len(), MAX_PHRASES);
+        assert!(predict(&restored, &["にば"]).is_empty());
     }
 
     #[test]

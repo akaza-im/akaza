@@ -45,6 +45,8 @@ pub struct UserData {
     skip_bigram_user_stats: SkipBigramUserStats,
     /// 予測に使う語句。[`Self::record_phrase`] を呼ばなければ空のまま
     phrase_history: PhraseHistory,
+    /// `phrase_history` に、まだ保存していない変更があるか
+    phrase_history_changed: bool,
 
     unigram_path: Option<String>,
     bigram_path: Option<String>,
@@ -345,6 +347,7 @@ impl UserData {
             dict_v2_path: Some(dict_v2_path.to_string()),
             phrase_history_v2_path: None,
             phrase_history: PhraseHistory::default(),
+            phrase_history_changed: false,
             encryption_key: key.map(|k| k.to_vec()),
             unreadable_v2_paths: unreadable,
             need_save: false,
@@ -397,7 +400,10 @@ impl UserData {
     ///
     /// 文がそのまま残るので、[`Self::record_entries`] とは分けてある。予測を使わないなら呼ばないこと。
     pub fn record_phrase(&mut self, words: &[Candidate]) {
-        self.need_save |= self.phrase_history.record(words);
+        if self.phrase_history.record(words) {
+            self.phrase_history_changed = true;
+            self.need_save = true;
+        }
     }
 
     /// 読みが `prefixes` のどれかで始まる語句を、よく使う順に `limit` 個まで返す。
@@ -408,6 +414,7 @@ impl UserData {
     /// 予測に使う語句を忘れる。語句に含まれる単語の学習内容は残る。覚えていなければ `false` を返す。
     pub fn forget_phrase(&mut self, words: &[Candidate]) -> bool {
         let found = self.phrase_history.forget(words);
+        self.phrase_history_changed |= found;
         self.need_save |= found;
         found
     }
@@ -426,7 +433,10 @@ impl UserData {
         let mut found = self.unigram_user_stats.forget(&keys);
         found |= self.bigram_user_stats.forget(&keys);
         found |= self.skip_bigram_user_stats.forget(&keys);
-        found |= self.phrase_history.forget_word(word);
+        if self.phrase_history.forget_word(word) {
+            self.phrase_history_changed = true;
+            found = true;
+        }
         if let Some(surfaces) = self.dict.get_mut(&word.yomi) {
             let len = surfaces.len();
             surfaces.retain(|it| *it != word.surface);
@@ -527,11 +537,13 @@ impl UserData {
                 if let Some(path) = &self.skip_bigram_v2_path {
                     write_user_stats_file_v2(path, key, &self.skip_bigram_user_stats.word_count)?;
                 }
-                // 予測を使わない環境では、空のファイルを作らない
+                // 変更がなければ書かない。予測を使わない環境でファイルを作ったり、
+                // ユーザーが消したファイルを元に戻したりしないため
                 if let Some(path) = &self.phrase_history_v2_path
-                    && (!self.phrase_history.is_empty() || Path::new(path).exists())
+                    && self.phrase_history_changed
                 {
                     write_user_entries_v2(path, key, &self.phrase_history.entries())?;
+                    self.phrase_history_changed = false;
                 }
             } else {
                 // v1 テキスト形式で保存（鍵なしの場合）
@@ -1055,6 +1067,20 @@ mod tests {
         assert!(user_data.need_save);
         user_data.write_user_files().unwrap();
         assert_eq!(load(&key).predict(&prefixes, 3), [words.to_vec()]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        // ファイルを消したら、語句を覚えない限り元に戻さない
+        let backup = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        user_data.record_entries(&words);
+        user_data.write_user_files().unwrap();
+        assert!(!path.exists());
+        std::fs::write(&path, backup).unwrap();
 
         // 鍵が変わって読み込めなくなっても、上書きせずに残す
         let mut other = load(&[2u8; 32]);
@@ -1076,6 +1102,37 @@ mod tests {
         user_data.record_phrase(&words);
         assert!(user_data.forget(&words[0]));
         assert!(user_data.predict(&prefixes, 3).is_empty());
+    }
+
+    /// 予測に使う語句は、暗号化せずに保存することがない
+    #[test]
+    fn test_phrase_history_is_encrypted() {
+        let tmpdir = tempfile::TempDir::new().unwrap();
+        let path = tmpdir.path().join("phrase_history.v2.bin");
+        let save = |encryption_key: Option<Vec<u8>>| {
+            let mut user_data = UserData {
+                encryption_key,
+                ..Default::default()
+            };
+            user_data.load_phrase_history(path.to_str().unwrap());
+            user_data.record_phrase(&[Candidate::new("おせわ", "お世話", 0.0)]);
+            user_data.record_phrase(&[Candidate::new("おせわに", "お世話に", 0.0)]);
+            user_data.write_user_files().unwrap();
+        };
+
+        // 鍵がなければ、何も書かない
+        save(None);
+        assert_eq!(std::fs::read_dir(tmpdir.path()).unwrap().count(), 0);
+
+        save(Some(vec![1u8; 32]));
+        let data = std::fs::read(&path).unwrap();
+        assert!(data.starts_with(b"AKZ\x01"));
+        for text in ["お世話", "おせわ"] {
+            let text = text.as_bytes();
+            assert!(!data.windows(text.len()).any(|it| it == text));
+        }
+        // 書きかけのファイルなども残らない
+        assert_eq!(std::fs::read_dir(tmpdir.path()).unwrap().count(), 1);
     }
 
     #[test]

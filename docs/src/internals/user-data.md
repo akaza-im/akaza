@@ -27,6 +27,8 @@ akaza はユーザー固有のデータを保持し利用する。
 
 ## 予測に使う語句
 
+設定 `use_prediction` をオンにしたときだけ使う（既定はオフ）。
+
 確定した単語の並びを、句読点や記号で区切って `phrase_history.v2.bin` に保存する（`UserData::record_phrase`）。サジェスト中に、入力した読みから始まる語句を、確定した回数の多い順に出す（`UserData::predict`）。
 
 上の統計データからは、確定した語句を正しく組み立てられないので、別に持つ。変換のコストには使わない。覚える条件や件数の上限は [ADR 0018](https://github.com/akaza-im/akaza/blob/main/docs/adr/0018-predict-from-phrase-history.md) を参照。
