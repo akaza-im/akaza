@@ -55,7 +55,7 @@ impl FullAnnotationCorpus {
     /// コーパスの「よみ」を連結したものを返す。
     pub fn yomi(&self) -> String {
         let mut buf = String::new();
-        for yomi in self.nodes.iter().map(|f| f.yomi.as_str()) {
+        for yomi in self.nodes.iter().map(|f| f.yomi()) {
             buf += yomi;
         }
         buf
@@ -64,7 +64,7 @@ impl FullAnnotationCorpus {
     /// コーパスの「表装」を連結したものを返す。
     pub fn surface(&self) -> String {
         let mut buf = String::new();
-        for yomi in self.nodes.iter().map(|f| f.surface.as_str()) {
+        for yomi in self.nodes.iter().map(|f| f.surface()) {
             buf += yomi;
         }
         buf
