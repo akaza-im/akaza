@@ -16,11 +16,12 @@ use crate::left_context::LeftContext;
 use crate::numeric_counter::normalize_counter_key_for_user_stats;
 use crate::user_side_data::bigram_user_stats::BiGramUserStats;
 use crate::user_side_data::pair_index::PairWord;
+use crate::user_side_data::phrase_history::PhraseHistory;
 use crate::user_side_data::skip_bigram_user_stats::SkipBigramUserStats;
 use crate::user_side_data::unigram_user_stats::UniGramUserStats;
 use crate::user_side_data::user_stats_utils::{
     read_user_dict_v2, read_user_stats_file, read_user_stats_file_v2, set_aside,
-    write_user_dict_v2, write_user_stats_file, write_user_stats_file_v2,
+    write_user_dict_v2, write_user_entries_v2, write_user_stats_file, write_user_stats_file_v2,
 };
 
 /**
@@ -42,6 +43,8 @@ pub struct UserData {
     unigram_user_stats: UniGramUserStats,
     bigram_user_stats: BiGramUserStats,
     skip_bigram_user_stats: SkipBigramUserStats,
+    /// 予測に使う語句。[`Self::record_phrase`] を呼ばなければ空のまま
+    phrase_history: PhraseHistory,
 
     unigram_path: Option<String>,
     bigram_path: Option<String>,
@@ -53,6 +56,7 @@ pub struct UserData {
     bigram_v2_path: Option<String>,
     skip_bigram_v2_path: Option<String>,
     dict_v2_path: Option<String>,
+    phrase_history_v2_path: Option<String>,
 
     encryption_key: Option<Vec<u8>>,
 
@@ -228,7 +232,7 @@ impl UserData {
             "Load user data from default path: unigram={}, bigram={}, skip_bigram={}",
             unigram_path, bigram_path, skip_bigram_path
         );
-        Ok(UserData::load(
+        let mut user_data = UserData::load(
             &unigram_path,
             &bigram_path,
             &skip_bigram_path,
@@ -238,7 +242,30 @@ impl UserData {
             &skip_bigram_v2_path,
             &dict_v2_path,
             key,
-        ))
+        );
+        let phrase_history_v2_path = basedir.place_data_file(Path::new("phrase_history.v2.bin"))?;
+        user_data.load_phrase_history(phrase_history_v2_path.to_str().unwrap());
+        Ok(user_data)
+    }
+
+    /// 予測に使う語句を読み込み、以後はこのファイルに保存する。
+    ///
+    /// 確定した文がそのまま残るので、暗号化の鍵がないときは読み書きしない。
+    fn load_phrase_history(&mut self, path: &str) {
+        let Some(key) = &self.encryption_key else {
+            return;
+        };
+        self.phrase_history_v2_path = Some(path.to_string());
+        if !Path::new(path).exists() {
+            return;
+        }
+        match read_user_stats_file_v2(path, key) {
+            Ok(entries) => self.phrase_history = PhraseHistory::new(entries),
+            Err(err) => {
+                warn!("Cannot load phrase history from {}: {}", path, err);
+                self.unreadable_v2_paths.push(path.to_string());
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -316,6 +343,8 @@ impl UserData {
             bigram_v2_path: Some(bigram_v2_path.to_string()),
             skip_bigram_v2_path: Some(skip_bigram_v2_path.to_string()),
             dict_v2_path: Some(dict_v2_path.to_string()),
+            phrase_history_v2_path: None,
+            phrase_history: PhraseHistory::default(),
             encryption_key: key.map(|k| k.to_vec()),
             unreadable_v2_paths: unreadable,
             need_save: false,
@@ -364,9 +393,29 @@ impl UserData {
         self.need_save = true;
     }
 
+    /// 確定した語句を、続きの予測に使うために覚える。
+    ///
+    /// 文がそのまま残るので、[`Self::record_entries`] とは分けてある。予測を使わないなら呼ばないこと。
+    pub fn record_phrase(&mut self, words: &[Candidate]) {
+        self.need_save |= self.phrase_history.record(words);
+    }
+
+    /// 読みが `prefixes` のどれかで始まる語句を、よく使う順に `limit` 個まで返す。
+    pub fn predict(&self, prefixes: &[String], limit: usize) -> Vec<Vec<Candidate>> {
+        self.phrase_history.predict(prefixes, limit)
+    }
+
+    /// 予測に使う語句を忘れる。語句に含まれる単語の学習内容は残る。覚えていなければ `false` を返す。
+    pub fn forget_phrase(&mut self, words: &[Candidate]) -> bool {
+        let found = self.phrase_history.forget(words);
+        self.need_save |= found;
+        found
+    }
+
     /// 単語について学習した内容を忘れる。学習した内容がなければ `false` を返す。
     ///
-    /// 単語の回数のほかに、その単語を含む bigram と skip-bigram、自動で覚えた複合語を消す。
+    /// 単語の回数のほかに、その単語を含む bigram と skip-bigram、予測に使う語句、自動で覚えた
+    /// 複合語を消す。
     /// 表記と読みの両方が同じものだけが対象で、同じ読みのほかの単語は変わらない。
     pub fn forget(&mut self, word: &Candidate) -> bool {
         let key = word.key();
@@ -377,6 +426,7 @@ impl UserData {
         let mut found = self.unigram_user_stats.forget(&keys);
         found |= self.bigram_user_stats.forget(&keys);
         found |= self.skip_bigram_user_stats.forget(&keys);
+        found |= self.phrase_history.forget_word(word);
         if let Some(surfaces) = self.dict.get_mut(&word.yomi) {
             let len = surfaces.len();
             surfaces.retain(|it| *it != word.surface);
@@ -476,6 +526,12 @@ impl UserData {
                 }
                 if let Some(path) = &self.skip_bigram_v2_path {
                     write_user_stats_file_v2(path, key, &self.skip_bigram_user_stats.word_count)?;
+                }
+                // 予測を使わない環境では、空のファイルを作らない
+                if let Some(path) = &self.phrase_history_v2_path
+                    && (!self.phrase_history.is_empty() || Path::new(path).exists())
+                {
+                    write_user_entries_v2(path, key, &self.phrase_history.entries())?;
                 }
             } else {
                 // v1 テキスト形式で保存（鍵なしの場合）
@@ -970,6 +1026,56 @@ mod tests {
         // 読み込めたときは、別名のファイルを増やさない
         learn(&[3u8; 32], "わたし");
         assert!(!dir.join("unigram.v2.bin.unreadable.2").exists());
+    }
+
+    /// 予測に使う語句は、覚えたときだけファイルを作り、読み込み直しても使える
+    #[test]
+    fn test_phrase_history_file() {
+        let tmpdir = tempfile::TempDir::new().unwrap();
+        let dir = tmpdir.path();
+        let path = dir.join("phrase_history.v2.bin");
+        let load = |key: &[u8]| {
+            let mut user_data = load_from_dir(dir, key);
+            user_data.load_phrase_history(path.to_str().unwrap());
+            user_data
+        };
+        let words = [
+            Candidate::new("おせわ", "お世話", 0.0),
+            Candidate::new("に", "に", 0.0),
+        ];
+        let prefixes = ["おせ".to_string()];
+        let key = [1u8; 32];
+
+        let mut user_data = load(&key);
+        user_data.record_entries(&words);
+        user_data.write_user_files().unwrap();
+        assert!(!path.exists());
+
+        user_data.record_phrase(&words);
+        assert!(user_data.need_save);
+        user_data.write_user_files().unwrap();
+        assert_eq!(load(&key).predict(&prefixes, 3), [words.to_vec()]);
+
+        // 鍵が変わって読み込めなくなっても、上書きせずに残す
+        let mut other = load(&[2u8; 32]);
+        assert!(other.predict(&prefixes, 3).is_empty());
+        other.record_entries(&words);
+        other.write_user_files().unwrap();
+        assert!(!path.exists());
+        std::fs::rename(dir.join("phrase_history.v2.bin.unreadable"), &path).unwrap();
+
+        // 忘れたことも保存する
+        let mut user_data = load(&key);
+        assert!(user_data.forget_phrase(&words));
+        assert!(!user_data.forget_phrase(&words));
+        assert!(user_data.need_save);
+        user_data.write_user_files().unwrap();
+        assert!(load(&key).predict(&prefixes, 3).is_empty());
+
+        // 単語を忘れたら、その単語を含む語句も出さない
+        user_data.record_phrase(&words);
+        assert!(user_data.forget(&words[0]));
+        assert!(user_data.predict(&prefixes, 3).is_empty());
     }
 
     #[test]

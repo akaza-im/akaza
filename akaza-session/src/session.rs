@@ -28,6 +28,8 @@ pub struct Session {
     space_style: SpaceStyle,
     /// 直前に確定した語を次の変換に使うか。使わないときは `left_context` を常に空にしておく
     use_left_context: bool,
+    /// 確定した語句を、続きの予測に使うために覚えるか
+    learn_phrases: bool,
 
     // ==== 現在の入力状態を保持 ====
     state: InputState,
@@ -51,10 +53,18 @@ impl Session {
         let keymap = Keymap::load(config.keymap.as_str())?;
 
         Ok(Session {
-            state: InputState::new(INPUT_MODE_HIRAGANA, config.live_conversion, romkan, engine),
+            state: InputState::new(
+                INPUT_MODE_HIRAGANA,
+                config.live_conversion,
+                config.use_prediction,
+                romkan,
+                engine,
+            ),
             command_map: commands_map(),
             space_style: config.space_style,
             use_left_context: config.use_left_context,
+            // ライブ変換ではサジェストを出さないので、使わない語句を残さない
+            learn_phrases: config.use_prediction && !config.live_conversion,
             keymap: KeyvalMap::new(keymap, keyval_from_name),
             private: false,
         })
@@ -205,6 +215,9 @@ impl Session {
                         // よって、現在の preedit 文字列は確定させる。
                         // （サジェスト中はまだ Composition なので確定しない）
                         self.commit_candidate(ui);
+                    } else if self.state.is_prediction_selected() {
+                        // 打っていない部分まで選んでいるので、続きの文字は予測のあとに入力する
+                        self.commit_candidate(ui);
                     }
 
                     // 文字列を追加する。
@@ -248,6 +261,12 @@ impl Session {
     }
 
     pub(crate) fn erase_character_before_cursor(&mut self, ui: &mut dyn Frontend) {
+        if self.state.is_prediction_selected() {
+            // 予測を選ぶのをやめて、入力した読みに戻す。読みは消さない
+            self.state.on_raw_input_change(ui);
+            return;
+        }
+
         if !self.state.live_conversion
             && !self.state.suggest_active
             && !self.state.clauses.is_empty()
@@ -340,9 +359,13 @@ impl Session {
     /// 選んでいない候補が `clauses` に入っているため。
     pub fn commit_candidate(&mut self, ui: &mut dyn Frontend) {
         if !self.private && !self.state.clauses.is_empty() {
+            let words = self.state.get_first_candidates();
             self.state
                 .engine
-                .learn_with_context(&self.state.get_first_candidates(), &self.state.left_context);
+                .learn_with_context(&words, &self.state.left_context);
+            if self.learn_phrases {
+                self.state.engine.learn_phrase(&words);
+            }
         }
         self.commit_string(ui, self.state.build_string().as_str());
     }
@@ -351,7 +374,14 @@ impl Session {
     ///
     /// 1 語を選べるのは候補の一覧で文節の候補を選んでいるときだけなので、ほかのときは何もしない。
     /// サジェストの候補は入力全体の変換結果で、どの語を忘れるのか決められない。
+    /// ただし予測を選んでいるときは、その語句を予測に出さないようにする。
     pub(crate) fn forget_candidate(&mut self, ui: &mut dyn Frontend) {
+        if self.state.is_prediction_selected() {
+            let words = self.state.get_first_candidates();
+            self.state.engine.forget_phrase(&words);
+            self.state.on_raw_input_change(ui);
+            return;
+        }
         if self.state.suggest_active || !self.state.candidates_visible {
             return;
         }
@@ -379,8 +409,7 @@ impl Session {
 
         if self.state.suggest_active {
             // サジェスト中は既に clauses があるので、そのまま Conversion に遷移
-            self.state.suggest_active = false;
-            self.state.suggest_candidate_selected = false;
+            self.state.leave_suggest();
         } else {
             if let Err(e) = self.state.henkan(ui) {
                 error!("update_candidates: henkan failed: {}", e);
@@ -612,8 +641,7 @@ impl Session {
         surface: &str,
     ) -> Result<()> {
         // サジェスト中でも、ここからは変換中として扱う
-        self.state.suggest_active = false;
-        self.state.suggest_candidate_selected = false;
+        self.state.leave_suggest();
 
         // 候補を設定
         let candidate = Candidate::new(yomi, surface, 0_f32);

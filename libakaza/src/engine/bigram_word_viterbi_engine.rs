@@ -71,6 +71,33 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> HenkanEngine
         }
     }
 
+    fn learn_phrase(&mut self, words: &[Candidate]) {
+        match self.user_data.lock() {
+            Ok(mut user_data) => user_data.record_phrase(words),
+            Err(e) => error!("learn_phrase: failed to lock user_data: {}", e),
+        }
+    }
+
+    fn predict(&self, prefixes: &[String], limit: usize) -> Vec<Vec<Candidate>> {
+        match self.user_data.lock() {
+            Ok(user_data) => user_data.predict(prefixes, limit),
+            Err(e) => {
+                error!("predict: failed to lock user_data: {}", e);
+                vec![]
+            }
+        }
+    }
+
+    fn forget_phrase(&mut self, words: &[Candidate]) -> bool {
+        match self.user_data.lock() {
+            Ok(mut user_data) => user_data.forget_phrase(words),
+            Err(e) => {
+                error!("forget_phrase: failed to lock user_data: {}", e);
+                false
+            }
+        }
+    }
+
     fn convert(
         &self,
         yomi: &str,

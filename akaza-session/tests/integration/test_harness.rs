@@ -10,6 +10,7 @@ use libakaza::engine::base::HenkanEngine;
 use libakaza::graph::candidate::Candidate;
 use libakaza::graph::graph_resolver::KBestPath;
 use libakaza::left_context::LeftContext;
+use libakaza::user_side_data::user_data::UserData;
 
 /// よみと、文節ごとの候補。よみの同じ項目が複数あれば、分節パターンの候補になる
 type Path1 = (
@@ -40,6 +41,8 @@ const PATHS: &[Path1] = &[
 /// 学習しても候補の順は変わらないが、忘れた候補は、その文節の最後に回る
 struct FakeEngine {
     forgotten: Vec<String>,
+    /// 予測は、本物の実装を使う
+    user_data: UserData,
     learned: Rc<RefCell<Vec<String>>>,
 }
 
@@ -60,6 +63,18 @@ impl HenkanEngine for FakeEngine {
         }
         self.forgotten.push(word.surface.clone());
         true
+    }
+
+    fn learn_phrase(&mut self, words: &[Candidate]) {
+        self.user_data.record_phrase(words);
+    }
+
+    fn predict(&self, prefixes: &[String], limit: usize) -> Vec<Vec<Candidate>> {
+        self.user_data.predict(prefixes, limit)
+    }
+
+    fn forget_phrase(&mut self, words: &[Candidate]) -> bool {
+        self.user_data.forget_phrase(words)
     }
 
     fn convert(
@@ -200,12 +215,14 @@ impl Harness {
             romkan: resource("romkan/default.json"),
             keymap: resource("keymap/default.json"),
             live_conversion: false,
+            use_prediction: true,
             ..Default::default()
         };
         edit(&mut config);
         let learned = Rc::default();
         let engine = FakeEngine {
             forgotten: vec![],
+            user_data: UserData::default(),
             learned: Rc::clone(&learned),
         };
         Self {

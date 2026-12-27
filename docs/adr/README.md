@@ -29,3 +29,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0015](0015-split-common-deb.md) | 共通のファイルを akaza-common に分けて fcitx5-akaza の .deb を足す | Accepted |
 | [0016](0016-conditional-bigram-cost.md) | 2-gram のコストを条件付き確率にする | Accepted |
 | [0017](0017-enable-left-context-by-default.md) | 直前に確定した語を既定で変換に使う | Accepted |
+| [0018](0018-predict-from-phrase-history.md) | 確定した語句を覚えて、続きを予測する | Accepted |

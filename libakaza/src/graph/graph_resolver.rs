@@ -24,7 +24,7 @@ use crate::user_side_data::user_data::{PairWords, UserData};
 const CONTEXT_WEIGHT: f32 = 0.5;
 
 /// k-best の1パス分の結果。分節パターンと真のパスコスト（BOSからEOSまでの累積コスト）を保持する。
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct KBestPath {
     /// 各文節の漢字候補リスト
     pub segments: Vec<Vec<Candidate>>,

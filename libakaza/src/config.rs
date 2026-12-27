@@ -56,6 +56,11 @@ pub struct Config {
     /// 詳細は docs/adr/0012 と docs/adr/0017 を参照。
     #[serde(default = "default_use_left_context")]
     pub use_left_context: bool,
+
+    /// 確定した語句を覚え、サジェストにその続きを出す。省略時は出す。
+    /// 詳細は docs/adr/0018 を参照。
+    #[serde(default = "default_use_prediction")]
+    pub use_prediction: bool,
 }
 
 /// 句読点スタイル（`.` と `,` の変換先）。
@@ -254,6 +259,10 @@ fn default_live_conversion() -> bool {
 }
 
 fn default_use_left_context() -> bool {
+    true
+}
+
+fn default_use_prediction() -> bool {
     true
 }
 
@@ -524,6 +533,7 @@ mod tests {
             symbol_style: SymbolStyle::Japanese,
             space_style: SpaceStyle::Fullwidth,
             use_left_context: true,
+            use_prediction: true,
         }
     }
 
@@ -559,6 +569,7 @@ punctuation_style: Western
 symbol_style: Japanese
 space_style: Fullwidth
 use_left_context: true
+use_prediction: true
 ";
         let config = sample_config();
         let yml = serde_saphyr::to_string(&config).unwrap();
@@ -593,6 +604,7 @@ engine:
         assert_eq!(config.symbol_style, SymbolStyle::TableDefault);
         assert_eq!(config.space_style, SpaceStyle::Halfwidth);
         assert!(config.use_left_context);
+        assert!(config.use_prediction);
         assert_eq!(config.engine.dicts.len(), 2);
         assert_eq!(config.engine.dicts[0].encoding, DictEncoding::EucJp);
         assert_eq!(config.engine.dicts[1].encoding, Utf8);
@@ -643,6 +655,7 @@ engine:
         assert_eq!(config.keymap, default_keymap());
         assert!(!config.live_conversion);
         assert!(config.use_left_context);
+        assert!(config.use_prediction);
         assert_eq!(config.engine.convert_k, 10);
     }
 
@@ -651,5 +664,7 @@ engine:
     fn test_disable_left_context() {
         let config: Config = serde_saphyr::from_str("use_left_context: false").unwrap();
         assert!(!config.use_left_context);
+        let config: Config = serde_saphyr::from_str("use_prediction: false").unwrap();
+        assert!(!config.use_prediction);
     }
 }

@@ -13,6 +13,15 @@ pub trait HenkanEngine {
     /// 単語について学習した内容を忘れる。学習した内容がなければ `false` を返す。
     fn forget(&mut self, word: &Candidate) -> bool;
 
+    /// 確定した語句を、続きの予測に使うために覚える。
+    fn learn_phrase(&mut self, words: &[Candidate]);
+
+    /// 覚えた語句のうち、読みが `prefixes` のどれかで始まるものを、よく使う順に `limit` 個まで返す。
+    fn predict(&self, prefixes: &[String], limit: usize) -> Vec<Vec<Candidate>>;
+
+    /// 覚えた語句を忘れる。覚えていなければ `false` を返す。
+    fn forget_phrase(&mut self, words: &[Candidate]) -> bool;
+
     fn convert(
         &self,
         yomi: &str,
