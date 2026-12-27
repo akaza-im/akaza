@@ -96,11 +96,20 @@ pub(crate) fn write_user_stats_file_v2(
     key: &[u8],
     word_count: &FxHashMap<String, u32>,
 ) -> Result<()> {
+    let entries: Vec<(String, u32)> = word_count.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    write_user_entries_v2(path, key, &entries)
+}
+
+/// [`write_user_stats_file_v2`] と同じ形式で、並び順を保って書く。
+pub(crate) fn write_user_entries_v2(
+    path: &str,
+    key: &[u8],
+    entries: &[(String, u32)],
+) -> Result<()> {
     if key.len() != 32 {
         bail!("encryption key must be 32 bytes, got {} bytes", key.len());
     }
-    let entries: Vec<(String, u32)> = word_count.iter().map(|(k, v)| (k.clone(), *v)).collect();
-    let plaintext = v2_codec::encode_stats(&entries);
+    let plaintext = v2_codec::encode_stats(entries);
 
     write_v2_encrypted(path, key, &plaintext)
 }

@@ -172,6 +172,29 @@ impl RomKanConverter {
         src.split_at(src.len() - pending)
     }
 
+    /// 入力の途中のローマ字から、読みの先頭としてありうるひらがなをすべて返す。
+    ///
+    /// `ose` は `おせ` だけ、`osew` は `おせわ` や `おせを` などになる。末尾の `n` も、`な` などに
+    /// 変わりうるものとして扱う。続きがひらがなにならない入力では空になる。
+    pub fn possible_prefixes(&self, src: &str) -> Vec<String> {
+        let (fixed, pending_n) = self.split_pending_n(src);
+        let kana = self.to_hiragana(fixed) + pending_n;
+        let fixed_kana = kana.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let pending = kana[fixed_kana.len()..].to_ascii_lowercase();
+        if pending.is_empty() {
+            return vec![kana];
+        }
+        let mut prefixes: Vec<String> = self
+            .romkan_map
+            .iter()
+            .filter(|(romaji, _)| romaji.starts_with(&pending))
+            .map(|(_, next)| fixed_kana.to_string() + next)
+            .collect();
+        prefixes.sort();
+        prefixes.dedup();
+        prefixes
+    }
+
     pub fn remove_last_char(&self, src: &str) -> String {
         self.last_char_pattern.replace(src, "").to_string()
     }
@@ -187,6 +210,29 @@ mod tests {
     fn test_to_hiragana_simple() -> anyhow::Result<()> {
         let converter = RomKanConverter::default_mapping()?;
         assert_eq!(converter.to_hiragana("aiu"), "あいう");
+        Ok(())
+    }
+
+    #[test]
+    fn test_possible_prefixes() -> anyhow::Result<()> {
+        let converter = RomKanConverter::default_mapping()?;
+        assert_eq!(converter.possible_prefixes("ose"), ["おせ"]);
+        assert_eq!(converter.possible_prefixes("osenn"), ["おせん"]);
+
+        let has = |src: &str, kana: &str| {
+            let prefixes = converter.possible_prefixes(src);
+            prefixes.iter().any(|it| it == kana)
+        };
+        assert!(has("osew", "おせわ"));
+        assert!(!has("osew", "おせか"));
+        assert!(has("kaigin", "かいぎの"));
+        assert!(has("kaigin", "かいぎん"));
+        assert!(has("kiny", "きにゅ"));
+        assert!(!has("kiny", "きの"));
+        assert!(has("yak", "やく"));
+        assert!(has("yakk", "やっか"));
+        assert!(has("yaky", "やきゅ"));
+        assert!(converter.possible_prefixes("osewq").is_empty());
         Ok(())
     }
 

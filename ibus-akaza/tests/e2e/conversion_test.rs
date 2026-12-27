@@ -331,3 +331,50 @@ fn test_default_user_dict_with_learned_data() {
     ibus.press("Return");
     ibus.assert_committed("藜");
 }
+
+/// 確定した語句は、起動し直したあとも、読みの途中から選べる
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_prediction_from_saved_phrases() {
+    const CONFIG: &str = "use_prediction: true\n";
+    let first = IBusTestHarness::start_with_config(CONFIG);
+    first.type_text("watasino");
+    first.press("space");
+    first.press("Return");
+    first.assert_committed("私の");
+    wait_for_file(&first.data_dir().join("phrase_history.v2.bin")).unwrap();
+
+    let ibus = IBusTestHarness::start_with_config_and(CONFIG, |data_dir| {
+        for name in ["encryption.key", "phrase_history.v2.bin"] {
+            fs::copy(first.data_dir().join(name), data_dir.join(name))?;
+        }
+        Ok(())
+    });
+    ibus.type_text("wata");
+    ibus.assert_preedit("わた");
+    ibus.press("Tab");
+    ibus.assert_preedit("私の");
+    ibus.press("Return");
+    ibus.assert_committed("私の");
+}
+
+/// 予測は既定でオフ。このとき、確定した語句をファイルに残さない
+#[test]
+#[serial]
+#[ignore = "ibus-daemon が必要。--ignored で実行"]
+fn test_prediction_is_disabled_by_default() {
+    let ibus = IBusTestHarness::start();
+    ibus.type_text("watasino");
+    ibus.press("space");
+    ibus.press("Return");
+    ibus.assert_committed("私の");
+    // 語句の履歴のあとに書かれるファイルを待つ
+    wait_for_file(&ibus.data_dir().join("compound_dict.v2.bin")).unwrap();
+    assert!(!ibus.data_dir().join("phrase_history.v2.bin").exists());
+    ibus.type_text("wata");
+    ibus.assert_preedit("わた");
+    ibus.press("space");
+    ibus.press("Return");
+    ibus.assert_committed("私のわた");
+}

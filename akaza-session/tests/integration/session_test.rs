@@ -535,3 +535,186 @@ fn test_select_suggestion_by_click_and_page_key() {
     t.press("Return");
     assert_eq!(t.screen.committed, "記者");
 }
+
+/// 「私の」を確定して、予測に出る状態にする
+fn harness_with_phrase() -> Harness {
+    let mut t = Harness::new();
+    commit_watasino(&mut t);
+    t
+}
+
+fn commit_watasino(t: &mut Harness) {
+    t.type_text("watasino");
+    t.press("space");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "私の");
+    t.screen.committed.clear();
+    // 直前の単語があると候補の順が変わるので、文脈を切る
+    t.session.clear_left_context();
+}
+
+/// 確定した語句は、読みの途中で候補に出て、Tab と Enter で確定できる
+#[test]
+fn test_predict_learned_phrase() {
+    let mut t = harness_with_phrase();
+    t.type_text("wata");
+    // 選ぶまでは、入力した読みのまま
+    assert_eq!(t.screen.preedit, "わた");
+    assert_eq!(t.screen.candidates, ["わた", "私の"]);
+    assert_eq!(t.screen.cursor_pos, 0);
+
+    t.press("Tab");
+    assert_eq!(t.screen.preedit, "私の");
+    assert_eq!(t.screen.cursor_pos, 1);
+    t.press("Return");
+    assert_eq!(t.screen.committed, "私の");
+    assert_eq!(t.screen.preedit, "");
+    assert!(t.screen.candidates.is_empty());
+    assert_eq!(t.learned(), ["私/の", "私/の"]);
+
+    // クリックでも同じ
+    t.type_text("wata");
+    t.session.click_candidate(&mut t.screen, 1);
+    assert_eq!(t.screen.committed, "私の私の");
+}
+
+/// ローマ字の途中では、続きが合う語句だけを出す
+#[test]
+fn test_prediction_follows_pending_romaji() {
+    for (typed, predicted) in [
+        ("w", false),
+        ("wat", true),
+        ("watas", true),
+        ("watak", false),
+    ] {
+        let mut t = harness_with_phrase();
+        t.type_text(typed);
+        let has_phrase = t.screen.candidates.iter().any(|it| it == "私の");
+        assert_eq!(has_phrase, predicted, "{typed}");
+    }
+    // 打ち終わったら、続きはない
+    let mut t = harness_with_phrase();
+    t.type_text("watasino");
+    assert_eq!(t.screen.candidates, ["私の"]);
+}
+
+/// 予測を無視して変換や確定をしても、これまでと変わらない
+#[test]
+fn test_ignoring_prediction() {
+    let mut t = harness_with_phrase();
+    t.type_text("wata");
+    t.press("space");
+    assert_eq!(t.screen.candidates, ["わた"]);
+    assert_eq!(t.screen.preedit, "わた");
+    assert!(!t.send_key("Tab"), "変換中の分節パターンに予測は混ざらない");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "わた");
+
+    for key in ["F7", "Escape"] {
+        for select in [false, true] {
+            let mut t = harness_with_phrase();
+            t.type_text("wata");
+            if select {
+                t.press("Tab");
+            }
+            t.press(key);
+            let expected = if key == "F7" { "ワタ" } else { "わた" };
+            assert_eq!(t.screen.preedit, expected);
+            assert!(!t.send_key("Tab"));
+            t.press("Return");
+            assert_eq!(t.screen.committed, expected);
+        }
+    }
+}
+
+/// 予測を選んだあとの操作
+#[test]
+fn test_keys_after_selecting_prediction() {
+    let select = || {
+        let mut t = harness_with_phrase();
+        t.type_text("wata");
+        t.press("Tab");
+        assert_eq!(t.screen.preedit, "私の");
+        t
+    };
+
+    // 続けて入力すると、予測を確定してから次の入力が始まる
+    let mut t = select();
+    t.type_text("ki");
+    assert_eq!(t.screen.committed, "私の");
+    assert_eq!(t.screen.preedit, "き");
+
+    // 選ぶのをやめると、入力した読みに戻る
+    let mut t = select();
+    t.press("BackSpace");
+    assert_eq!(t.screen.committed, "");
+    assert_eq!(t.screen.preedit, "わた");
+    assert_eq!(t.screen.candidates, ["わた", "私の"]);
+    assert_eq!(t.screen.cursor_pos, 0);
+    t.press("BackSpace");
+    assert_eq!(t.screen.preedit, "わ");
+
+    // 打っていない部分は、文節を伸縮できない
+    for key in ["S-Right", "S-Left"] {
+        let mut t = select();
+        t.press(key);
+        assert_eq!(t.screen.preedit, "私の");
+    }
+}
+
+/// 予測を選んで Ctrl+Delete を押すと、その語句だけを忘れる
+#[test]
+fn test_forget_prediction() {
+    let mut t = harness_with_phrase();
+    t.type_text("wata");
+    t.press("Tab");
+    t.press("C-Delete");
+    assert_eq!(t.screen.preedit, "わた");
+    assert_eq!(t.screen.candidates, ["わた"]);
+    assert_eq!(t.screen.committed, "");
+}
+
+/// 学習しない欄、ひらがなのままの確定、設定でオフにしたときは、語句を覚えない
+#[test]
+fn test_phrase_is_not_learned() {
+    let assert_no_prediction = |t: &mut Harness| {
+        t.type_text("wata");
+        assert_eq!(t.screen.candidates, ["わた"]);
+    };
+
+    let mut t = Harness::new();
+    t.session.set_private(true);
+    commit_watasino(&mut t);
+    t.session.set_private(false);
+    assert_no_prediction(&mut t);
+
+    let mut t = Harness::new();
+    t.type_text("watasino");
+    t.press("Return");
+    assert_no_prediction(&mut t);
+
+    let mut t = Harness::with_config(|config| config.use_prediction = false);
+    commit_watasino(&mut t);
+    assert_no_prediction(&mut t);
+}
+
+/// 学習しない欄では、ほかの欄で覚えた語句も出さない
+#[test]
+fn test_prediction_is_hidden_in_private_field() {
+    let mut t = harness_with_phrase();
+    t.session.set_private(true);
+    t.type_text("wata");
+    assert_eq!(t.screen.candidates, ["わた"]);
+    t.press("Return");
+    t.session.set_private(false);
+    t.type_text("wata");
+    assert_eq!(t.screen.candidates, ["わた", "私の"]);
+
+    // 設定でオフなら、欄を移ってもオフのまま
+    let mut t = Harness::with_config(|config| config.use_prediction = false);
+    t.session.set_private(true);
+    t.session.set_private(false);
+    commit_watasino(&mut t);
+    t.type_text("wata");
+    assert_eq!(t.screen.candidates, ["わた"]);
+}

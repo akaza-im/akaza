@@ -76,6 +76,11 @@ impl IBusTestHarness {
         Self::start_inner(None, prepare)
     }
 
+    /// [`Self::start_with_config`] と [`Self::start_with`] の両方を行う
+    pub fn start_with_config_and(config: &str, prepare: impl FnOnce(&Path) -> Result<()>) -> Self {
+        Self::start_inner(Some(config), prepare)
+    }
+
     fn start_inner(config: Option<&str>, prepare: impl FnOnce(&Path) -> Result<()>) -> Self {
         let mut harness = IBusTestHarness {
             client: None,

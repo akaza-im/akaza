@@ -17,6 +17,9 @@ use crate::candidate_list::CandidateList;
 use crate::frontend::{Frontend, Preedit};
 use crate::input_mode::{INPUT_MODE_HALFWIDTH_KATAKANA, INPUT_MODE_KATAKANA, InputMode};
 
+/// サジェストに出す予測の数
+const MAX_PREDICTIONS: usize = 3;
+
 pub struct InputState {
     pub(crate) input_mode: InputMode,
     raw_input: String,
@@ -40,8 +43,12 @@ pub struct InputState {
     pub(crate) candidates: CandidateList,
     pub romkan: RomKanConverter,
     pub(crate) engine: Box<dyn HenkanEngine>,
-    /// k-best の分節パターン候補
+    /// サジェストに、覚えた語句の続きを出すか
+    pub(crate) use_prediction: bool,
+    /// k-best の分節パターン候補。サジェスト中は、1-best の次に予測を挟む
     segmentation_alternatives: Vec<KBestPath>,
+    /// `segmentation_alternatives` に挟んだ予測の数
+    prediction_count: usize,
     /// 現在選択中の分節パターン (0 = 1-best)
     current_segmentation: usize,
     /// 直前に確定した単語。次の変換で、文の続きとして候補を選ぶために使う
@@ -65,6 +72,7 @@ impl InputState {
     pub fn new(
         input_mode: InputMode,
         live_conversion: bool,
+        use_prediction: bool,
         romkan: RomKanConverter,
         engine: Box<dyn HenkanEngine>,
     ) -> Self {
@@ -84,7 +92,9 @@ impl InputState {
             candidates: CandidateList::default(),
             romkan,
             engine,
+            use_prediction,
             segmentation_alternatives: Vec::new(),
+            prediction_count: 0,
             current_segmentation: 0,
             left_context: LeftContext::default(),
         }
@@ -156,7 +166,58 @@ impl InputState {
         }
     }
 
+    /// サジェストの一覧に、覚えた語句の続きを加える。
+    ///
+    /// Tab を 1 回押せば選べるように、読み全体の変換結果の 1 つ目のすぐ次に置く。
+    fn insert_predictions(&mut self) {
+        // 読みが 1 文字も決まっていないうちは、当てはまる語句が多すぎる
+        let has_kana = self
+            .romkan
+            .to_hiragana(&self.raw_input)
+            .starts_with(|c: char| !c.is_ascii());
+        if !self.use_prediction || !has_kana || self.segmentation_alternatives.is_empty() {
+            return;
+        }
+        let prefixes = self.romkan.possible_prefixes(&self.raw_input);
+        let phrases = self.engine.predict(&prefixes, MAX_PREDICTIONS);
+        self.prediction_count = phrases.len();
+        let paths = phrases.into_iter().map(|words| KBestPath {
+            segments: words.into_iter().map(|word| vec![word]).collect(),
+            ..Default::default()
+        });
+        self.segmentation_alternatives.splice(1..1, paths);
+    }
+
+    /// 予測を選んでいるかどうか。このとき `clauses` の読みは、入力した読みより長い
+    pub(crate) fn is_prediction_selected(&self) -> bool {
+        self.suggest_active
+            && self.suggest_candidate_selected
+            && (1..=self.prediction_count).contains(&self.current_segmentation)
+    }
+
+    /// サジェストをやめて、入力した読みの変換に移る。予測は、読みが違うので候補から外す
+    pub(crate) fn leave_suggest(&mut self) {
+        if self.is_prediction_selected() {
+            self.current_segmentation = 0;
+            self.clauses = self.segmentation_alternatives[0].segments.clone();
+            self.node_selected.clear();
+            self.current_clause = 0;
+        } else {
+            self.current_segmentation = self
+                .current_segmentation
+                .saturating_sub(self.prediction_count);
+        }
+        if self.prediction_count > 0 {
+            self.segmentation_alternatives
+                .drain(1..=self.prediction_count);
+            self.prediction_count = 0;
+        }
+        self.suggest_active = false;
+        self.suggest_candidate_selected = false;
+    }
+
     pub(crate) fn henkan(&mut self, ui: &mut dyn Frontend) -> anyhow::Result<()> {
+        self.prediction_count = 0;
         if self.get_raw_input().is_empty() {
             self.segmentation_alternatives.clear();
             self.current_segmentation = 0;
@@ -193,7 +254,14 @@ impl InputState {
                     .first()
                     .map(|p| p.segments.clone())
                     .unwrap_or_default();
+                if self.suggest_active && self.force_selected_clause.is_empty() {
+                    self.insert_predictions();
+                }
                 self.set_clauses(ui, clauses);
+                if self.suggest_active {
+                    // `osen` と `osenn` のように、変換結果が同じでも予測は変わることがある
+                    self.render_candidates();
+                }
             };
 
             self.adjust_current_clause(ui);
@@ -231,8 +299,7 @@ impl InputState {
     /// 変換しているときに backspace を入力した場合。
     /// 変換候補をクリアして、Conversion から Composition 状態に戻る。
     pub fn clear_clauses(&mut self, ui: &mut dyn Frontend) {
-        self.suggest_active = false;
-        self.suggest_candidate_selected = false;
+        self.leave_suggest();
         if !self.clauses.is_empty() {
             self.clauses.clear();
             self.on_clauses_change(ui);
@@ -378,8 +445,9 @@ impl InputState {
     }
 
     pub fn extend_right(&mut self, ui: &mut dyn Frontend) {
-        if self.is_unconverted_input() {
-            // 文節は 1 つだけなので、右には伸ばせない
+        if self.is_prediction_selected() || self.is_unconverted_input() {
+            // 予測の文節は、入力した読みの範囲と合わない。
+            // 変換していない入力は、文節が 1 つだけなので、右には伸ばせない
             return;
         }
         self.current_segmentation = 0;
@@ -389,6 +457,9 @@ impl InputState {
     }
 
     pub fn extend_left(&mut self, ui: &mut dyn Frontend) {
+        if self.is_prediction_selected() {
+            return;
+        }
         let force_selected_clause = if self.is_unconverted_input() {
             // 縮める操作は、ひらがなとして変換し直す指示とみなす。
             // NHK のようにひらがなにならないものと、1 文字で縮められないものは、そのままにする
@@ -489,6 +560,7 @@ impl InputState {
 
         // 前の入力の分節パターンを捨てる。残すと、次に変換するまでの間に Tab で選べてしまう。
         self.segmentation_alternatives.clear();
+        self.prediction_count = 0;
         self.current_segmentation = 0;
 
         if self.live_conversion {

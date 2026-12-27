@@ -117,6 +117,7 @@ class Client:
         self.committed = ""
         self.preedit = ""
         self.aux = ""
+        self.aux_history = []
         self.candidates = []
         self.cursor = -1
         self.ic.connect_to_signal("CommitString", self.on_commit)
@@ -137,6 +138,7 @@ class Client:
 
     def on_ui(self, _preedit, _cursor, aux_up, _aux_down, candidates, cursor, *_):
         self.aux = "".join(text for text, _ in aux_up)
+        self.aux_history.append(self.aux)
         self.candidates = [str(text) for _, text in candidates]
         self.cursor = int(cursor)
 
@@ -333,7 +335,12 @@ def run_fcitx5(bus, env):
 def wait_until_ready(client):
     # 初回は辞書キャッシュを作るので、その間のキーはアプリケーションに渡る
     if not client.send("Henkan"):
-        client.expect(aux="Akaza: 辞書を準備中…")
+        # 確かめる前に準備が終わると表示が消えるので、今の表示ではなく、一度でも出たかを見る
+        wait_until(
+            lambda: "Akaza: 辞書を準備中…" in client.aux_history,
+            RECEIVE_TIMEOUT,
+            lambda: f"準備中の表示が出ません: {client.aux_history}",
+        )
     wait_until(lambda: client.send("Henkan"), STARTUP_TIMEOUT, "akaza の準備ができません")
     client.expect(aux="")
 
