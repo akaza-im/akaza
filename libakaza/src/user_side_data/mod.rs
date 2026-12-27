@@ -1,5 +1,6 @@
 mod bigram_user_stats;
 pub mod encryption_key;
+pub mod key_migration;
 pub(crate) mod pair_index;
 mod phrase_history;
 mod skip_bigram_user_stats;
