@@ -156,7 +156,7 @@ fn test_gnome_keyring() {
     // 開いたら、鍵を作って学習データを移し、学習を始める
     set_locked(false);
     wait_until(|| learned_words(&store) == 1);
-    let key = find_key(SecretService).unwrap().unwrap();
+    let key = find_key().unwrap().unwrap();
     assert_ne!(key, old_key);
     store
         .user_data()

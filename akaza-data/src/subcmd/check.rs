@@ -101,7 +101,7 @@ pub fn check(opts: CheckOptions) -> anyhow::Result<()> {
                 }
             }
         } else {
-            match find_key(config.encryption_key_storage) {
+            match find_key() {
                 Ok(k) => k,
                 Err(err) => {
                     error!("Cannot use the encryption key: {err:#}");

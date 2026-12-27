@@ -9,7 +9,9 @@ use libakaza::config::EncryptionKeyStorage;
 use libakaza::user_side_data::encryption_key::{
     KEY_FILE, KEY_LEN, generate_encryption_key, load_or_create_encryption_key, save_encryption_key,
 };
-use libakaza::user_side_data::key_migration::{has_encrypted_data, migrate_from_key_file};
+use libakaza::user_side_data::key_migration::{
+    can_read_user_data, has_encrypted_data, migrate_from_key_file, reencrypt_user_data,
+};
 
 use crate::secret_service::SecretService;
 
@@ -55,12 +57,14 @@ pub(crate) fn prepare_key(
 /// 鍵ファイルだけで鍵を用意できるか。できるなら [`prepare_key`] は保管庫に問い合わせない。
 pub(crate) fn needs_only_key_file(storage: EncryptionKeyStorage, dir: &Path) -> bool {
     storage == EncryptionKeyStorage::File
-        && (dir.join(KEY_FILE).exists() || !has_encrypted_data(dir))
+        && (!has_encrypted_data(dir)
+            || fs::read(dir.join(KEY_FILE)).is_ok_and(|key| can_read_user_data(dir, &key)))
 }
 
-/// 鍵を保管庫に預けていて、設定を鍵ファイルに戻したときに、その鍵をファイルに書く。
+/// 鍵を保管庫に預けていて、設定を鍵ファイルに戻したときに、鍵ファイルで学習データを読めるようにする。
 ///
-/// 鍵を平文で置くことになるのは同じなので、学習データは暗号化し直さない。
+/// 移行の途中で古い鍵ファイルが残っていれば、学習データをその鍵に戻す。
+/// なければ、保管庫の鍵をファイルに書く。
 fn restore_key_file(dir: &Path, store: &dyn KeyStore) -> Result<()> {
     if needs_only_key_file(EncryptionKeyStorage::File, dir) {
         return Ok(());
@@ -68,8 +72,13 @@ fn restore_key_file(dir: &Path, store: &dyn KeyStore) -> Result<()> {
     let _lock = lock(dir)?;
     match store.get() {
         Ok(KeyLookup::Found(key)) if key.len() == KEY_LEN => {
-            save_encryption_key(&dir.join(KEY_FILE), &key)?;
-            info!("Restored the encryption key file from the keyring");
+            if let Some(key_file) = read_key_file(dir)?.filter(|it| it.len() == KEY_LEN) {
+                let count = reencrypt_user_data(dir, &key, &key_file)?;
+                info!("Moved {count} user data files back to the encryption key file");
+            } else {
+                save_encryption_key(&dir.join(KEY_FILE), &key)?;
+                info!("Restored the encryption key file from the keyring");
+            }
         }
         Ok(KeyLookup::Locked) => bail!("The keyring that has the encryption key is locked"),
         Ok(_) => {}
@@ -111,22 +120,19 @@ fn prepare_stored_key(dir: &Path, store: &dyn KeyStore) -> Result<Vec<u8>> {
 }
 
 /// 学習データを読むための鍵を探す。鍵を作ったり、学習データを移行したりはしない。
-pub fn find_key(storage: EncryptionKeyStorage) -> Result<Option<Vec<u8>>> {
-    find_key_in(storage, &crate::store::data_dir()?, &SecretService)
+pub fn find_key() -> Result<Option<Vec<u8>>> {
+    find_key_in(&crate::store::data_dir()?, &SecretService)
 }
 
-fn find_key_in(
-    storage: EncryptionKeyStorage,
-    dir: &Path,
-    store: &dyn KeyStore,
-) -> Result<Option<Vec<u8>>> {
+fn find_key_in(dir: &Path, store: &dyn KeyStore) -> Result<Option<Vec<u8>>> {
     let key_file = read_key_file(dir)?;
-    if storage == EncryptionKeyStorage::File && key_file.is_some() || !has_encrypted_data(dir) {
+    // どちらに預ける設定でも、移行の途中では鍵ファイルの鍵で暗号化されていることがある
+    let can_read = |key: &Vec<u8>| can_read_user_data(dir, key);
+    if !has_encrypted_data(dir) || key_file.as_ref().is_some_and(can_read) {
         return Ok(key_file);
     }
     match store.get() {
         Ok(KeyLookup::Found(key)) => Ok(Some(key)),
-        // 設定を変えたあと、まだ移行していない
         Ok(KeyLookup::Missing) => Ok(key_file),
         Ok(KeyLookup::Locked) => bail!("The keyring is locked"),
         Err(err) if key_file.is_none() => Err(err),
@@ -275,6 +281,29 @@ mod tests {
         assert!(can_read_stats(&dir, &new_key));
     }
 
+    /// 1 回目の起動のあとは、古い鍵ファイルが残っている。そこで設定を戻しても読める
+    #[test]
+    fn test_move_back_before_key_file_is_removed() {
+        let dir = dir_with_key_file();
+        let store = FakeStore::new(Some(KeyLookup::Missing));
+        let key = prepare(Keyring, &dir, &store).unwrap().unwrap();
+
+        // 保管庫がロックされていれば、開くまで待つ
+        let locked = FakeStore::new(Some(KeyLookup::Locked));
+        assert!(!needs_only_key_file(KeyFile, dir.path()));
+        assert!(prepare(KeyFile, &dir, &locked).is_err());
+        assert!(can_read_stats(&dir, &key));
+        let found = find_key_in(dir.path(), &store).unwrap();
+        assert_eq!(found, Some(key));
+
+        let key = prepare(KeyFile, &dir, &store).unwrap().unwrap();
+        assert_eq!(fs::read(dir.path().join(KEY_FILE)).unwrap(), key);
+        assert!(can_read_stats(&dir, &key));
+
+        let key = prepare(Keyring, &dir, &store).unwrap().unwrap();
+        assert!(can_read_stats(&dir, &key));
+    }
+
     #[test]
     fn test_key_file_waits_for_locked_store() {
         let dir = TempDir::new().unwrap();
@@ -298,21 +327,20 @@ mod tests {
     #[test]
     fn test_find_key_changes_nothing() {
         let dir = dir_with_key_file();
-        let find = |storage, state| find_key_in(storage, dir.path(), &FakeStore::new(state));
-        assert_eq!(find(KeyFile, None).unwrap(), Some(OLD.to_vec()));
-        assert_eq!(
-            find(Keyring, Some(KeyLookup::Missing)).unwrap(),
-            Some(OLD.to_vec())
-        );
-        assert!(find(Keyring, Some(KeyLookup::Locked)).is_err());
+        let find = |state| find_key_in(dir.path(), &FakeStore::new(state));
+        for state in [None, Some(KeyLookup::Missing), Some(KeyLookup::Locked)] {
+            assert_eq!(find(state).unwrap(), Some(OLD.to_vec()));
+        }
         assert!(can_read_stats(&dir, &OLD));
 
         fs::remove_file(dir.path().join(KEY_FILE)).unwrap();
+        let key = vec![2; KEY_LEN];
         assert_eq!(
-            find(Keyring, Some(KeyLookup::Found(vec![2; KEY_LEN]))).unwrap(),
-            Some(vec![2; KEY_LEN])
+            find(Some(KeyLookup::Found(key.clone()))).unwrap(),
+            Some(key)
         );
-        assert!(find(Keyring, None).is_err());
+        assert!(find(Some(KeyLookup::Locked)).is_err());
+        assert!(find(None).is_err());
         assert!(!dir.path().join(KEY_FILE).exists());
     }
 }

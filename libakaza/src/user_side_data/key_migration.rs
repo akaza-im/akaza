@@ -37,16 +37,7 @@ pub fn migrate_from_key_file(dir: &Path, new_key: &[u8]) -> Result<()> {
         return Ok(());
     }
 
-    let is_stats = |data: &[u8]| v2_codec::decode_stats(data).is_ok();
-    let is_dict = |data: &[u8]| v2_codec::decode_dict(data).is_ok();
-    let mut migrated = 0;
-    for name in ENCRYPTED_STATS_FILES {
-        migrated += usize::from(reencrypt(&dir.join(name), &old_key, new_key, is_stats)?);
-    }
-    for name in ENCRYPTED_DICT_FILES {
-        migrated += usize::from(reencrypt(&dir.join(name), &old_key, new_key, is_dict)?);
-    }
-
+    let migrated = reencrypt_user_data(dir, &old_key, new_key)?;
     if migrated == 0 {
         fs::remove_file(&key_path)
             .with_context(|| format!("Cannot remove {}", key_path.display()))?;
@@ -55,6 +46,39 @@ pub fn migrate_from_key_file(dir: &Path, new_key: &[u8]) -> Result<()> {
         info!("Re-encrypted {migrated} user data files with the new key");
     }
     Ok(())
+}
+
+/// `dir` の学習データのうち、`old_key` で読めるものを `new_key` で暗号化し直す。
+///
+/// 暗号化し直したファイルの数を返す。すでに `new_key` で読めるファイルには触らない。
+pub fn reencrypt_user_data(dir: &Path, old_key: &[u8], new_key: &[u8]) -> Result<usize> {
+    let mut count = 0;
+    for (name, is_valid) in encrypted_files() {
+        count += usize::from(reencrypt(&dir.join(name), old_key, new_key, is_valid)?);
+    }
+    Ok(count)
+}
+
+/// `dir` にある暗号化した学習データを、すべて `key` で読めるか。1 つもなければ `true`。
+pub fn can_read_user_data(dir: &Path, key: &[u8]) -> bool {
+    encrypted_files().all(|(name, is_valid)| match read_if_exists(&dir.join(name)) {
+        Ok(Some(data)) => decrypt_v2(&data, key).is_ok_and(|it| is_valid(&it)),
+        Ok(None) => true,
+        Err(_) => false,
+    })
+}
+
+/// 暗号化した学習データのファイル名と、復号した中身が正しい形式かを調べる関数
+fn encrypted_files() -> impl Iterator<Item = (&'static str, fn(&[u8]) -> bool)> {
+    let is_stats: fn(&[u8]) -> bool = |data| v2_codec::decode_stats(data).is_ok();
+    let is_dict: fn(&[u8]) -> bool = |data| v2_codec::decode_dict(data).is_ok();
+    let stats = ENCRYPTED_STATS_FILES
+        .into_iter()
+        .map(move |it| (it, is_stats));
+    let dicts = ENCRYPTED_DICT_FILES
+        .into_iter()
+        .map(move |it| (it, is_dict));
+    stats.chain(dicts)
 }
 
 /// `old_key` で読めるファイルを、`new_key` で暗号化し直す。暗号化し直したら `true` を返す。
