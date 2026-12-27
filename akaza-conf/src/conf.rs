@@ -73,6 +73,7 @@ fn connect_activate(
             space_style: config.space_style,
             use_left_context: config.use_left_context,
             use_prediction: config.use_prediction,
+            correct_typos: config.correct_typos,
             engine: EngineConfig {
                 model: config.engine.model.to_string(),
                 dicts: config.engine.dicts.clone(),
