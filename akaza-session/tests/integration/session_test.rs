@@ -835,6 +835,45 @@ fn test_keys_after_selecting_typo_correction() {
     }
 }
 
+/// すべてかなになっても、文として不自然なら、Space を押したときに直す
+#[test]
+fn test_correct_unnatural_input() {
+    // 「みじかい」の a と i を入れ替えて打ったもの
+    let typo = "mijikia";
+    let typed = "みじきあ";
+
+    let mut t = Harness::new();
+    t.type_text(typo);
+    // 打っている間は、直したものを出さない
+    assert_eq!(t.screen.candidates, [typed]);
+    t.press("space");
+    assert_eq!(t.screen.preedit, "短い");
+    assert_eq!(t.screen.candidates, ["短い", "短"]);
+    t.press("Return");
+    assert_eq!(t.screen.committed, "短い");
+    assert_eq!(t.learned(), ["短い"]);
+
+    // 打ったとおりに戻せる。もう一度変換しても直さない
+    let mut t = Harness::new();
+    t.type_text(typo);
+    t.press("space");
+    t.press("BackSpace");
+    assert_eq!(t.screen.preedit, typed);
+    t.press("space");
+    assert_eq!(t.screen.preedit, typed);
+
+    // 自然に変換できる入力は、直さない
+    let mut t = Harness::new();
+    t.type_text("watasino");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "私の");
+
+    let mut t = Harness::with_config(|config| config.correct_typos = false);
+    t.type_text(typo);
+    t.press("space");
+    assert_eq!(t.screen.preedit, typed);
+}
+
 /// 設定でオフにしたときと、ライブ変換のときは直さない
 #[test]
 fn test_typo_correction_is_off() {

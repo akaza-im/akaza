@@ -211,7 +211,7 @@ impl InputState {
         if !self.correct_typos {
             return;
         }
-        if let Some(correction) = typo::correct(
+        if let Some(correction) = typo::correct_unconverted(
             self.engine.as_ref(),
             &self.romkan,
             &self.raw_input,
@@ -221,6 +221,30 @@ impl InputState {
             self.correction = Some(correction.romaji);
             self.segmentation_alternatives.insert(0, correction.path);
         }
+    }
+
+    /// 打ったとおりの変換結果が文として不自然なら、打ち間違いを直したローマ字を入力したことにする。
+    ///
+    /// サジェストから変換に移るときに呼ぶ。直したときは `true` を返す。このあと変換し直す必要がある。
+    pub(crate) fn correct_unnatural_input(&mut self) -> bool {
+        if !self.correct_typos || self.correction.is_some() || self.suggest_candidate_selected {
+            return false;
+        }
+        let Some(typed) = self.segmentation_alternatives.first() else {
+            return false;
+        };
+        let Some(correction) = typo::correct_unnatural(
+            self.engine.as_ref(),
+            &self.romkan,
+            &self.raw_input,
+            typed.rerank_cost,
+            &self.left_context,
+        ) else {
+            return false;
+        };
+        self.leave_suggest();
+        self.typed_input = Some(std::mem::replace(&mut self.raw_input, correction.romaji));
+        true
     }
 
     /// 打ち間違いを直した変換結果を、サジェストから選んでいるかどうか

@@ -30,4 +30,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0016](0016-conditional-bigram-cost.md) | 2-gram のコストを条件付き確率にする | Accepted |
 | [0017](0017-enable-left-context-by-default.md) | 直前に確定した語を既定で変換に使う | Accepted |
 | [0018](0018-predict-from-phrase-history.md) | 確定した語句を覚えて、続きを予測する | Accepted |
-| [0020](0020-correct-romaji-typos.md) | かなにならない文字が残ったら、ローマ字の打ち間違いを直す | Accepted |
+| [0020](0020-correct-romaji-typos.md) | 変換結果の確からしさを見て、ローマ字の打ち間違いを直す | Accepted |

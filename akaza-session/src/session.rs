@@ -416,7 +416,10 @@ impl Session {
             return false;
         }
 
-        if self.state.suggest_active && !self.state.accept_correction() {
+        if self.state.suggest_active
+            && !self.state.accept_correction()
+            && !self.state.correct_unnatural_input()
+        {
             // サジェスト中は既に clauses があるので、そのまま Conversion に遷移
             self.state.leave_suggest();
         } else {

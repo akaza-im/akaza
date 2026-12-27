@@ -131,7 +131,7 @@ impl HenkanEngine for FakeEngine {
         let mut cost = 10.0 * yomi.matches(|c: char| c.is_ascii_alphabetic()).count() as f32;
         if paths.is_empty() {
             paths.push(path(vec![hiragana(yomi)]));
-            cost += 1.0;
+            cost += 10.0 * yomi.chars().count() as f32;
         }
         for path in &mut paths {
             path.rerank_cost = cost;
