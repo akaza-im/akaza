@@ -13,6 +13,8 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(Fcitx5Core 5.0.11 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
 include(GNUInstallDirs)
 include("${FCITX_INSTALL_CMAKECONFIG_DIR}/Fcitx5Utils/Fcitx5CompilerSettings.cmake")
 
@@ -40,7 +42,7 @@ add_dependencies(akaza akaza_rust)
 set_target_properties(akaza PROPERTIES PREFIX "")
 target_compile_definitions(akaza PRIVATE AKAZA_CACHE_BUILDER="${cache_builder}")
 target_link_libraries(akaza PRIVATE
-    Fcitx5::Core "${cargo_output}/libfcitx5_akaza.a" dl m pthread)
+    Fcitx5::Core "${cargo_output}/libfcitx5_akaza.a" PkgConfig::DBUS dl m pthread)
 # fcitx5 やほかのアドオンと混ざらないように、Rust 側のシンボルを外に見せない
 target_link_options(akaza PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--gc-sections")
 

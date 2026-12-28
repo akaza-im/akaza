@@ -24,6 +24,22 @@ use crate::user_side_data::user_stats_utils::{
     write_user_dict_v2, write_user_entries_v2, write_user_stats_file, write_user_stats_file_v2,
 };
 
+const UNIGRAM_V2_FILE: &str = "unigram.v2.bin";
+const BIGRAM_V2_FILE: &str = "bigram.v2.bin";
+const SKIP_BIGRAM_V2_FILE: &str = "skip_bigram.v2.bin";
+const COMPOUND_DICT_V2_FILE: &str = "compound_dict.v2.bin";
+const PHRASE_HISTORY_V2_FILE: &str = "phrase_history.v2.bin";
+
+/// 暗号化して保存するファイルのうち、(文字列, 回数) の列を収めるもの
+pub(crate) const ENCRYPTED_STATS_FILES: [&str; 4] = [
+    UNIGRAM_V2_FILE,
+    BIGRAM_V2_FILE,
+    SKIP_BIGRAM_V2_FILE,
+    PHRASE_HISTORY_V2_FILE,
+];
+/// 暗号化して保存するファイルのうち、(読み, 表記の列) の列を収めるもの
+pub(crate) const ENCRYPTED_DICT_FILES: [&str; 1] = [COMPOUND_DICT_V2_FILE];
+
 /**
  * ユーザー固有データ
  */
@@ -210,22 +226,22 @@ impl UserData {
             .to_string();
 
         let unigram_v2_path = basedir
-            .place_data_file(Path::new("unigram.v2.bin"))?
+            .place_data_file(Path::new(UNIGRAM_V2_FILE))?
             .to_str()
             .unwrap()
             .to_string();
         let bigram_v2_path = basedir
-            .place_data_file(Path::new("bigram.v2.bin"))?
+            .place_data_file(Path::new(BIGRAM_V2_FILE))?
             .to_str()
             .unwrap()
             .to_string();
         let skip_bigram_v2_path = basedir
-            .place_data_file(Path::new("skip_bigram.v2.bin"))?
+            .place_data_file(Path::new(SKIP_BIGRAM_V2_FILE))?
             .to_str()
             .unwrap()
             .to_string();
         let dict_v2_path = basedir
-            .place_data_file(Path::new("compound_dict.v2.bin"))?
+            .place_data_file(Path::new(COMPOUND_DICT_V2_FILE))?
             .to_str()
             .unwrap()
             .to_string();
@@ -245,9 +261,26 @@ impl UserData {
             &dict_v2_path,
             key,
         );
-        let phrase_history_v2_path = basedir.place_data_file(Path::new("phrase_history.v2.bin"))?;
+        let phrase_history_v2_path = basedir.place_data_file(Path::new(PHRASE_HISTORY_V2_FILE))?;
         user_data.load_phrase_history(phrase_history_v2_path.to_str().unwrap());
         Ok(user_data)
+    }
+
+    /// 中身を `loaded` に置き換える。
+    ///
+    /// 変換エンジンは `kana_trie` を共有しているので、入れ物はそのまま使う。
+    pub fn replace(&mut self, mut loaded: UserData) {
+        std::mem::swap(
+            &mut *self.kana_trie.lock().unwrap(),
+            &mut *loaded.kana_trie.lock().unwrap(),
+        );
+        loaded.kana_trie = self.kana_trie.clone();
+        *self = loaded;
+    }
+
+    /// 学習した単語の種類の数
+    pub fn unigram_len(&self) -> usize {
+        self.unigram_user_stats.word_count.len()
     }
 
     /// 予測に使う語句を読み込み、以後はこのファイルに保存する。
