@@ -78,7 +78,7 @@ jobs:
       id: apt-cache
       with:
         path: ~/apt-cache
-        key: ${{ runner.os }}-apt-test-v2
+        key: ${{ runner.os }}-apt-test-v3
     - name: Install dependencies
       run: |
         if [ -d ~/apt-cache ]; then
@@ -89,7 +89,7 @@ jobs:
           xvfb xdotool dbus-x11 at-spi2-core \
           ibus libibus-1.0-dev libgtk-4-dev \
           fcitx5 libfcitx5core-dev fcitx5-modules-dev extra-cmake-modules cmake \
-          python3-dbus python3-gi \
+          python3-dbus python3-gi gnome-keyring \
           libgirepository1.0-dev libmarisa-dev clang unzip zstd
         mkdir -p ~/apt-cache
         cp /var/cache/apt/archives/*.deb ~/apt-cache/ 2>/dev/null || true
@@ -123,6 +123,10 @@ jobs:
       timeout-minutes: 2
     - name: Run integration tests
       run: cargo test --test integration
+      timeout-minutes: 5
+    # 専用の D-Bus で GNOME Keyring を起動して、鍵の保存と学習データの移行を確かめる
+    - name: Run keyring tests
+      run: cargo test -p akaza-user-data --test gnome_keyring -- --ignored
       timeout-minutes: 5
     # 専用の ibus-daemon を起動して、キー入力から確定文字列までを確かめる
     - name: Run E2E tests

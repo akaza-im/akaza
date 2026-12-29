@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-conf"
-version = "2026.1225.0"
+version = "2026.1226.1"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -49,8 +49,9 @@ dependencies = [
 
 [[package]]
 name = "akaza-data"
-version = "2026.1225.0"
+version = "2026.1226.1"
 dependencies = [
+ "akaza-user-data",
  "anyhow",
  "clap",
  "clap-verbosity-flag",
@@ -75,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-dict"
-version = "2026.1225.0"
+version = "2026.1226.1"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -89,13 +90,25 @@ dependencies = [
 
 [[package]]
 name = "akaza-session"
-version = "2026.1225.0"
+version = "2026.1226.1"
 dependencies = [
  "anyhow",
  "kelp",
  "libakaza",
  "log",
  "tempfile",
+]
+
+[[package]]
+name = "akaza-user-data"
+version = "2026.1226.1"
+dependencies = [
+ "anyhow",
+ "dbus",
+ "libakaza",
+ "log",
+ "tempfile",
+ "xdg",
 ]
 
 [[package]]
@@ -532,6 +545,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbus"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ab69f03cc8c4340c9c8e315114e1658e6775a9b16a04357973aa21cec22b32e"
+dependencies = [
+ "libc",
+ "libdbus-sys",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -643,9 +667,10 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fcitx5-akaza"
-version = "2026.1225.0"
+version = "2026.1226.1"
 dependencies = [
  "akaza-session",
+ "akaza-user-data",
  "anyhow",
  "libakaza",
  "log",
@@ -1108,9 +1133,10 @@ dependencies = [
 
 [[package]]
 name = "ibus-akaza"
-version = "2026.1225.0"
+version = "2026.1226.1"
 dependencies = [
  "akaza-session",
+ "akaza-user-data",
  "anyhow",
  "cc",
  "clap",
@@ -1128,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "ibus-sys"
-version = "2026.1225.0"
+version = "2026.1226.1"
 
 [[package]]
 name = "indexmap"
@@ -1262,7 +1288,7 @@ checksum = "70048d97b51d107a6cf295d42210d298f0eb7d37f0518b88c816a74b8ce15f41"
 
 [[package]]
 name = "libakaza"
-version = "2026.1225.0"
+version = "2026.1226.1"
 dependencies = [
  "aes",
  "anyhow",
@@ -1292,6 +1318,15 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libdbus-sys"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043"
+dependencies = [
+ "pkg-config",
+]
 
 [[package]]
 name = "libredox"

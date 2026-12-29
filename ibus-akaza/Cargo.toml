@@ -18,6 +18,7 @@ path = "src/main.rs"
 anyhow = "1.0"
 log = "0.4"
 akaza-session = { path = "../akaza-session" }
+akaza-user-data = { path = "../akaza-user-data" }
 libakaza = { path = "../libakaza" }
 ibus-sys = { path = "../ibus-sys" }
 clap = { version = "4.5", features = ["derive"] }

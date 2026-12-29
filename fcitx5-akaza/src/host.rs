@@ -1,18 +1,14 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
-use anyhow::{Error, Result};
+use anyhow::Result;
 use log::{error, warn};
 
 use akaza_session::Session;
 use akaza_session::user_dict::{add_default_user_dict, find_user_dicts};
+use akaza_user_data::UserDataStore;
 use libakaza::config::Config;
 use libakaza::dict::cache_process::{self, CacheProcess};
 use libakaza::engine::bigram_word_viterbi_engine::BigramWordViterbiEngineBuilder;
-use libakaza::user_side_data::encryption_key::load_or_create_default_encryption_key;
-use libakaza::user_side_data::user_data::UserData;
-
-use crate::user_data_saver::UserDataSaver;
 
 pub(crate) type KeysymFromName = Box<dyn Fn(&str) -> Option<u32>>;
 
@@ -22,10 +18,9 @@ pub(crate) type KeysymFromName = Box<dyn Fn(&str) -> Option<u32>>;
 /// できあがるまではキー入力を受け取らない。
 pub(crate) struct Host {
     state: State,
-    user_data: Arc<Mutex<UserData>>,
+    user_data: UserDataStore,
     keysym_from_name: KeysymFromName,
     user_dicts: Vec<String>,
-    _saver: UserDataSaver,
 }
 
 enum State {
@@ -59,7 +54,7 @@ impl Host {
             .map(|it| it.path)
             .collect();
 
-        let user_data = Arc::new(Mutex::new(load_user_data()));
+        let user_data = UserDataStore::start(config.encryption_key_storage)?;
         let process = BigramWordViterbiEngineBuilder::new(config.engine.clone())
             .start_cache_build()
             .unwrap_or_else(|err| {
@@ -68,7 +63,6 @@ impl Host {
             });
         let mut host = Self {
             state: State::Failed,
-            _saver: UserDataSaver::start(user_data.clone())?,
             user_data,
             keysym_from_name,
             user_dicts,
@@ -134,20 +128,8 @@ impl Host {
 
     fn load_session(&self, config: Config) -> Result<Session> {
         let engine = BigramWordViterbiEngineBuilder::new(config.engine.clone())
-            .user_data(self.user_data.clone())
+            .user_data(self.user_data.user_data())
             .build()?;
         Session::new(Box::new(engine), &config, &self.keysym_from_name)
     }
-}
-
-fn load_user_data() -> UserData {
-    let key = load_or_create_default_encryption_key()
-        .inspect_err(|err: &Error| {
-            warn!("Cannot load/create encryption key, user data will not be encrypted: {err:#}")
-        })
-        .ok();
-    UserData::load_from_default_path(key.as_deref()).unwrap_or_else(|err| {
-        error!("Cannot load user data: {err:#}");
-        UserData::default()
-    })
 }
