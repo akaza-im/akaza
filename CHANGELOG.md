@@ -1,5 +1,15 @@
 # Changelog
 
+## [v2026.1229.0](https://github.com/akaza-im/akaza/compare/v2026.1226.1...v2026.1229.0) - 2026-12-29
+
+- サジェストの候補をクリックで選んだとき、一覧のとおりに確定する by @tokuhirom in https://github.com/akaza-im/akaza/pull/660
+- 確定した語句を覚えて、サジェストに続きを出す by @tokuhirom in https://github.com/akaza-im/akaza/pull/661
+- 変換の経路探索で、文字列と配列の確保を減らす by @tokuhirom in https://github.com/akaza-im/akaza/pull/665
+- 学習データの暗号鍵を GNOME Keyring や KWallet に預けられるようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/663
+- WordNode の表層・読み・キーを 1 本の文字列にまとめる by @tokuhirom in https://github.com/akaza-im/akaza/pull/666
+- ローマ字の打ち間違いを直して変換する by @tokuhirom in https://github.com/akaza-im/akaza/pull/664
+- fcitx5 の実機確認手順をスキル化する by @tokuhirom in https://github.com/akaza-im/akaza/pull/667
+
 ## [v2026.1226.1](https://github.com/akaza-im/akaza/compare/v2026.1226.0...v2026.1226.1) - 2026-12-26
 
 - UserData に、単語を登録・削除するメソッドを足す by @tokuhirom in https://github.com/akaza-im/akaza/pull/658

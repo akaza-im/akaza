@@ -1,6 +1,6 @@
 [package]
 name = "akaza-dict"
-version = "2026.1226.1"
+version = "2026.1229.0"
 edition = "2024"
 license = "MIT"
 
