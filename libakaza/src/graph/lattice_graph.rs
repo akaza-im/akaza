@@ -74,11 +74,17 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
             for node in nodes {
                 buf += &*format!(
                     r#"    {} -> "{}/{}"{}"#,
-                    node.start_pos, node.surface, node.yomi, "\n"
+                    node.start_pos,
+                    node.surface(),
+                    node.yomi(),
+                    "\n"
                 );
                 buf += &*format!(
                     r#"    "{}/{}" -> {}{}"#,
-                    node.surface, node.yomi, end_pos, "\n"
+                    node.surface(),
+                    node.yomi(),
+                    end_pos,
+                    "\n"
                 );
             }
         }
@@ -101,23 +107,23 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         // start 及び end は、byte 数単位
         for (end_pos, nodes) in self.graph.iter() {
             for node in nodes {
-                if Self::is_match(node.surface.as_str(), expected) {
+                if Self::is_match(node.surface(), expected) {
                     buf += &*format!(
                         r#"    "{}/{}" [xlabel="{}"]{}"#,
-                        node.surface,
-                        node.yomi,
+                        node.surface(),
+                        node.yomi(),
                         self.get_node_cost(node),
                         "\n"
                     );
                     if let Some(prev_nodes) = self.get_prev_nodes(node) {
                         for prev_node in prev_nodes {
-                            if Self::is_match(prev_node.surface.as_str(), expected) {
+                            if Self::is_match(prev_node.surface(), expected) {
                                 buf += &*format!(
                                     r#"    "{}/{}" -> "{}/{}" [label="{}"]{}"#,
-                                    prev_node.surface,
-                                    prev_node.yomi,
-                                    node.surface,
-                                    node.yomi,
+                                    prev_node.surface(),
+                                    prev_node.yomi(),
+                                    node.surface(),
+                                    node.yomi(),
                                     self.get_edge_cost(prev_node, node),
                                     "\n"
                                 );
@@ -164,7 +170,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         if let Some((_, system_unigram_cost)) = node.word_id_and_score {
             trace!("HIT!: {}, {}", node.key(), system_unigram_cost);
             system_unigram_cost + node.penalty
-        } else if node.surface.len() < node.yomi.len() {
+        } else if node.surface().len() < node.yomi().len() {
             // 労働者災害補償保険法 のように、システム辞書には wikipedia から採録されているが,
             // 言語モデルには採録されていない場合,漢字候補を先頭に持ってくる。
             // つまり、変換後のほうが短くなるもののほうをコストを安くしておく。
@@ -431,7 +437,7 @@ mod tests {
 
         let prev_nodes = graph.get_prev_nodes(kare_node).unwrap();
         assert_eq!(prev_nodes.len(), 1);
-        assert_eq!(prev_nodes[0].surface, "私");
+        assert_eq!(prev_nodes[0].surface(), "私");
 
         Ok(())
     }

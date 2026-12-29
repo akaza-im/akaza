@@ -373,7 +373,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(6, vec!["すし".to_string()])])),
         );
         let nodes = got.node_list(6).unwrap();
-        let got_surfaces: Vec<String> = nodes.iter().map(|f| f.surface.to_string()).collect();
+        let got_surfaces: Vec<String> = nodes.iter().map(|f| f.surface().to_string()).collect();
         assert_eq!(
             got_surfaces,
             vec![
@@ -417,14 +417,14 @@ mod tests {
         let score = |surface: &str| {
             nodes
                 .iter()
-                .find(|n| n.surface == surface)
+                .find(|n| n.surface() == surface)
                 .unwrap()
                 .word_id_and_score
                 .map(|(_, score)| score)
         };
         assert_eq!(score("「"), Some(2.1));
         assert_eq!(score("『"), None);
-        assert_eq!(nodes.iter().filter(|n| n.surface == "「").count(), 1);
+        assert_eq!(nodes.iter().filter(|n| n.surface() == "「").count(), 1);
         Ok(())
     }
 
@@ -452,7 +452,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(3, vec!["す".to_string()])])),
         );
         let nodes = got.node_list(3).unwrap();
-        let got_surfaces: Vec<String> = nodes.iter().map(|f| f.surface.to_string()).collect();
+        let got_surfaces: Vec<String> = nodes.iter().map(|f| f.surface().to_string()).collect();
         assert_eq!(
             got_surfaces,
             vec!["す".to_string(), "ス".to_string(), "ｽ".to_string()]
@@ -488,7 +488,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(3, vec!["す".to_string()])])),
         );
         let nodes = got.node_list(3).unwrap();
-        let got_surfaces: Vec<String> = nodes.iter().map(|f| f.surface.to_string()).collect();
+        let got_surfaces: Vec<String> = nodes.iter().map(|f| f.surface().to_string()).collect();
         assert_eq!(
             got_surfaces,
             vec!["す".to_string(), "ス".to_string(), "ｽ".to_string()]
@@ -521,7 +521,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(12, vec![yomi.to_string()])])),
         );
         let nodes = got.node_list(12).unwrap();
-        let got_surfaces: Vec<String> = nodes.iter().map(|f| f.surface.to_string()).collect();
+        let got_surfaces: Vec<String> = nodes.iter().map(|f| f.surface().to_string()).collect();
         assert!(got_surfaces.contains(&"0匹".to_string()));
         assert!(got_surfaces.contains(&"０匹".to_string()));
         assert!(got_surfaces.contains(&"零匹".to_string()));
@@ -532,7 +532,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(18, vec![yomi2.to_string()])])),
         );
         let nodes2 = got2.node_list(18).unwrap();
-        let got_surfaces2: Vec<String> = nodes2.iter().map(|f| f.surface.to_string()).collect();
+        let got_surfaces2: Vec<String> = nodes2.iter().map(|f| f.surface().to_string()).collect();
         assert!(got_surfaces2.contains(&"516週間".to_string()));
         assert!(got_surfaces2.contains(&"５１６週間".to_string()));
         assert!(got_surfaces2.contains(&"五百十六週間".to_string()));
@@ -543,7 +543,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(42, vec![yomi3.to_string()])])),
         );
         let nodes3 = got3.node_list(42).unwrap();
-        let got_surfaces3: Vec<String> = nodes3.iter().map(|f| f.surface.to_string()).collect();
+        let got_surfaces3: Vec<String> = nodes3.iter().map(|f| f.surface().to_string()).collect();
         assert!(got_surfaces3.contains(&"2026週間".to_string()));
         assert!(got_surfaces3.contains(&"２０２６週間".to_string()));
         assert!(got_surfaces3.contains(&"二千二十六週間".to_string()));
@@ -554,7 +554,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(7, vec![yomi4.to_string()])])),
         );
         let nodes4 = got4.node_list(7).unwrap();
-        let got_surfaces4: Vec<String> = nodes4.iter().map(|f| f.surface.to_string()).collect();
+        let got_surfaces4: Vec<String> = nodes4.iter().map(|f| f.surface().to_string()).collect();
         assert!(got_surfaces4.contains(&"3本".to_string()));
         assert!(got_surfaces4.contains(&"３本".to_string()));
         assert!(got_surfaces4.contains(&"三本".to_string()));
@@ -565,7 +565,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(15, vec![yomi5.to_string()])])),
         );
         let nodes5 = got5.node_list(15).unwrap();
-        let got_surfaces5: Vec<String> = nodes5.iter().map(|f| f.surface.to_string()).collect();
+        let got_surfaces5: Vec<String> = nodes5.iter().map(|f| f.surface().to_string()).collect();
         assert!(got_surfaces5.contains(&"10分".to_string()));
         assert!(got_surfaces5.contains(&"１０分".to_string()));
         assert!(got_surfaces5.contains(&"十分".to_string()));
@@ -606,7 +606,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(end_pos, vec![yomi.to_string()])])),
         );
         let nodes = got.node_list(end_pos as i32).unwrap();
-        let node_1nichi = nodes.iter().find(|n| n.surface == "1日").unwrap();
+        let node_1nichi = nodes.iter().find(|n| n.surface() == "1日").unwrap();
         // 正規化版の良いスコア (2.123) が採用されるべき
         let (_word_id, score) = node_1nichi.word_id_and_score.unwrap();
         assert!(
@@ -644,7 +644,7 @@ mod tests {
                 &SegmentationResult::new(BTreeMap::from([(yomi.len(), vec![yomi.to_string()])])),
             );
             let nodes = got.node_list(yomi.len() as i32).unwrap();
-            let node = nodes.iter().find(|n| n.surface == surface).unwrap();
+            let node = nodes.iter().find(|n| n.surface() == surface).unwrap();
             // bigram の計算に使う値には、ペナルティを含めない
             assert!((node.word_id_and_score.unwrap().1 - 3.0).abs() < 0.001);
             got.get_node_cost(node)
@@ -694,7 +694,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(end_pos, vec![yomi.to_string()])])),
         );
         let nodes = got.node_list(end_pos as i32).unwrap();
-        let node_1nichi = nodes.iter().find(|n| n.surface == "1日").unwrap();
+        let node_1nichi = nodes.iter().find(|n| n.surface() == "1日").unwrap();
         // リテラルの良いスコア (2.0) が採用されるべき
         let (_word_id, score) = node_1nichi.word_id_and_score.unwrap();
         assert!(
@@ -736,7 +736,7 @@ mod tests {
             &SegmentationResult::new(BTreeMap::from([(end_pos, vec![yomi.to_string()])])),
         );
         let nodes = got.node_list(end_pos as i32).unwrap();
-        let node_nen = nodes.iter().find(|n| n.surface == "年").unwrap();
+        let node_nen = nodes.iter().find(|n| n.surface() == "年").unwrap();
         let (_word_id, score) = node_nen.word_id_and_score.unwrap();
         assert!(
             (score - 3.5_f32).abs() < 0.001,

@@ -302,12 +302,14 @@ impl GraphResolver {
                     .with_context(|| {
                         format!(
                             "Cannot get prev nodes for '{}' start={} lattice={:?}",
-                            node.surface, node.start_pos, lattice
+                            node.surface(),
+                            node.start_pos,
+                            lattice
                         )
                     })?;
 
                 // 各前ノードの k-best エントリそれぞれについて候補を生成
-                let is_eos = node.surface == "__EOS__";
+                let is_eos = node.surface() == "__EOS__";
                 let compute_skip = !is_eos && self.skip_bigram_weight != 0.0;
                 // 上位 k 件だけをコスト昇順で保持する（全件を集めてソートするより速い）。
                 entries.clear();
@@ -426,7 +428,7 @@ impl GraphResolver {
                 if entries.is_empty() {
                     bail!(
                         "No valid previous node found for '{}' (start_pos={}, yomi={})",
-                        node.surface,
+                        node.surface(),
                         node.start_pos,
                         yomi
                     );
@@ -484,7 +486,7 @@ impl GraphResolver {
 
             // 重複排除: 分節パターンは各文節の読みの長さで決まる。
             // 候補を作るのは重いので、捨てる経路の分は作らない
-            let pattern: Vec<usize> = steps.iter().map(|(node, ..)| node.yomi.len()).collect();
+            let pattern: Vec<usize> = steps.iter().map(|(node, ..)| node.yomi().len()).collect();
             if seen_patterns.insert(pattern) {
                 let segments = steps.iter().map(|(node, position, end_pos)| {
                     breakdown.get_candidates(node, position, *end_pos)
@@ -545,11 +547,11 @@ impl<'a, U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'a, U, B> {
             .enumerate()
             .filter(|(_, alt_node)| {
                 alt_node.start_pos == node.start_pos // 同じ位置かそれより前から始まっている
-                    && alt_node.yomi.len() == node.yomi.len() // 同じ長さの単語を得る
+                    && alt_node.yomi().len() == node.yomi().len() // 同じ長さの単語を得る
             })
             .map(|(index, f)| Candidate {
-                surface: f.surface.clone(),
-                yomi: f.yomi.clone(),
+                surface: f.surface().to_string(),
+                yomi: f.yomi().to_string(),
                 cost: position.best_cost(index).unwrap_or(f32::MAX),
                 compound_word: false,
             })
@@ -559,10 +561,10 @@ impl<'a, U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'a, U, B> {
         // Viterbi パス上のノードを先頭に配置する。
         // 各候補のコストはノード単体の 1-best コストなので、bigram を考慮した最適パス上のノードと
         // コストでのソート順が一致しない場合がある。パス上のノードを優先表示する。
-        let path_surface = &node.surface;
+        let path_surface = node.surface();
         if let Some(pos) = strict_results
             .iter()
-            .position(|c| &c.surface == path_surface)
+            .position(|c| c.surface == path_surface)
             && pos > 0
         {
             let path_candidate = strict_results.remove(pos);
@@ -577,8 +579,8 @@ impl<'a, U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'a, U, B> {
         if strict_results.len() < 5 {
             let mut candidates: Vec<Candidate> = Vec::new();
             self.collect_breakdown_results(
-                &node.yomi,
-                node.yomi.len(),
+                node.yomi(),
+                node.yomi().len(),
                 node.start_pos,
                 &mut candidates,
                 &mut Vec::new(),
@@ -624,8 +626,8 @@ impl<'a, U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'a, U, B> {
         }
 
         if words_yomi_len == node_yomi.len() {
-            let surface = concat_reversed(words, |word| &word.surface);
-            let yomi = concat_reversed(words, |word| &word.yomi);
+            let surface = concat_reversed(words, WordNode::surface);
+            let yomi = concat_reversed(words, WordNode::yomi);
             trace!("Insert strict_results: {}/{}", surface, yomi);
             strict_results.push(Candidate {
                 surface,
@@ -650,7 +652,7 @@ impl<'a, U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'a, U, B> {
         for (index, node) in targets.nodes.iter().enumerate() {
             // 単語の開始位置が、node の表示範囲内に収まっているもののみをリストアップする。
             // 元々の候補と完全に一致しているものは除外。
-            if node.start_pos < min_start_pos || node.yomi == node_yomi {
+            if node.start_pos < min_start_pos || node.yomi() == node_yomi {
                 continue;
             }
             let info = &targets.infos[index];
@@ -684,32 +686,33 @@ impl<'a, U: SystemUnigramLM, B: SystemBigramLM> BreakdownContext<'a, U, B> {
 
         trace!("Targets: {:?}, min_start_pos={}", targets, min_start_pos);
         for target in targets {
-            if target.node.yomi == "__BOS__" || target.node.yomi == "__EOS__" {
+            if target.node.yomi() == "__BOS__" || target.node.yomi() == "__EOS__" {
                 continue;
             }
 
             trace!(
                 "Recursive tracking : {}/{}",
-                target.node.surface, target.node.yomi
+                target.node.surface(),
+                target.node.yomi()
             );
-            if required_len < target.node.yomi.len() {
+            if required_len < target.node.yomi().len() {
                 error!(
                     "Length underflow in breakdown: required_len={}, node.yomi.len()={}, node={}",
                     required_len,
-                    target.node.yomi.len(),
-                    target.node.yomi
+                    target.node.yomi().len(),
+                    target.node.yomi()
                 );
                 continue; // Skip this breakdown candidate
             }
             words.push(target.node);
             self.collect_breakdown_results(
                 node_yomi,
-                required_len - target.node.yomi.len(),
+                required_len - target.node.yomi().len(),
                 min_start_pos,
                 strict_results,
                 words,
-                words_yomi_len + target.node.yomi.len(),
-                end_pos - (target.node.yomi.len() as i32),
+                words_yomi_len + target.node.yomi().len(),
+                end_pos - (target.node.yomi().len() as i32),
                 depth + 1,
                 tail_cost + target.tail_cost,
                 Some((target.node, target.info)),
