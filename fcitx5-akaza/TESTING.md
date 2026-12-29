@@ -2,6 +2,8 @@
 
 Ubuntu / Debian のデスクトップ環境で、fcitx5 版 Akaza の入力・変換・設定の動作を確認する手順。コマンドはリポジトリのルートで実行する。
 
+PR のビルドを専用の GTK 入力欄で試す手順は [akaza-fcitx5-manual-check](../.agents/skills/akaza-fcitx5-manual-check/SKILL.md) を参照する。
+
 ## 1. 依存パッケージのインストール
 
 fcitx5 5.0.11 以降と Rust の開発環境が必要。
