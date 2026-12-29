@@ -718,3 +718,202 @@ fn test_prediction_is_hidden_in_private_field() {
     t.type_text("wata");
     assert_eq!(t.screen.candidates, ["わた"]);
 }
+
+/// 「わたしの」のつもりで、余分な t を打ったもの
+const TYPO: &str = "watashtino";
+
+/// 打ち間違いを直した変換結果が候補の先頭に出て、Space で変換できる
+#[test]
+fn test_correct_typo() {
+    let mut t = Harness::new();
+    t.type_text(TYPO);
+    // 変換するまでは、打ったとおりに表示する
+    assert_eq!(t.screen.preedit, "わたshちの");
+    assert_eq!(
+        t.screen.candidates,
+        ["私の（補正: わたshちの → わたしの）", "わたshちの"]
+    );
+    assert_eq!(t.screen.cursor_pos, 0);
+    t.press("space");
+    assert_eq!(t.screen.preedit, "私の");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("わたし"));
+    assert_eq!(t.screen.candidates, ["私", "渡し", "わたし"]);
+    t.press("Return");
+    assert_eq!(t.screen.committed, "私の");
+    assert_eq!(t.learned(), ["私/の"]);
+
+    // 前の打ち間違いは残らない
+    t.session.clear_left_context();
+    t.type_text("watasino");
+    t.press("space");
+    t.press("Escape");
+    assert_eq!(t.screen.preedit, "わたしの");
+}
+
+/// サジェストに出した変換結果と、Space を押したときの変換結果が変わらない
+#[test]
+fn test_typo_correction_is_same_after_conversion() {
+    let mut t = Harness::new();
+    t.type_text("tkoei");
+    assert_eq!(
+        t.screen.candidates,
+        ["時計（補正: tこえい → とけい）", "tこえい"]
+    );
+    t.press("space");
+    assert_eq!(t.screen.preedit, "時計");
+}
+
+/// 直してほしくないときは、打ったとおりに確定や変換ができる
+#[test]
+fn test_reject_typo_correction() {
+    let typed = "わたshちの";
+
+    // Enter は、表示しているとおりに確定する
+    let mut t = Harness::new();
+    t.type_text(TYPO);
+    t.press("Return");
+    assert_eq!(t.screen.committed, typed);
+    assert!(t.learned().is_empty());
+
+    // 候補の 2 つ目は、打ったとおりの変換結果
+    let mut t = Harness::new();
+    t.type_text(TYPO);
+    t.press("Tab");
+    assert_eq!(t.screen.cursor_pos, 1);
+    assert_eq!(t.screen.preedit, typed);
+    t.press("Return");
+    assert_eq!(t.screen.committed, typed);
+
+    // Space で直したあとは、打ったとおりに戻せる。もう一度変換しても直さない
+    for key in ["BackSpace", "Escape"] {
+        let mut t = Harness::new();
+        t.type_text(TYPO);
+        t.press("space");
+        t.press(key);
+        assert_eq!(t.screen.preedit, typed, "{key}");
+        assert_eq!(t.screen.committed, "");
+        t.press("space");
+        assert_eq!(t.screen.preedit, typed, "{key}");
+        assert_eq!(t.screen.candidates, [typed]);
+    }
+
+    // カタカナにするときも、打ったとおりの入力を使う
+    let mut t = Harness::new();
+    t.type_text(TYPO);
+    t.press("F7");
+    assert_eq!(t.screen.preedit, "ワタshチノ");
+}
+
+/// 直した変換結果を、サジェストの一覧から選んだあとの操作
+#[test]
+fn test_keys_after_selecting_typo_correction() {
+    let select = || {
+        let mut t = Harness::new();
+        t.type_text(TYPO);
+        t.press("Tab");
+        t.press("Up");
+        assert_eq!(t.screen.cursor_pos, 0);
+        assert_eq!(t.screen.preedit, "私の");
+        t
+    };
+
+    let mut t = select();
+    t.press("Return");
+    assert_eq!(t.screen.committed, "私の");
+    assert_eq!(t.learned(), ["私/の"]);
+
+    // 続きは、直したローマ字に続ける
+    let mut t = select();
+    t.type_text("ki");
+    assert_eq!(t.screen.committed, "");
+    assert_eq!(t.screen.preedit, "わたしのき");
+
+    // 選ぶのをやめると、打ったとおりに戻る
+    let mut t = select();
+    t.press("BackSpace");
+    assert_eq!(t.screen.preedit, "わたshちの");
+    assert_eq!(
+        t.screen.candidates,
+        ["私の（補正: わたshちの → わたしの）", "わたshちの"]
+    );
+
+    // 文節は、直した読みで伸縮する
+    let mut t = select();
+    t.press("S-Left");
+    assert_eq!(t.screen.preedit, "わたしの");
+    let mut t = select();
+    t.press("S-Right");
+    assert_eq!(t.screen.preedit, "わたしの");
+
+    // クリックでも確定できる
+    for (index, expected) in [(0, "私の"), (1, "わたshちの")] {
+        let mut t = Harness::new();
+        t.type_text(TYPO);
+        t.session.click_candidate(&mut t.screen, index);
+        assert_eq!(t.screen.committed, expected);
+    }
+}
+
+/// すべてかなになる入力でも、補正結果と入力どおりの変換を並べる
+#[test]
+fn test_correct_unnatural_input() {
+    // 「みじかい」の a と i を入れ替えて打ったもの
+    let typo = "mijikia";
+    let typed = "みじきあ";
+
+    let mut t = Harness::new();
+    t.type_text(typo);
+    assert_eq!(t.screen.preedit, typed);
+    assert_eq!(
+        t.screen.candidates,
+        ["短い（補正: みじきあ → みじかい）", typed]
+    );
+    t.press("space");
+    assert_eq!(t.screen.preedit, "短い");
+    assert_eq!(t.screen.candidates, ["短い", "短"]);
+    t.press("Return");
+    assert_eq!(t.screen.committed, "短い");
+    assert_eq!(t.learned(), ["短い"]);
+
+    // 打ったとおりに戻せる。もう一度変換しても直さない
+    let mut t = Harness::new();
+    t.type_text(typo);
+    t.press("space");
+    t.press("BackSpace");
+    assert_eq!(t.screen.preedit, typed);
+    t.press("space");
+    assert_eq!(t.screen.preedit, typed);
+
+    // 入力どおりの候補を選んで確定できる
+    let mut t = Harness::new();
+    t.type_text(typo);
+    t.press("Tab");
+    assert_eq!(t.screen.preedit, typed);
+    t.press("Return");
+    assert_eq!(t.screen.committed, typed);
+
+    // 自然に変換できる入力は、直さない
+    let mut t = Harness::new();
+    t.type_text("watasino");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "私の");
+
+    let mut t = Harness::with_config(|config| config.correct_typos = false);
+    t.type_text(typo);
+    t.press("space");
+    assert_eq!(t.screen.preedit, typed);
+}
+
+/// 設定でオフにしたときと、ライブ変換のときは直さない
+#[test]
+fn test_typo_correction_is_off() {
+    let mut t = Harness::with_config(|config| config.correct_typos = false);
+    t.type_text(TYPO);
+    assert_eq!(t.screen.candidates, ["わたshちの"]);
+    t.press("space");
+    assert_eq!(t.screen.preedit, "わたshちの");
+
+    let mut t = Harness::with_config(|config| config.live_conversion = true);
+    t.type_text(TYPO);
+    assert_eq!(t.screen.preedit, "わたshちの");
+}

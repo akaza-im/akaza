@@ -19,5 +19,6 @@ pub mod numeric_counter;
 pub(crate) mod resource;
 pub mod romkan;
 pub mod search_result;
+pub mod typo;
 pub mod user_side_data;
 pub(crate) mod xdg_dirs;

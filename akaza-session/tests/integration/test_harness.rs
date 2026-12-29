@@ -24,6 +24,8 @@ const PATHS: &[Path1] = &[
         "わたしの",
         &[("わたし", &["私", "渡し", "わたし"]), ("の", &["の", "野"])],
     ),
+    ("とけい", &[("とけ", &["溶け"]), ("い", &["い"])]),
+    ("とけい", &[("とけい", &["時計"])]),
     ("みじかい", &[("みじかい", &["短い", "短"])]),
     (
         "かず",
@@ -127,8 +129,18 @@ impl HenkanEngine for FakeEngine {
         for segment in paths.iter_mut().flat_map(|it| &mut it.segments) {
             segment.sort_by_key(|it| self.forgotten.contains(&it.surface));
         }
+        // 複数の経路を求めると、並べ替えで先頭が変わることがある
+        if yomi == "とけい" {
+            paths.reverse();
+        }
+        // 知らない読みと、かなにならなかった文字があると、コストが上がる
+        let mut cost = 10.0 * yomi.matches(|c: char| c.is_ascii_alphabetic()).count() as f32;
         if paths.is_empty() {
             paths.push(path(vec![hiragana(yomi)]));
+            cost += 10.0 * yomi.chars().count() as f32;
+        }
+        for path in &mut paths {
+            path.rerank_cost = cost;
         }
         Ok(paths)
     }
@@ -216,6 +228,7 @@ impl Harness {
             keymap: resource("keymap/default.json"),
             live_conversion: false,
             use_prediction: true,
+            correct_typos: true,
             ..Default::default()
         };
         edit(&mut config);

@@ -195,6 +195,30 @@ impl RomKanConverter {
         prefixes
     }
 
+    /// 子音と母音を組み合わせるローマ字入力の表かどうか。かな入力や漢字直接入力では `false` になる
+    pub(crate) fn is_romaji(&self) -> bool {
+        self.romkan_map.get("ka").is_some_and(|kana| kana == "か")
+    }
+
+    /// かなにならずに残るローマ字のうち、最初のものの位置を返す。
+    ///
+    /// `arigtaou` は「ありgたおう」になるので 3 を返す。`arig` の `g` のように、続きを打てば
+    /// かなになるかもしれない末尾の文字は、残ったものとして扱わない。
+    pub fn find_unconverted(&self, src: &str) -> Option<usize> {
+        let lower = src.to_ascii_lowercase().replace("nn", "n'");
+        self.romkan_pattern
+            .find_iter(&lower)
+            .filter(|it| {
+                it.as_str().starts_with(|c: char| c.is_ascii_alphabetic())
+                    && !self.romkan_map.contains_key(it.as_str())
+            })
+            .map(|it| it.start())
+            .find(|start| {
+                let rest = &lower[*start..];
+                !self.romkan_map.keys().any(|key| key.starts_with(rest))
+            })
+    }
+
     pub fn remove_last_char(&self, src: &str) -> String {
         self.last_char_pattern.replace(src, "").to_string()
     }
@@ -277,6 +301,27 @@ mod tests {
         let converter = RomKanConverter::default_mapping()?;
         for (rom, kana) in data {
             assert_eq!(converter.to_hiragana(rom), kana);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_find_unconverted() -> anyhow::Result<()> {
+        let converter = RomKanConverter::default_mapping()?;
+        for (src, expected) in [
+            ("arigtaou", Some(3)),
+            ("arigatou", None),
+            // 続きを打てば、かなになる
+            ("arig", None),
+            ("ariky", None),
+            ("arikk", None),
+            ("arigt", Some(3)),
+            // 位置は、nn があってもずれない
+            ("tannigtu", Some(5)),
+            ("sorenawww", Some(6)),
+            ("1.5", None),
+        ] {
+            assert_eq!(converter.find_unconverted(src), expected, "{src}");
         }
         Ok(())
     }

@@ -57,6 +57,7 @@ impl Session {
                 INPUT_MODE_HIRAGANA,
                 config.live_conversion,
                 config.use_prediction,
+                config.correct_typos,
                 romkan,
                 engine,
             ),
@@ -223,6 +224,11 @@ impl Session {
                         self.commit_candidate(ui);
                     }
 
+                    if self.state.is_correction_selected() {
+                        // 打ち間違いを直した変換結果を選んだので、直したローマ字に続ける
+                        self.state.accept_correction();
+                    }
+
                     // 文字列を追加する。
                     let Some(ch) = keyval_to_char(keyval) else {
                         warn!("Invalid keyval: 0x{:X}", keyval);
@@ -264,8 +270,8 @@ impl Session {
     }
 
     pub(crate) fn erase_character_before_cursor(&mut self, ui: &mut dyn Frontend) {
-        if self.state.is_prediction_selected() {
-            // 予測を選ぶのをやめて、入力した読みに戻す。読みは消さない
+        if self.state.is_prediction_selected() || self.state.is_correction_selected() {
+            // 予測や、打ち間違いを直したものを選ぶのをやめて、入力した読みに戻す。読みは消さない
             self.state.on_raw_input_change(ui);
             return;
         }
@@ -410,7 +416,7 @@ impl Session {
             return false;
         }
 
-        if self.state.suggest_active {
+        if self.state.suggest_active && !self.state.accept_correction() {
             // サジェスト中は既に clauses があるので、そのまま Conversion に遷移
             self.state.leave_suggest();
         } else {

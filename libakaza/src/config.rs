@@ -62,6 +62,11 @@ pub struct Config {
     #[serde(default)]
     pub use_prediction: bool,
 
+    /// ローマ字の打ち間違いを直して変換する。省略時は直す。
+    /// 詳細は docs/adr/0020 を参照。
+    #[serde(default = "default_correct_typos")]
+    pub correct_typos: bool,
+
     /// 学習データの暗号鍵の置き場所。Linux 版だけで使う。詳細は docs/adr/0019 を参照。
     #[serde(default)]
     pub encryption_key_storage: EncryptionKeyStorage,
@@ -270,6 +275,10 @@ fn find_default_dicts() -> Vec<DictConfig> {
 
 fn default_live_conversion() -> bool {
     false
+}
+
+fn default_correct_typos() -> bool {
+    true
 }
 
 fn default_use_left_context() -> bool {
@@ -544,6 +553,7 @@ mod tests {
             space_style: SpaceStyle::Fullwidth,
             use_left_context: true,
             use_prediction: true,
+            correct_typos: true,
             encryption_key_storage: EncryptionKeyStorage::SecretService,
         }
     }
@@ -581,6 +591,7 @@ symbol_style: Japanese
 space_style: Fullwidth
 use_left_context: true
 use_prediction: true
+correct_typos: true
 encryption_key_storage: SecretService
 ";
         let config = sample_config();
@@ -679,5 +690,8 @@ engine:
         assert!(!config.use_left_context);
         let config: Config = serde_saphyr::from_str("use_prediction: true").unwrap();
         assert!(config.use_prediction);
+        assert!(config.correct_typos);
+        let config: Config = serde_saphyr::from_str("correct_typos: false").unwrap();
+        assert!(!config.correct_typos);
     }
 }

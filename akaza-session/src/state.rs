@@ -12,6 +12,7 @@ use libakaza::graph::graph_resolver::KBestPath;
 use libakaza::keymap::KeyState;
 use libakaza::left_context::LeftContext;
 use libakaza::romkan::RomKanConverter;
+use libakaza::typo;
 
 use crate::candidate_list::CandidateList;
 use crate::frontend::{Frontend, Preedit};
@@ -19,6 +20,9 @@ use crate::input_mode::{INPUT_MODE_HALFWIDTH_KATAKANA, INPUT_MODE_KATAKANA, Inpu
 
 /// サジェストに出す予測の数
 const MAX_PREDICTIONS: usize = 3;
+
+/// 変換で求める分節パターンの数
+const CONVERT_K: usize = 5;
 
 pub struct InputState {
     pub(crate) input_mode: InputMode,
@@ -49,6 +53,12 @@ pub struct InputState {
     segmentation_alternatives: Vec<KBestPath>,
     /// `segmentation_alternatives` に挟んだ予測の数
     prediction_count: usize,
+    /// ローマ字の打ち間違いを直した変換結果を、サジェストに出すか
+    correct_typos: bool,
+    /// 打ち間違いを直したローマ字。あれば、その変換結果が `segmentation_alternatives` の先頭にある
+    correction: Option<String>,
+    /// 直したローマ字を変換しているときの、直す前の `raw_input`
+    typed_input: Option<String>,
     /// 現在選択中の分節パターン (0 = 1-best)
     current_segmentation: usize,
     /// 直前に確定した単語。次の変換で、文の続きとして候補を選ぶために使う
@@ -73,6 +83,7 @@ impl InputState {
         input_mode: InputMode,
         live_conversion: bool,
         use_prediction: bool,
+        correct_typos: bool,
         romkan: RomKanConverter,
         engine: Box<dyn HenkanEngine>,
     ) -> Self {
@@ -95,6 +106,9 @@ impl InputState {
             use_prediction,
             segmentation_alternatives: Vec::new(),
             prediction_count: 0,
+            correct_typos,
+            correction: None,
+            typed_input: None,
             current_segmentation: 0,
             left_context: LeftContext::default(),
         }
@@ -195,8 +209,84 @@ impl InputState {
             && (1..=self.prediction_count).contains(&self.current_segmentation)
     }
 
-    /// サジェストをやめて、入力した読みの変換に移る。予測は、読みが違うので候補から外す
+    /// 打ち間違いを直した変換結果を、サジェストの先頭に加える。`cost` は、打ったとおりに変換したときのもの
+    fn insert_correction(&mut self, cost: f32) {
+        if !self.correct_typos {
+            return;
+        }
+        let engine = self.engine.as_ref();
+        let correction = typo::correct_unconverted(
+            engine,
+            &self.romkan,
+            &self.raw_input,
+            cost,
+            &self.left_context,
+        )
+        .or_else(|| {
+            typo::correct_unnatural(
+                engine,
+                &self.romkan,
+                &self.raw_input,
+                cost,
+                &self.left_context,
+            )
+        });
+        let Some(correction) = correction else {
+            return;
+        };
+
+        // Space で変換したときと同じ条件でサジェストを作る。
+        match self.convert(&correction) {
+            Ok(paths) => {
+                if let Some(path) = paths.into_iter().next() {
+                    self.correction = Some(correction);
+                    self.segmentation_alternatives.insert(0, path);
+                }
+            }
+            Err(e) => error!("insert_correction: convert failed: {}", e),
+        }
+    }
+
+    /// 打ち間違いを直した変換結果を、サジェストから選んでいるかどうか
+    pub(crate) fn is_correction_selected(&self) -> bool {
+        self.suggest_candidate_selected && self.is_correction_current()
+    }
+
+    /// サジェストのカーソルが、打ち間違いを直した変換結果にあるかどうか。
+    /// 選ぶ操作をしていなくても、先頭にあるので `true` になる
+    fn is_correction_current(&self) -> bool {
+        self.suggest_active && self.correction.is_some() && self.current_segmentation == 0
+    }
+
+    /// サジェストのカーソルが打ち間違いを直した変換結果にあれば、直したローマ字を入力したことにする。
+    ///
+    /// 直したときは `true` を返す。このあと変換し直す必要がある。
+    pub(crate) fn accept_correction(&mut self) -> bool {
+        if !self.is_correction_current() {
+            return false;
+        }
+        let Some(corrected) = self.correction.take() else {
+            return false;
+        };
+        self.typed_input = Some(std::mem::replace(&mut self.raw_input, corrected));
+        self.suggest_active = false;
+        self.suggest_candidate_selected = false;
+        true
+    }
+
+    /// サジェストをやめて、入力した読みの変換に移る。予測と、打ち間違いを直したものは、
+    /// 読みが違うので候補から外す
     pub(crate) fn leave_suggest(&mut self) {
+        if self.correction.take().is_some() {
+            self.segmentation_alternatives.remove(0);
+            if self.current_segmentation == 0 {
+                self.clauses = self.segmentation_alternatives[0].segments.clone();
+                self.node_selected.clear();
+                self.current_clause = 0;
+            } else {
+                self.current_segmentation -= 1;
+            }
+        }
         if self.is_prediction_selected() {
             self.current_segmentation = 0;
             self.clauses = self.segmentation_alternatives[0].segments.clone();
@@ -216,8 +306,19 @@ impl InputState {
         self.suggest_candidate_selected = false;
     }
 
+    /// ローマ字を、今の文節の区切りの指定と文脈で変換する
+    fn convert(&self, romaji: &str) -> anyhow::Result<Vec<KBestPath>> {
+        self.engine.convert_k_best_with_context(
+            &self.romkan.to_hiragana(romaji),
+            Some(&self.force_selected_clause),
+            CONVERT_K,
+            &self.left_context,
+        )
+    }
+
     pub(crate) fn henkan(&mut self, ui: &mut dyn Frontend) -> anyhow::Result<()> {
         self.prediction_count = 0;
+        self.correction = None;
         if self.get_raw_input().is_empty() {
             self.segmentation_alternatives.clear();
             self.current_segmentation = 0;
@@ -241,22 +342,23 @@ impl InputState {
                 )])];
                 self.set_clauses(ui, clauses);
             } else {
-                let paths = self.engine.convert_k_best_with_context(
-                    self.romkan.to_hiragana(&yomi).as_str(),
-                    Some(&self.force_selected_clause),
-                    5,
-                    &self.left_context,
-                )?;
+                let paths = self.convert(&yomi)?;
                 self.segmentation_alternatives = paths;
                 self.current_segmentation = 0;
+                if self.suggest_active && self.force_selected_clause.is_empty() {
+                    self.insert_predictions();
+                    let cost = self.segmentation_alternatives.first();
+                    if let Some(cost) = cost.map(|it| it.rerank_cost)
+                        && self.prediction_count == 0
+                    {
+                        self.insert_correction(cost);
+                    }
+                }
                 let clauses = self
                     .segmentation_alternatives
                     .first()
                     .map(|p| p.segments.clone())
                     .unwrap_or_default();
-                if self.suggest_active && self.force_selected_clause.is_empty() {
-                    self.insert_predictions();
-                }
                 self.set_clauses(ui, clauses);
                 if self.suggest_active {
                     // `osen` と `osenn` のように、変換結果が同じでも予測は変わることがある
@@ -298,8 +400,12 @@ impl InputState {
 
     /// 変換しているときに backspace を入力した場合。
     /// 変換候補をクリアして、Conversion から Composition 状態に戻る。
+    /// 打ち間違いを直していたら、打ったとおりの入力に戻す。
     pub fn clear_clauses(&mut self, ui: &mut dyn Frontend) {
         self.leave_suggest();
+        if let Some(typed) = self.typed_input.take() {
+            self.raw_input = typed;
+        }
         if !self.clauses.is_empty() {
             self.clauses.clear();
             self.on_clauses_change(ui);
@@ -320,12 +426,20 @@ impl InputState {
         if self.suggest_active {
             // サジェスト中は k-best の各分節パターンの変換結果全文を表示する
             let empty = HashMap::new();
-            self.candidates.set(
-                self.segmentation_alternatives
-                    .iter()
-                    .map(|alt| build_string_from_clauses(&alt.segments, &empty))
-                    .collect(),
-            );
+            let mut candidates: Vec<_> = self
+                .segmentation_alternatives
+                .iter()
+                .map(|alt| build_string_from_clauses(&alt.segments, &empty))
+                .collect();
+            if let Some(correction) = &self.correction
+                && let Some(candidate) = candidates.first_mut()
+            {
+                let (fixed, pending) = self.romkan.split_pending_n(&self.raw_input);
+                let typed = self.romkan.to_hiragana(fixed) + pending;
+                let corrected = self.romkan.to_hiragana(correction);
+                candidate.push_str(&format!("（補正: {typed} → {corrected}）"));
+            }
+            self.candidates.set(candidates);
         } else {
             self.render_candidates_for_conversion();
         }
@@ -450,6 +564,7 @@ impl InputState {
             // 変換していない入力は、文節が 1 つだけなので、右には伸ばせない
             return;
         }
+        self.convert_correction(ui);
         self.current_segmentation = 0;
         self.force_selected_clause = extend_right(&self.clauses, self.current_clause);
         self.on_force_selected_clause_change(ui);
@@ -460,6 +575,7 @@ impl InputState {
         if self.is_prediction_selected() {
             return;
         }
+        self.convert_correction(ui);
         let force_selected_clause = if self.is_unconverted_input() {
             // 縮める操作は、ひらがなとして変換し直す指示とみなす。
             // NHK のようにひらがなにならないものと、1 文字で縮められないものは、そのままにする
@@ -475,6 +591,15 @@ impl InputState {
         self.force_selected_clause = force_selected_clause;
         self.on_force_selected_clause_change(ui);
         self.refresh_visible_candidates(ui);
+    }
+
+    /// 打ち間違いを直した変換結果を選んでいたら、文節を伸縮する前に、直したローマ字の変換に移る
+    fn convert_correction(&mut self, ui: &mut dyn Frontend) {
+        if self.accept_correction()
+            && let Err(e) = self.henkan(ui)
+        {
+            error!("convert_correction: henkan failed: {}", e);
+        }
     }
 
     /// サジェストの `index` 番目の変換結果を選ぶ
@@ -561,6 +686,8 @@ impl InputState {
         // 前の入力の分節パターンを捨てる。残すと、次に変換するまでの間に Tab で選べてしまう。
         self.segmentation_alternatives.clear();
         self.prediction_count = 0;
+        self.correction = None;
+        self.typed_input = None;
         self.current_segmentation = 0;
 
         if self.live_conversion {
