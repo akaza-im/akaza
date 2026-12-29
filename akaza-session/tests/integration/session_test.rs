@@ -729,7 +729,10 @@ fn test_correct_typo() {
     t.type_text(TYPO);
     // 変換するまでは、打ったとおりに表示する
     assert_eq!(t.screen.preedit, "わたshちの");
-    assert_eq!(t.screen.candidates, ["私の", "わたshちの"]);
+    assert_eq!(
+        t.screen.candidates,
+        ["私の（補正: わたshちの → わたしの）", "わたshちの"]
+    );
     assert_eq!(t.screen.cursor_pos, 0);
     t.press("space");
     assert_eq!(t.screen.preedit, "私の");
@@ -752,7 +755,10 @@ fn test_correct_typo() {
 fn test_typo_correction_is_same_after_conversion() {
     let mut t = Harness::new();
     t.type_text("tkoei");
-    assert_eq!(t.screen.candidates, ["時計", "tこえい"]);
+    assert_eq!(
+        t.screen.candidates,
+        ["時計（補正: tこえい → とけい）", "tこえい"]
+    );
     t.press("space");
     assert_eq!(t.screen.preedit, "時計");
 }
@@ -826,7 +832,10 @@ fn test_keys_after_selecting_typo_correction() {
     let mut t = select();
     t.press("BackSpace");
     assert_eq!(t.screen.preedit, "わたshちの");
-    assert_eq!(t.screen.candidates, ["私の", "わたshちの"]);
+    assert_eq!(
+        t.screen.candidates,
+        ["私の（補正: わたshちの → わたしの）", "わたshちの"]
+    );
 
     // 文節は、直した読みで伸縮する
     let mut t = select();
@@ -845,7 +854,7 @@ fn test_keys_after_selecting_typo_correction() {
     }
 }
 
-/// すべてかなになっても、文として不自然なら、Space を押したときに直す
+/// すべてかなになる入力でも、補正結果と入力どおりの変換を並べる
 #[test]
 fn test_correct_unnatural_input() {
     // 「みじかい」の a と i を入れ替えて打ったもの
@@ -854,8 +863,11 @@ fn test_correct_unnatural_input() {
 
     let mut t = Harness::new();
     t.type_text(typo);
-    // 打っている間は、直したものを出さない
-    assert_eq!(t.screen.candidates, [typed]);
+    assert_eq!(t.screen.preedit, typed);
+    assert_eq!(
+        t.screen.candidates,
+        ["短い（補正: みじきあ → みじかい）", typed]
+    );
     t.press("space");
     assert_eq!(t.screen.preedit, "短い");
     assert_eq!(t.screen.candidates, ["短い", "短"]);
@@ -871,6 +883,14 @@ fn test_correct_unnatural_input() {
     assert_eq!(t.screen.preedit, typed);
     t.press("space");
     assert_eq!(t.screen.preedit, typed);
+
+    // 入力どおりの候補を選んで確定できる
+    let mut t = Harness::new();
+    t.type_text(typo);
+    t.press("Tab");
+    assert_eq!(t.screen.preedit, typed);
+    t.press("Return");
+    assert_eq!(t.screen.committed, typed);
 
     // 自然に変換できる入力は、直さない
     let mut t = Harness::new();

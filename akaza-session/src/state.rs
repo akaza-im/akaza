@@ -214,48 +214,37 @@ impl InputState {
         if !self.correct_typos {
             return;
         }
-        if let Some(correction) = typo::correct_unconverted(
-            self.engine.as_ref(),
+        let engine = self.engine.as_ref();
+        let correction = typo::correct_unconverted(
+            engine,
             &self.romkan,
             &self.raw_input,
             cost,
             &self.left_context,
-        ) {
-            // Space で変換したときと同じ結果を見せるため、同じ条件で変換する
-            match self.convert(&correction) {
-                Ok(paths) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        self.correction = Some(correction);
-                        self.segmentation_alternatives.insert(0, path);
-                    }
-                }
-                Err(e) => error!("insert_correction: convert failed: {}", e),
-            }
-        }
-    }
+        )
+        .or_else(|| {
+            typo::correct_unnatural(
+                engine,
+                &self.romkan,
+                &self.raw_input,
+                cost,
+                &self.left_context,
+            )
+        });
+        let Some(correction) = correction else {
+            return;
+        };
 
-    /// 打ったとおりの変換結果が文として不自然なら、打ち間違いを直したローマ字を入力したことにする。
-    ///
-    /// サジェストから変換に移るときに呼ぶ。直したときは `true` を返す。このあと変換し直す必要がある。
-    pub(crate) fn correct_unnatural_input(&mut self) -> bool {
-        if !self.correct_typos || self.correction.is_some() || self.suggest_candidate_selected {
-            return false;
+        // Space で変換したときと同じ条件でサジェストを作る。
+        match self.convert(&correction) {
+            Ok(paths) => {
+                if let Some(path) = paths.into_iter().next() {
+                    self.correction = Some(correction);
+                    self.segmentation_alternatives.insert(0, path);
+                }
+            }
+            Err(e) => error!("insert_correction: convert failed: {}", e),
         }
-        let Some(typed) = self.segmentation_alternatives.first() else {
-            return false;
-        };
-        let Some(correction) = typo::correct_unnatural(
-            self.engine.as_ref(),
-            &self.romkan,
-            &self.raw_input,
-            typed.rerank_cost,
-            &self.left_context,
-        ) else {
-            return false;
-        };
-        self.leave_suggest();
-        self.typed_input = Some(std::mem::replace(&mut self.raw_input, correction));
-        true
     }
 
     /// 打ち間違いを直した変換結果を、サジェストから選んでいるかどうか
@@ -437,12 +426,20 @@ impl InputState {
         if self.suggest_active {
             // サジェスト中は k-best の各分節パターンの変換結果全文を表示する
             let empty = HashMap::new();
-            self.candidates.set(
-                self.segmentation_alternatives
-                    .iter()
-                    .map(|alt| build_string_from_clauses(&alt.segments, &empty))
-                    .collect(),
-            );
+            let mut candidates: Vec<_> = self
+                .segmentation_alternatives
+                .iter()
+                .map(|alt| build_string_from_clauses(&alt.segments, &empty))
+                .collect();
+            if let Some(correction) = &self.correction
+                && let Some(candidate) = candidates.first_mut()
+            {
+                let (fixed, pending) = self.romkan.split_pending_n(&self.raw_input);
+                let typed = self.romkan.to_hiragana(fixed) + pending;
+                let corrected = self.romkan.to_hiragana(correction);
+                candidate.push_str(&format!("（補正: {typed} → {corrected}）"));
+            }
+            self.candidates.set(candidates);
         } else {
             self.render_candidates_for_conversion();
         }

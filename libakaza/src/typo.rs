@@ -66,7 +66,7 @@ pub fn correct_unconverted(
 /// すべてかなになっても、変換結果が文として不自然なローマ字を、1 か所だけ直して返す。
 ///
 /// `cost` は、打ったとおりに変換したときの `rerank_cost`。直すところをすべての位置から探すので、
-/// 1 文字打つたびではなく、打ち終えて変換するときに呼ぶ。途中の読みは不自然なことも多い。
+/// 入力中の探索量を抑えるため、読みの長さとコストで対象を絞る。
 pub fn correct_unnatural(
     engine: &dyn HenkanEngine,
     romkan: &RomKanConverter,
