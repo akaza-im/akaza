@@ -4,6 +4,7 @@ use std::ops::Range;
 use kelp::{ConvOption, hira2kata, z2h};
 use log::{error, info};
 
+use libakaza::emoji::{EmojiMatch, EmojiQuery};
 use libakaza::engine::base::HenkanEngine;
 use libakaza::extend_clause::{extend_left, extend_right};
 // 文節伸縮・選択の仕様は docs/clause-extension-behavior.md を参照。
@@ -20,6 +21,9 @@ use crate::input_mode::{INPUT_MODE_HALFWIDTH_KATAKANA, INPUT_MODE_KATAKANA, Inpu
 
 /// サジェストに出す予測の数
 const MAX_PREDICTIONS: usize = 3;
+
+/// サジェストに出す絵文字の数
+const MAX_EMOJIS: usize = 30;
 
 /// 変換で求める分節パターンの数
 const CONVERT_K: usize = 5;
@@ -59,6 +63,9 @@ pub struct InputState {
     correction: Option<String>,
     /// 直したローマ字を変換しているときの、直す前の `raw_input`
     typed_input: Option<String>,
+    /// 入力の末尾の `:eyes` に当てはまる絵文字。それぞれを最後の文節にした変換結果が
+    /// `segmentation_alternatives` にある
+    emojis: Vec<EmojiMatch>,
     /// 現在選択中の分節パターン (0 = 1-best)
     current_segmentation: usize,
     /// 直前に確定した単語。次の変換で、文の続きとして候補を選ぶために使う
@@ -109,15 +116,100 @@ impl InputState {
             correct_typos,
             correction: None,
             typed_input: None,
+            emojis: Vec::new(),
             current_segmentation: 0,
             left_context: LeftContext::default(),
         }
     }
 
     /// サジェスト表示すべきかどうかを判定する。
-    /// ひらがな2文字以上入力されている場合に true を返す。
+    /// ひらがな2文字以上か、絵文字を探す `:` が入力されている場合に true を返す。
     fn should_suggest(&self) -> bool {
         self.romkan.to_hiragana(&self.raw_input).chars().count() >= 2
+            || self.emoji_query().is_some()
+    }
+
+    /// 入力の末尾にある、絵文字を探す指示
+    fn emoji_query(&self) -> Option<EmojiQuery<'_>> {
+        // かな入力や AZIK では、`:` のキーにかなが割り当てられている
+        if !matches!(self.romkan.to_hiragana(":").as_str(), ":" | "：") {
+            return None;
+        }
+        EmojiQuery::parse(&self.raw_input)
+    }
+
+    /// 絵文字を最後の文節にした変換結果を、`segmentation_alternatives` に加える。
+    ///
+    /// ショートコードを最後まで入力したときは先頭に、途中のときは、読みの変換結果の 1 つ目の次に置く。
+    /// 途中で先頭に置くと、「：」のあとに続けて打った読みを Space で変換できなくなる。
+    fn insert_emojis(&mut self) {
+        let Some(query) = self.emoji_query() else {
+            return;
+        };
+        let emojis = query.search(MAX_EMOJIS);
+        if emojis.is_empty() {
+            return;
+        }
+        let head = if query.head.is_empty() {
+            vec![]
+        } else {
+            match self.convert(query.head) {
+                Ok(paths) => paths
+                    .into_iter()
+                    .next()
+                    .map(|it| it.segments)
+                    .unwrap_or_default(),
+                Err(e) => {
+                    error!("insert_emojis: convert failed: {}", e);
+                    return;
+                }
+            }
+        };
+        let candidates: Vec<_> = emojis
+            .iter()
+            .map(|it| Candidate::new(query.typed, it.emoji, 0_f32))
+            .collect();
+        let paths = (0..candidates.len()).map(|i| {
+            // Space で変換に移ったあとも、ほかの絵文字を選べるようにする
+            let mut clause = candidates.clone();
+            clause.rotate_left(i);
+            let mut segments = head.clone();
+            segments.push(clause);
+            KBestPath {
+                segments,
+                ..Default::default()
+            }
+        });
+        let position = if query.is_exact() {
+            0
+        } else {
+            self.segmentation_alternatives.len().min(1)
+        };
+        self.segmentation_alternatives
+            .splice(position..position, paths);
+        self.emojis = emojis;
+    }
+
+    /// 変換結果の最後の文節が絵文字なら、一覧に出すショートコードを返す
+    fn emoji_shortcode(&self, clauses: &[Vec<Candidate>]) -> Option<&'static str> {
+        let surface = &clauses.last()?.first()?.surface;
+        let emoji = self.emojis.iter().find(|it| it.emoji == surface)?;
+        Some(emoji.shortcode)
+    }
+
+    /// 今の変換結果の最後の文節が、絵文字かどうか。その文節の読みは、ひらがなではなく入力した文字
+    pub(crate) fn is_emoji_current(&self) -> bool {
+        self.emoji_shortcode(&self.clauses).is_some()
+    }
+
+    /// サジェストから絵文字を選んでいるかどうか
+    pub(crate) fn is_emoji_selected(&self) -> bool {
+        self.suggest_active && self.suggest_candidate_selected && self.is_emoji_current()
+    }
+
+    /// `:eyes:` のように、ショートコードを `:` で閉じているかどうか
+    pub(crate) fn is_emoji_closed(&self) -> bool {
+        self.emoji_query().is_some_and(|it| it.closed)
     }
 
     pub(crate) fn set_input_mode(&mut self, ui: &mut dyn Frontend, input_mode: &InputMode) {
@@ -319,6 +411,7 @@ impl InputState {
     pub(crate) fn henkan(&mut self, ui: &mut dyn Frontend) -> anyhow::Result<()> {
         self.prediction_count = 0;
         self.correction = None;
+        self.emojis.clear();
         if self.get_raw_input().is_empty() {
             self.segmentation_alternatives.clear();
             self.current_segmentation = 0;
@@ -345,7 +438,14 @@ impl InputState {
                 let paths = self.convert(&yomi)?;
                 self.segmentation_alternatives = paths;
                 self.current_segmentation = 0;
-                if self.suggest_active && self.force_selected_clause.is_empty() {
+                if self.force_selected_clause.is_empty() {
+                    self.insert_emojis();
+                }
+                // 絵文字を探しているときは、`:` のあとが読みとは限らない
+                if self.suggest_active
+                    && self.force_selected_clause.is_empty()
+                    && self.emojis.is_empty()
+                {
                     self.insert_predictions();
                     let cost = self.segmentation_alternatives.first();
                     if let Some(cost) = cost.map(|it| it.rerank_cost)
@@ -429,7 +529,13 @@ impl InputState {
             let mut candidates: Vec<_> = self
                 .segmentation_alternatives
                 .iter()
-                .map(|alt| build_string_from_clauses(&alt.segments, &empty))
+                .map(|alt| {
+                    let text = build_string_from_clauses(&alt.segments, &empty);
+                    match self.emoji_shortcode(&alt.segments) {
+                        Some(shortcode) => format!("{text} :{shortcode}:"),
+                        None => text,
+                    }
+                })
                 .collect();
             if let Some(correction) = &self.correction
                 && let Some(candidate) = candidates.first_mut()
@@ -559,8 +665,8 @@ impl InputState {
     }
 
     pub fn extend_right(&mut self, ui: &mut dyn Frontend) {
-        if self.is_prediction_selected() || self.is_unconverted_input() {
-            // 予測の文節は、入力した読みの範囲と合わない。
+        if self.is_prediction_selected() || self.is_unconverted_input() || self.is_emoji_current() {
+            // 予測と絵文字の文節は、入力した読みの範囲と合わない。
             // 変換していない入力は、文節が 1 つだけなので、右には伸ばせない
             return;
         }
@@ -572,7 +678,7 @@ impl InputState {
     }
 
     pub fn extend_left(&mut self, ui: &mut dyn Frontend) {
-        if self.is_prediction_selected() {
+        if self.is_prediction_selected() || self.is_emoji_current() {
             return;
         }
         self.convert_correction(ui);
@@ -687,6 +793,7 @@ impl InputState {
         self.segmentation_alternatives.clear();
         self.prediction_count = 0;
         self.correction = None;
+        self.emojis.clear();
         self.typed_input = None;
         self.current_segmentation = 0;
 
@@ -703,6 +810,8 @@ impl InputState {
             if let Err(e) = self.henkan(ui) {
                 error!("on_raw_input_change: suggest henkan failed: {}", e);
             }
+            // `:` で閉じたら、絵文字を選んだものとして扱う
+            self.suggest_candidate_selected = self.is_emoji_closed() && self.is_emoji_current();
         } else if !self.clauses.is_empty() {
             // まだ2文字未満: clauses をクリア
             self.suggest_active = false;

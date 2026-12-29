@@ -24,6 +24,7 @@ rustc-hash = "2"
 aes = "0.9"
 cbc = { version = "0.2", features = ["alloc"] }
 rand = "0.10"
+emojis = "0.9.1"
 
 [target.'cfg(unix)'.dependencies]
 xdg = "3"

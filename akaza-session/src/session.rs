@@ -219,8 +219,9 @@ impl Session {
                         // よって、現在の preedit 文字列は確定させる。
                         // （サジェスト中はまだ Composition なので確定しない）
                         self.commit_candidate(ui);
-                    } else if self.state.is_prediction_selected() {
-                        // 打っていない部分まで選んでいるので、続きの文字は予測のあとに入力する
+                    } else if self.state.is_prediction_selected() || self.state.is_emoji_selected()
+                    {
+                        // 打っていない部分まで選んでいるので、続きの文字は予測や絵文字のあとに入力する
                         self.commit_candidate(ui);
                     }
 
@@ -270,8 +271,11 @@ impl Session {
     }
 
     pub(crate) fn erase_character_before_cursor(&mut self, ui: &mut dyn Frontend) {
-        if self.state.is_prediction_selected() || self.state.is_correction_selected() {
-            // 予測や、打ち間違いを直したものを選ぶのをやめて、入力した読みに戻す。読みは消さない
+        if self.state.is_prediction_selected()
+            || self.state.is_correction_selected()
+            || (self.state.is_emoji_selected() && !self.state.is_emoji_closed())
+        {
+            // 予測や絵文字、打ち間違いを直したものを選ぶのをやめて、入力した読みに戻す。読みは消さない
             self.state.on_raw_input_change(ui);
             return;
         }
@@ -367,8 +371,13 @@ impl Session {
     /// ひらがなのまま確定する [`Self::commit_preedit`] では学習しない。サジェストの表示中は、
     /// 選んでいない候補が `clauses` に入っているため。
     pub fn commit_candidate(&mut self, ui: &mut dyn Frontend) {
-        if !self.private && !self.state.clauses.is_empty() {
-            let words = self.state.get_first_candidates();
+        let mut words = self.state.get_first_candidates();
+        let has_emoji = self.state.is_emoji_current();
+        if has_emoji {
+            // 絵文字の読みはひらがなではないので、学習しても変換に使えない
+            words.pop();
+        }
+        if !self.private && !words.is_empty() {
             self.state
                 .engine
                 .learn_with_context(&words, &self.state.left_context);
@@ -377,6 +386,9 @@ impl Session {
             }
         }
         self.commit_string(ui, self.state.build_string().as_str());
+        if has_emoji {
+            self.clear_left_context();
+        }
     }
 
     /// 選んでいる候補について学習した内容を忘れ、変換し直す。
