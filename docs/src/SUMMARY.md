@@ -34,6 +34,7 @@
     - [Jasmine との精度差の調査と選び直しの試作 (2026-12)](internals/notes/jasmine-gap-2026-12.md)
     - [辞書キャッシュの作成の高速化 (2026-12)](internals/notes/dict-cache-build-speed-2026-12.md)
     - [ローマ字の打ち間違い補正の実測 (2026-12)](internals/notes/typo-correction-2026-12.md)
+    - [辞書にないカタカナ語の変換の実測 (2026-12)](internals/notes/katakana-words-2026-12.md)
     - [モデルの作り方の点検 (2026-12)](internals/notes/model-pipeline-review-2026-12.md)
     - [形態素解析用の辞書の比較 (2026-12)](internals/notes/tokenizer-dictionary-2026-12.md)
     - [前処理]()
