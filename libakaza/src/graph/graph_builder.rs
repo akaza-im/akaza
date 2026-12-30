@@ -24,8 +24,8 @@ use log::trace;
 /// 言語モデルにない bigram のコスト。
 ///
 /// ノードコスト (unigram) と合わせて、P(今の語 | 前の語) の代わりに P(今の語) を 10^-3 倍して使う
-/// ことになる。Anthy コーパスを使わずに決め直しても、この値でよかった
-/// (`docs/src/internals/notes/retune-without-anthy-2026-12.md`)。
+/// ことになる。`length_weight` が 1.0 のままなら、長い文と短い入力の
+/// 両方で釣り合う値である (`docs/src/internals/notes/retune-without-anthy-2026-12.md`)。
 const UNKNOWN_BIGRAM_COST: f32 = 3.0;
 
 /// かな数詞の読み（"せんかい" 等）で `<NUM>` 正規化キーの LM スコアを使うときのペナルティ。
