@@ -113,16 +113,49 @@ const COUNTERS: &[&str] = &[
 /// 漢数字 1 文字と助数詞をつなげたときの読みを返す。変わらないときは None。
 ///
 /// ipadic は「一」「回」を別々に読むので、つなげると「いちかい」になってしまう。
-pub fn numeral_reading(numeral: &str, counter: &str, counter_yomi: &str) -> Option<String> {
+/// `after_numeral` は、直前にも数字があるか (「十二日」の「二日」など)。
+pub fn numeral_reading(
+    numeral: &str,
+    counter: &str,
+    counter_yomi: &str,
+    after_numeral: bool,
+) -> Option<String> {
+    if let "日" | "日間" = counter {
+        // 「一日」は「いちにち」と「ついたち」のどちらもあるので変えない。
+        // 「十二日」「二十日」「二三日」では、「四日」だけが「よっか」のまま
+        let day = match numeral {
+            "四" => "よっか",
+            _ if after_numeral => return None,
+            "二" => "ふつか",
+            "三" => "みっか",
+            "五" => "いつか",
+            "六" => "むいか",
+            "七" => "なのか",
+            "八" => "ようか",
+            "九" => "ここのか",
+            "十" => "とおか",
+            _ => return None,
+        };
+        let suffix = if counter == "日間" { "かん" } else { "" };
+        return Some(format!("{day}{suffix}"));
+    }
     let irregular = match (numeral, counter) {
+        // 「十一人」は「じゅういちにん」
+        ("一" | "二", "人") if after_numeral => return None,
         ("一", "人") => Some("ひとり"),
         ("二", "人") => Some("ふたり"),
         ("四", "人") => Some("よにん"),
         ("四", "時") => Some("よじ"),
         ("四", "時間") => Some("よじかん"),
+        ("四", "時半") => Some("よじはん"),
+        ("四", "円") => Some("よえん"),
+        ("四", "年生") => Some("よねんせい"),
         ("四", "年") => Some("よねん"),
         ("四", "年間") => Some("よねんかん"),
+        ("七", "時") => Some("しちじ"),
+        ("七", "時半") => Some("しちじはん"),
         ("九", "時") => Some("くじ"),
+        ("九", "時半") => Some("くじはん"),
         ("九", "時間") => Some("くじかん"),
         _ => None,
     };
@@ -158,7 +191,9 @@ pub fn numeral_reading(numeral: &str, counter: &str, counter_yomi: &str) -> Opti
                 "階" => "がい".to_string(),
                 "軒" => "げん".to_string(),
                 "足" => "ぞく".to_string(),
-                "分" | "分間" | "泊" | "発" | "票" | "編" => format!("{}{rest}", p_row?),
+                "分" | "分間" | "泊" | "発" | "票" | "編" | "歩" => {
+                    format!("{}{rest}", p_row?)
+                }
                 _ => return None,
             };
             let head = if numeral == "三" { "さん" } else { "なん" };
@@ -175,7 +210,8 @@ mod tests {
 
     #[test]
     fn test_numeral_reading() {
-        let f = |n, c, y| numeral_reading(n, c, y);
+        let f = |n, c, y| numeral_reading(n, c, y, false);
+        let after = |n, c, y| numeral_reading(n, c, y, true);
         assert_eq!(f("一", "回", "かい").as_deref(), Some("いっかい"));
         assert_eq!(f("一", "本", "ほん").as_deref(), Some("いっぽん"));
         assert_eq!(f("一", "冊", "さつ").as_deref(), Some("いっさつ"));
@@ -192,6 +228,17 @@ mod tests {
         assert_eq!(f("三", "人", "にん"), None);
         assert_eq!(f("一", "年", "ねん"), None);
         assert_eq!(f("一", "組", "くみ"), None);
+        assert_eq!(f("三", "歩", "ほ").as_deref(), Some("さんぽ"));
+        assert_eq!(f("四", "円", "えん").as_deref(), Some("よえん"));
+        assert_eq!(f("四", "年生", "ねんせい").as_deref(), Some("よねんせい"));
+        assert_eq!(f("七", "時", "じ").as_deref(), Some("しちじ"));
+        assert_eq!(f("二", "日", "にち").as_deref(), Some("ふつか"));
+        assert_eq!(f("十", "日間", "にちかん").as_deref(), Some("とおかかん"));
+        assert_eq!(f("一", "日", "にち"), None);
+        assert_eq!(after("二", "日", "にち"), None);
+        assert_eq!(after("四", "日", "にち").as_deref(), Some("よっか"));
+        assert_eq!(after("一", "人", "にん"), None);
+        assert_eq!(after("四", "人", "にん").as_deref(), Some("よにん"));
     }
 
     #[test]

@@ -110,10 +110,12 @@ pub(crate) fn merge_terms_ipadic(intermediates: &[IntermediateToken]) -> String 
                 };
                 if j == i + 1
                     && prev_token.subhinshi == "数"
-                    // 「十一人」の「一人」は「ひとり」と読まない
-                    && !(token.surface == "人" && i > 0 && intermediates[i - 1].subhinshi == "数")
-                    && let Some(reading) =
-                        numeral_reading(&prev_token.surface, &token.surface, &token.yomi)
+                    && let Some(reading) = numeral_reading(
+                        &prev_token.surface,
+                        &token.surface,
+                        &token.yomi,
+                        i > 0 && intermediates[i - 1].subhinshi == "数",
+                    )
                 {
                     // 一/いち + 回/かい → 一回/いっかい
                     yomi = Cow::Owned(reading);
