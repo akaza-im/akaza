@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use log::{info, warn};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use regex::Regex;
 
 use crate::utils::{get_file_list, parse_dir_weight};
 
@@ -84,10 +83,6 @@ pub fn wfreq(src_dirs: &Vec<String>, dst_file: &str) -> anyhow::Result<()> {
 
     // 結果をファイルに書いていく
     info!("Write to {}", dst_file);
-    // 明らかに不要なワードが登録されているのを除外する。
-    // カタカナ二文字系は全般的にノイズになりがちだが、Wikipedia/青空文庫においては
-    // 架空の人物や実在の人物の名前として使われがちなので、消す。
-    let re = Regex::new("^[\u{30A0}-\u{30FF}]{2}/[\u{3040}-\u{309F}]{2}$")?;
     let mut ofp = File::create(dst_file.to_string() + ".tmp")?;
 
     let read_txn = db.begin_read()?;
@@ -101,10 +96,6 @@ pub fn wfreq(src_dirs: &Vec<String>, dst_file: &str) -> anyhow::Result<()> {
         if cnt == 0 {
             continue;
         }
-        if re.is_match(word) {
-            info!("Skip 2 character katakana entry: {}", word);
-            continue;
-        }
         ofp.write_fmt(format_args!("{word}\t{cnt}\n"))?;
     }
 
@@ -112,4 +103,27 @@ pub fn wfreq(src_dirs: &Vec<String>, dst_file: &str) -> anyhow::Result<()> {
 
     // tmp_db は drop 時に自動削除される
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_wfreq_keeps_two_letter_katakana() -> anyhow::Result<()> {
+        let src = tempfile::tempdir()?;
+        fs::write(
+            src.path().join("a"),
+            "バス/ばす に/に 乗る/のる\nバス/ばす\n",
+        )?;
+        let dst = tempfile::tempdir()?;
+        let dst = dst.path().join("wfreq");
+        let dst = dst.to_str().unwrap();
+        wfreq(&vec![src.path().to_string_lossy().to_string()], dst)?;
+        assert_eq!(
+            fs::read_to_string(dst)?,
+            "に/に\t1\nバス/ばす\t2\n乗る/のる\t1\n"
+        );
+        Ok(())
+    }
 }

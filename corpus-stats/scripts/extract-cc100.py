@@ -47,8 +47,23 @@ _CONTROL_CHAR_TABLE = str.maketrans("", "", "".join(
     + ["\uFEFF"]
 ))
 
+# Runs of characters to normalize. Fullwidth ASCII punctuation (！？（） etc.) and
+# ellipses are excluded: Wikipedia and Aozora Bunko are not normalized, so turning
+# them into halfwidth here would split the statistics of the same symbol in two.
+_NORMALIZE_RE = re.compile(
+    "[^\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u2025\u2026]+"
+)
+
+
+def normalize_line(line: str) -> str:
+    """Apply NFKC except to fullwidth punctuation."""
+    return _NORMALIZE_RE.sub(
+        lambda m: unicodedata.normalize("NFKC", m.group()), line
+    )
+
+
 # Blog boilerplate line patterns to remove
-_BLOG_BOILERPLATE_RE = re.compile(r'^\[続き|^\.{2,}続き')
+_BLOG_BOILERPLATE_RE = re.compile(r'^[\[［]続き|^(?:…|\.\.)[.…]*続き')
 
 # --- Filters ---
 
@@ -103,6 +118,10 @@ def main():
     limit = args.limit
     apply_filters = not args.no_filter
 
+    # Leftover files from a previous run would be counted together with the new ones.
+    if os.path.isdir(output_dir) and os.listdir(output_dir):
+        sys.exit(f"{output_dir} is not empty. Remove it (and the tokenized output) first.")
+
     # Filter statistics
     stats = {
         "total_docs": 0,
@@ -131,7 +150,7 @@ def main():
         dir_path = os.path.join(output_dir, current_subdir)
         os.makedirs(dir_path, exist_ok=True)
         file_path = os.path.join(dir_path, f"wiki_{file_index:02d}")
-        out_file = open(file_path, "a", encoding="utf-8")
+        out_file = open(file_path, "w", encoding="utf-8")
         articles_in_current_file = 0
 
     def flush_doc(lines, doc_id):
@@ -189,7 +208,8 @@ def main():
                 # 1. Strip control/formatting characters
                 line = line.translate(_CONTROL_CHAR_TABLE)
                 # 2. NFKC normalization (CJK compat → unified, halfwidth → fullwidth kana, etc.)
-                line = unicodedata.normalize('NFKC', line)
+                #    Fullwidth punctuation is kept as is; see normalize_line().
+                line = normalize_line(line)
                 # 3. Skip empty lines and blog boilerplate
                 if line and not _BLOG_BOILERPLATE_RE.search(line):
                     doc_lines.append(line)

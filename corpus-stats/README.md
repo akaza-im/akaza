@@ -12,6 +12,7 @@
 | `dist/stats-vibrato-unigram.wordcnt.trie` | Unigram wordcnt (marisa-trie) | ~28MB |
 | `dist/stats-vibrato-bigram.wordcnt.trie` | Bigram wordcnt (marisa-trie) | ~186MB |
 | `dist/vibrato-ipadic.vocab` | 語彙リスト (頻度閾値=16) | ~55MB |
+| `dist/BUILD_INFO` | 作成条件 | |
 
 ## ビルド
 
@@ -48,6 +49,19 @@ make dist     # dist/ に成果物を出力
 - 形式: xz 圧縮プレーンテキスト (1 行 1 文、空行で文書区切り)
 - `scripts/extract-cc100.py` で `<doc>` 形式に変換
 - `CC100_LIMIT` 変数で処理文書数を制限可能 (デフォルト 0 = 無制限)
+
+## 前処理
+
+`akaza-data tokenize` は、コーパスを読むときに次の処理をします。
+
+- 行を「。」で文に分ける (Wikipedia は 1 記事が 1 行、青空文庫は 1 段落が 1 行なので、分けないと文頭・文末の統計が取れない)
+- 日本語を含まない文 (英数字や記号だけの文) を捨てる
+
+`scripts/extract-cc100.py` は NFKC で正規化しますが、「！？（）」などの全角の記号と「…」はそのまま残します。Wikipedia と青空文庫は正規化しないので、半角にすると同じ記号が別の語として数えられるためです。
+
+## 作成条件の記録
+
+`dist/` と `dist-full/` の `BUILD_INFO` に、使った akaza のコミット、Wikipedia のダンプの日付、取得したファイルの SHA256、CC-100 の件数と重みなどを `KEY=value` の形で書き出します。
 
 ## 数字トークンの `<NUM>` 正規化
 

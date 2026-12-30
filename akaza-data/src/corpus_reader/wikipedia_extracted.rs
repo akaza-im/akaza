@@ -6,30 +6,23 @@ use std::path::Path;
 use anyhow::Context;
 use regex::Regex;
 
-use crate::corpus_reader::base::CorpusReader;
+use crate::corpus_reader::base::{CorpusReader, split_sentences};
+use crate::utils::contains_japanese;
 
 /// wikiextractor で処理したデータを取り扱うための処理
 pub struct ExtractedWikipediaProcessor {
-    alnum_pattern: Regex,
     yomigana_pattern: Regex,
 }
 
 impl ExtractedWikipediaProcessor {
     pub fn new() -> anyhow::Result<ExtractedWikipediaProcessor> {
-        // 英数/記号のみの行を無視するための正規表現。
-        // 75||19||colspan=2|-||1||0||76||19
-        let alnum_pattern = Regex::new("^[a-zA-Z0-9|=-]+")?;
-
         // 上級個人情報保護士（じょうきゅうこじんじょうほうほごし）は、財団法人全日本情報学習振興協会が設けている民間資格の称号。
         // → 上級個人情報保護士は、財団法人全日本情報学習振興協会が設けている民間資格の称号。
         // カタカナ混じりの読みがなにも対応する
         // 例: コロンバイン高校銃乱射事件（コロンバインこうこうじゅうらんしゃじけん、英: ...）
         let yomigana_pattern = Regex::new(r"[（\(][\u3041-\u309F\u30A0-\u30FF、]+[）)]")?;
 
-        Ok(ExtractedWikipediaProcessor {
-            alnum_pattern,
-            yomigana_pattern,
-        })
+        Ok(ExtractedWikipediaProcessor { yomigana_pattern })
     }
 
     fn remove_yomigana<'a>(&self, src: &'a str) -> Cow<'a, str> {
@@ -65,14 +58,17 @@ impl CorpusReader for ExtractedWikipediaProcessor {
                 // 空行を無視する
                 continue;
             }
-            if self.alnum_pattern.is_match(line) {
-                // 英数字のみの行は無視する
-                continue;
-            }
             let line = self.remove_yomigana(line);
 
-            buf.push_str(&annotate(&line).with_context(|| line.into_owned())?);
-            buf.push('\n');
+            for sentence in split_sentences(&line) {
+                // 日本語を含まない文 (英数字や記号だけの文) は無視する。
+                // 75||19||colspan=2|-||1||0||76||19
+                if !contains_japanese(sentence) {
+                    continue;
+                }
+                buf.push_str(&annotate(sentence).with_context(|| sentence.to_string())?);
+                buf.push('\n');
+            }
         }
         let mut ofile = File::create(ofname)?;
         ofile.write_all(buf.as_bytes())?;
@@ -103,6 +99,27 @@ mod tests {
             "コロンバイン高校銃乱射事件（コロンバインこうこうじゅうらんしゃじけん）は",
         );
         assert_eq!(got, "コロンバイン高校銃乱射事件は");
+        Ok(())
+    }
+
+    #[test]
+    fn test_process_file() -> anyhow::Result<()> {
+        // 英数字で始まる行を捨てず、文ごとに 1 行にすること
+        let src = tempfile::NamedTempFile::new()?;
+        let dst = tempfile::NamedTempFile::new()?;
+        std::fs::write(
+            src.path(),
+            "<doc id=\"1\">\nFAQ（エフエーキュー）とは、質問集。 1984年は閏年。\n75||19||colspan=2|-||1\n</doc>\n",
+        )?;
+        ExtractedWikipediaProcessor::new()?.process_file(
+            src.path(),
+            dst.path(),
+            &mut |s: &str| Ok(s.to_string()),
+        )?;
+        assert_eq!(
+            std::fs::read_to_string(dst.path())?,
+            "FAQとは、質問集。\n1984年は閏年。\n"
+        );
         Ok(())
     }
 }
