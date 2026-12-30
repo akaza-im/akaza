@@ -416,6 +416,7 @@ CC-100 Japanese (ja.txt.xz)
 - `corpus-stats/scripts/extract-cirrus.py` — CirrusSearch NDJSON → `<doc>` 形式変換
 - `corpus-stats/scripts/extract-cc100.py` — CC-100 → `<doc>` 形式変換 (品質フィルタ付き)
 - `corpus-stats/mecab-user-dict.csv` — Vibrato ユーザー辞書
+- `corpus-stats/reading-table.tsv` — 複数の読みがある語の読みの割合 (`scripts/make-reading-table.py` で作る)
 - `corpus-stats/NOTICE` — 生成データのライセンス情報
 
 ### CC-100 フィルタ

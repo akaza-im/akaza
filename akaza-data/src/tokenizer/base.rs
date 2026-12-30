@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 use std::fmt::Write;
 
+use crate::tokenizer::reading::numeral_reading;
+
 pub trait AkazaTokenizer {
     fn tokenize(&self, src: &str, kana_preferred: bool) -> anyhow::Result<String>;
 }
@@ -41,6 +43,11 @@ pub(crate) fn kata2hira_string(s: &str) -> String {
         buf.push(c);
     }
     buf
+}
+
+/// 「8月」の「月」か。ipadic は、数字のあとの「月」を独立した名詞の「つき」にする。
+fn is_month(prev: &IntermediateToken, token: &IntermediateToken) -> bool {
+    prev.subhinshi == "数" && token.surface == "月"
 }
 
 /// 特定の品詞をマージする
@@ -88,6 +95,7 @@ pub(crate) fn merge_terms_ipadic(intermediates: &[IntermediateToken]) -> String 
                 && (prev_token.hinshi == "動詞" || prev_token.hinshi == "助動詞"))
                 || token.subhinshi == "接続助詞"
                 || token.subhinshi == "接尾"
+                || is_month(prev_token, token)
             {
                 surface.to_mut().push_str(&token.surface);
                 let yomi_part = if *token.surface == *"家"
@@ -100,7 +108,20 @@ pub(crate) fn merge_terms_ipadic(intermediates: &[IntermediateToken]) -> String 
                 } else {
                     &token.yomi
                 };
-                yomi.to_mut().push_str(yomi_part);
+                if j == i + 1
+                    && prev_token.subhinshi == "数"
+                    // 「十一人」の「一人」は「ひとり」と読まない
+                    && !(token.surface == "人" && i > 0 && intermediates[i - 1].subhinshi == "数")
+                    && let Some(reading) =
+                        numeral_reading(&prev_token.surface, &token.surface, &token.yomi)
+                {
+                    // 一/いち + 回/かい → 一回/いっかい
+                    yomi = Cow::Owned(reading);
+                } else if is_month(prev_token, token) {
+                    yomi.to_mut().push_str("がつ");
+                } else {
+                    yomi.to_mut().push_str(yomi_part);
+                }
 
                 j += 1;
                 prev_token = token;
@@ -122,6 +143,43 @@ pub(crate) fn merge_terms_ipadic(intermediates: &[IntermediateToken]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn noun<'a>(surface: &'a str, yomi: &'a str, sub: &'a str) -> IntermediateToken<'a> {
+        IntermediateToken {
+            surface: Cow::Borrowed(surface),
+            yomi: Cow::Borrowed(yomi),
+            hinshi: "名詞",
+            subhinshi: sub,
+            subsubhinshi: "*",
+        }
+    }
+
+    #[test]
+    fn test_merge_numeral() {
+        let merged = merge_terms_ipadic(&[
+            noun("一", "いち", "数"),
+            noun("回", "かい", "接尾"),
+            noun("目", "め", "接尾"),
+        ]);
+        assert_eq!(merged, "一回目/いっかいめ");
+        let merged = merge_terms_ipadic(&[noun("二", "に", "数"), noun("人", "にん", "接尾")]);
+        assert_eq!(merged, "二人/ふたり");
+        // 「二十一人」は「ひとり」にしない
+        let merged = merge_terms_ipadic(&[
+            noun("十", "じゅう", "数"),
+            noun("一", "いち", "数"),
+            noun("人", "にん", "接尾"),
+        ]);
+        assert_eq!(merged, "十/じゅう 一人/いちにん");
+    }
+
+    #[test]
+    fn test_merge_month() {
+        let merged = merge_terms_ipadic(&[noun("8", "8", "数"), noun("月", "つき", "一般")]);
+        assert_eq!(merged, "8月/8がつ");
+        let merged = merge_terms_ipadic(&[noun("月", "つき", "一般")]);
+        assert_eq!(merged, "月/つき");
+    }
 
     #[test]
     fn test_kata2hira_basic() {

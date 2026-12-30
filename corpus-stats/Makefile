@@ -127,28 +127,31 @@ work/vibrato/ipadic-mecab-2_7_0/system.dic: work/vibrato/ipadic-mecab-2_7_0.tar.
 #  トーカナイズ
 # =========================================================================
 
-work/jawiki/vibrato-ipadic/_SUCCESS: mecab-user-dict.csv work/jawiki/extracted/_SUCCESS work/vibrato/ipadic-mecab-2_7_0/system.dic
+work/jawiki/vibrato-ipadic/_SUCCESS: mecab-user-dict.csv reading-table.tsv work/jawiki/extracted/_SUCCESS work/vibrato/ipadic-mecab-2_7_0/system.dic
 	akaza-data tokenize \
 		--reader=jawiki \
 		--user-dict=mecab-user-dict.csv \
+		--reading-table=reading-table.tsv \
 		--system-dict=work/vibrato/ipadic-mecab-2_7_0/system.dic \
 		$(TOKENIZER_OPTS) \
 		work/jawiki/extracted \
 		work/jawiki/vibrato-ipadic/ \
 		-vvv
 
-work/aozora_bunko/vibrato-ipadic/_SUCCESS: mecab-user-dict.csv work/vibrato/ipadic-mecab-2_7_0/system.dic
+work/aozora_bunko/vibrato-ipadic/_SUCCESS: mecab-user-dict.csv reading-table.tsv work/vibrato/ipadic-mecab-2_7_0/system.dic
 	akaza-data tokenize \
 		--reader=aozora_bunko \
 		--user-dict=mecab-user-dict.csv \
+		--reading-table=reading-table.tsv \
 		--system-dict=work/vibrato/ipadic-mecab-2_7_0/system.dic \
 		aozorabunko_text/cards/ \
 		work/aozora_bunko/vibrato-ipadic/ -vv
 
-work/cc100/vibrato-ipadic/_SUCCESS: mecab-user-dict.csv work/cc100/extracted/_SUCCESS work/vibrato/ipadic-mecab-2_7_0/system.dic
+work/cc100/vibrato-ipadic/_SUCCESS: mecab-user-dict.csv reading-table.tsv work/cc100/extracted/_SUCCESS work/vibrato/ipadic-mecab-2_7_0/system.dic
 	akaza-data tokenize \
 		--reader=jawiki \
 		--user-dict=mecab-user-dict.csv \
+		--reading-table=reading-table.tsv \
 		--system-dict=work/vibrato/ipadic-mecab-2_7_0/system.dic \
 		$(TOKENIZER_OPTS) \
 		work/cc100/extracted \

@@ -102,6 +102,9 @@ struct TokenizeArgs {
     system_dict: String,
     #[arg(long)]
     kana_preferred: bool,
+    /// 複数の読みがある語について、読みごとの割合を書いたファイル
+    #[arg(long)]
+    reading_table: Option<String>,
     src_dir: String,
     dst_dir: String,
 }
@@ -115,6 +118,9 @@ struct TokenizeLineArgs {
     system_dict: String,
     #[arg(long)]
     kana_preferred: bool,
+    /// 複数の読みがある語について、読みごとの割合を書いたファイル
+    #[arg(long)]
+    reading_table: Option<String>,
     text: Option<String>,
 }
 
@@ -407,6 +413,7 @@ fn main() -> anyhow::Result<()> {
             opt.system_dict,
             opt.user_dict,
             opt.kana_preferred,
+            opt.reading_table,
             opt.src_dir.as_str(),
             opt.dst_dir.as_str(),
         ),
@@ -414,6 +421,7 @@ fn main() -> anyhow::Result<()> {
             opt.system_dict.as_str(),
             opt.user_dict,
             opt.kana_preferred,
+            opt.reading_table,
             opt.text,
         ),
         Commands::Wfreq(opt) => wfreq(&opt.src_dir, opt.dst_file.as_str()),

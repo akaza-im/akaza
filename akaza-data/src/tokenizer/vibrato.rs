@@ -9,9 +9,11 @@ use vibrato::{Dictionary, Tokenizer};
 use crate::tokenizer::base::{
     AkazaTokenizer, IntermediateToken, kata2hira_into, merge_terms_ipadic,
 };
+use crate::tokenizer::reading::ReadingTable;
 
 pub struct VibratoTokenizer {
     tokenizer: Tokenizer,
+    reading_table: ReadingTable,
 }
 
 impl VibratoTokenizer {
@@ -38,7 +40,17 @@ impl VibratoTokenizer {
 
         let tokenizer = vibrato::Tokenizer::new(dict);
 
-        Ok(VibratoTokenizer { tokenizer })
+        Ok(VibratoTokenizer {
+            tokenizer,
+            reading_table: ReadingTable::default(),
+        })
+    }
+
+    /// 複数の読みがある語の読みを、表の割合に従って振り分ける
+    pub fn with_reading_table(mut self, path: &str) -> anyhow::Result<VibratoTokenizer> {
+        info!("Loading reading table: {}", path);
+        self.reading_table = ReadingTable::load(path)?;
+        Ok(self)
     }
 }
 
@@ -65,7 +77,10 @@ impl AkazaTokenizer for VibratoTokenizer {
             let subsubhinshi = parts.next().unwrap_or("UNK");
             // feature[3]..feature[6] をスキップ
             let yomi_raw = parts.nth(4).unwrap_or(token.surface());
-            kata2hira_into(yomi_raw, &mut yomi_buf);
+            match self.reading_table.choose(token.surface(), feature, src, i) {
+                Some(yomi) => yomi_buf.push_str(yomi),
+                None => kata2hira_into(yomi_raw, &mut yomi_buf),
+            }
             let surface = if should_be_kana(kana_preferred, hinshi, subhinshi) {
                 Cow::Owned(yomi_buf.clone())
             } else {
