@@ -42,6 +42,9 @@ The Japanese portion of the CC-100 corpus was used to compute word
 frequency statistics. The generated files contain aggregated statistical
 data (word counts and n-gram frequencies), not the original text.
 
+char-ngram.arpa (included in the full archive only) contains character
+n-gram probabilities computed from this corpus alone.
+
 
 4. IPADIC Dictionary
 --------------------
