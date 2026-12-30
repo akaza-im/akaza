@@ -77,7 +77,18 @@ impl AkazaTokenizer for VibratoTokenizer {
             let subsubhinshi = parts.next().unwrap_or("UNK");
             // feature[3]..feature[6] をスキップ
             let yomi_raw = parts.nth(4).unwrap_or(token.surface());
-            match self.reading_table.choose(token.surface(), feature, src, i) {
+            // 接尾辞が続く名詞の読みは、ふつう 1 つに決まる (腸内/ちょうない)。
+            // 固有名詞は、表には「日本」で始まる語しかなく、「日本製」はどちらの読みもある。
+            let fixed_by_suffix = hinshi == "名詞"
+                && subhinshi != "固有名詞"
+                && i + 1 < worker.num_tokens()
+                && worker.token(i + 1).feature().starts_with("名詞,接尾,");
+            let reading = if fixed_by_suffix {
+                None
+            } else {
+                self.reading_table.choose(token.surface(), feature, src, i)
+            };
+            match reading {
                 Some(yomi) => yomi_buf.push_str(yomi),
                 None => kata2hira_into(yomi_raw, &mut yomi_buf),
             }
@@ -187,6 +198,26 @@ mod tests {
             runner.tokenize("書いていたものである", false)?,
             "書いて/かいて いた/いた もの/もの である/である"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_reading_table_keeps_reading_before_suffix() -> anyhow::Result<()> {
+        // 接尾辞が続く名詞は、表に複数の読みがあっても分けない。
+        // 読みは文によって変わるので、文を変えて何度も試す。
+        let dict_path = "work/vibrato/ipadic-mecab-2_7_0/system.dic";
+        let abs_path = std::env::current_dir()?.join(dict_path);
+        let runner = VibratoTokenizer::new(abs_path.to_str().unwrap(), None)
+            .with_context(|| format!("Failed to load dictionary from: {:?}", abs_path))?
+            .with_reading_table("../corpus-stats/reading-table.tsv")?;
+        let mut split = false;
+        for i in 0..30 {
+            let got = runner.tokenize(&format!("{i}番の腸内を見る"), false)?;
+            assert!(got.contains("腸内/ちょうない"), "{got}");
+            let got = runner.tokenize(&format!("{i}番の腸を見る"), false)?;
+            split |= got.contains("腸/はらわた");
+        }
+        assert!(split, "接尾辞がなければ、読みは分かれる");
         Ok(())
     }
 
