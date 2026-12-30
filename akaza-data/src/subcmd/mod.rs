@@ -1,4 +1,5 @@
 pub mod bench;
+pub mod char_ngram;
 pub mod check;
 pub mod convert_skip_bigram_model;
 pub mod dump_bigram_dict;

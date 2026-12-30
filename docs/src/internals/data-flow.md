@@ -31,6 +31,8 @@ weight=0.3 を適用すると実効的な寄与は `1.9 × 0.3 ≒ 0.57 倍`と�
 
 詳細な評価は [CC-100 重み付き統合レポート](notes/default-model/cc100-weighted-integration.md) を参照。
 
+full バリアントには、CC-100 だけから作った文字 4-gram の確率 (`char-ngram.arpa`) も入る。変換候補の選び直しに使うためのもので、変換エンジンはまだ使っていない（[ADR 0022](https://github.com/akaza-im/akaza/blob/main/docs/adr/0022-char-ngram-table.md)）。
+
 ### パイプライン
 
 ```mermaid

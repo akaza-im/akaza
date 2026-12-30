@@ -13,6 +13,7 @@
 | `dist/stats-vibrato-bigram.wordcnt.trie` | Bigram wordcnt (marisa-trie) | ~186MB |
 | `dist/vibrato-ipadic.vocab` | 語彙リスト (頻度閾値=16) | ~55MB |
 | `dist/BUILD_INFO` | 作成条件 | |
+| `dist-full/char-ngram.arpa` | 文字 4-gram の確率 (ARPA 形式) | ~210MB |
 
 ## ビルド
 
@@ -20,6 +21,7 @@
 
 - `akaza-data` (Rust): `cargo install --git https://github.com/akaza-im/akaza.git akaza-data`
 - `wget`, `unzip`, `zstd`
+- `cmake`, C++ コンパイラ, Boost (文字 n-gram を数える KenLM のビルド用。Ubuntu なら `cmake g++ libboost-all-dev zlib1g-dev libbz2-dev liblzma-dev`)
 - Python 3 (標準ライブラリのみ使用)
 - git submodule の初期化: `git submodule update --init`
 
@@ -66,6 +68,21 @@ make dist     # dist/ に成果物を出力
 
 `scripts/extract-cc100.py` は NFKC で正規化しますが、「！？（）」などの全角の記号と「…」はそのまま残します。Wikipedia と青空文庫は正規化しないので、半角にすると同じ記号が別の語として数えられるためです。
 
+## 文字 n-gram
+
+`dist-full/` には、変換候補の選び直しに使う文字 4-gram の確率も入れます。変換エンジンはまだ使っていません。経緯と形式は [ADR 0022](../docs/adr/0022-char-ngram-table.md) を参照してください。
+
+```bash
+make char-ngram                        # work/char-ngram.arpa を作る
+make -C ../default-model char-ngram \
+  CHAR_NGRAM_ARPA=../corpus-stats/work/char-ngram.arpa   # 小さい表 (work/char_ngram.model) に詰める
+```
+
+1. `akaza-data char-ngram-text` が、CC-100 の抽出結果の先頭 `CHAR_NGRAM_DOCUMENTS` 文書を NFKC で正規化し、1 文字ずつに分ける。評価データ (anthy-corpus、AJIMEE-Bench) と学習コーパス (training-corpus) の文と 12 文字以上重なる行は除く
+2. [KenLM](https://github.com/kpu/kenlm) の `lmplz` が数えて確率を計算する。`CHAR_NGRAM_PRUNE` の回数以下の n-gram は捨てる
+
+`lmplz` の処理には、100 万文書ほどのとき 4 コアのマシンで約 10 分、メモリは 4〜7GB ほどかかります。同じ入力からは同じファイルができます (使うメモリの量 `CHAR_NGRAM_MEMORY` は結果に影響しません)。
+
 ## 作成条件の記録
 
 `dist/` と `dist-full/` の `BUILD_INFO` に、使った akaza のコミット、Wikipedia のダンプの日付、取得したファイルの SHA256、CC-100 の件数と重みなどを `KEY=value` の形で書き出します。
@@ -106,6 +123,7 @@ Wikipedia 由来のデータを含むため、生成物の再配布には CC BY-
 
 - **Vibrato** (MeCab 互換トーカナイザー): 辞書データは Apache-2.0 / BSD ライセンス (IPADIC)
 - **akaza-data**: MIT License
+- **KenLM**: 主に LGPL-2.1 以降。文字 n-gram を数えるときに実行するだけで、成果物には含まれません
 
 ## リリース
 
