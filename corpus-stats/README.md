@@ -13,7 +13,7 @@
 | `dist/stats-vibrato-bigram.wordcnt.trie` | Bigram wordcnt (marisa-trie) | ~186MB |
 | `dist/vibrato-ipadic.vocab` | 語彙リスト (頻度閾値=16) | ~55MB |
 | `dist/BUILD_INFO` | 作成条件 | |
-| `dist-full/char-ngram.arpa` | 文字 4-gram の確率 (ARPA 形式) | ~210MB |
+| `dist-full/char-ngram.arpa` | 文字 4-gram の確率 (ARPA 形式)。`WITH_CHAR_NGRAM=1` のときだけ | ~210MB |
 
 ## ビルド
 
@@ -21,7 +21,7 @@
 
 - `akaza-data` (Rust): `cargo install --git https://github.com/akaza-im/akaza.git akaza-data`
 - `wget`, `unzip`, `zstd`
-- `cmake`, C++ コンパイラ, Boost (文字 n-gram を数える KenLM のビルド用。Ubuntu なら `cmake g++ libboost-all-dev zlib1g-dev libbz2-dev liblzma-dev`)
+- `cmake`, C++ コンパイラ, Boost (文字 n-gram を作るときだけ。KenLM のビルド用。Ubuntu なら `cmake g++ libboost-all-dev zlib1g-dev libbz2-dev liblzma-dev`)
 - Python 3 (標準ライブラリのみ使用)
 - git submodule の初期化: `git submodule update --init`
 
@@ -70,7 +70,7 @@ make dist     # dist/ に成果物を出力
 
 ## 文字 n-gram
 
-`dist-full/` には、変換候補の選び直しに使う文字 4-gram の確率も入れます。変換エンジンはまだ使っていません。経緯と形式は [ADR 0022](../docs/adr/0022-char-ngram-table.md) を参照してください。
+変換候補の選び直しに使う文字 4-gram の確率も作れます。変換エンジンはまだ使っていないので、既定では作らず、`dist-full/` にも入れません。入れるときは `make dist-full WITH_CHAR_NGRAM=1` とします (`make release` でも同じ)。経緯と形式は [ADR 0022](../docs/adr/0022-char-ngram-table.md) を参照してください。
 
 ```bash
 make char-ngram                        # work/char-ngram.arpa を作る

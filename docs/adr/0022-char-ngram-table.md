@@ -14,7 +14,7 @@
 
 作り方を、今のモデルと同じ 2 段に分ける。
 
-1. `corpus-stats` で、CC-100 の抽出結果から文字 4-gram を数え、確率を計算する。結果は ARPA (テキスト形式) で full 版に入れる。数えるのは KenLM の `lmplz` で、コミットと SHA256 を固定する
+1. `corpus-stats` で、CC-100 の抽出結果から文字 4-gram を数え、確率を計算する。結果は ARPA (テキスト形式) で、`WITH_CHAR_NGRAM=1` を指定したときだけ full 版に入れる。数えるのは KenLM の `lmplz` で、コミットと SHA256 を固定する
 2. `default-model` で、ARPA を独自の形式の表に詰める (`akaza-data make-char-ngram`)。数秒で終わる
 
 表は次のように詰める。
@@ -30,7 +30,7 @@
 
 評価データと学習コーパスの文と 12 文字以上重なる行は、数える前に除く。評価が甘くなるのを防ぐため。
 
-変換エンジンにはまだ組み込まない。表は配布物に入れず、`default-model/work/` に作る。
+変換エンジンにはまだ組み込まない。表は配布物に入れず、`default-model/work/` に作る。使っていない表のために KenLM と Boost を必須にしないよう、`corpus-stats` の full 版でも既定では作らない。
 
 ## Alternatives
 
@@ -55,7 +55,7 @@ AJIMEE-Bench は 200 問なので、2〜3 ポイントの差は誤差の範囲�
 
 ## Consequences
 
-- `corpus-stats` の full 版を作る手元の環境に、cmake と Boost が要る。full 版は ARPA の分 (約 210MB、圧縮して約 76MB) 大きくなる
-- 今公開している `corpus-stats` (v2026.0216.0) には ARPA が入っていない。`make -C default-model char-ngram` が使えるのは、次に作り直してから
+- 文字 n-gram を作るときは、手元の環境に cmake と Boost が要る。full 版に入れると、ARPA の分 (約 210MB、圧縮して約 76MB) 大きくなる
+- 今公開している `corpus-stats` (v2026.0216.0) には ARPA が入っていない。`make -C default-model char-ngram` が使えるのは、`WITH_CHAR_NGRAM=1` で作った版を公開してから。それまでは手元で作った ARPA を `CHAR_NGRAM_ARPA` で指定する
 - 表にある正解率は、実験用に集めた CC-100 の一部から作ったもの。この手順で作り直した表では、まだ測っていない
 - 変換エンジンに組み込むときは、読み取り部分を `akaza-data` から `libakaza` に移す

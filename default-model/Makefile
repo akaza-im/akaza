@@ -132,7 +132,7 @@ data/SKK-JISYO.akaza: work/corpus-stats/_SUCCESS dict/SKK-JISYO.akaza training-c
 
 # 変換候補の選び直しに使う、文字 n-gram の表。
 # 変換エンジンはまだ使わないので、all にも data/ (配布物) にも入れない。
-# 入力は corpus-stats の full 版に入っている。手元で作ったものは CHAR_NGRAM_ARPA で指定できる。
+# 入力は corpus-stats を WITH_CHAR_NGRAM=1 で作った full 版に入っている。手元で作ったものは CHAR_NGRAM_ARPA で指定できる。
 CHAR_NGRAM_ARPA ?= work/char-ngram.arpa
 
 char-ngram: work/char_ngram.model

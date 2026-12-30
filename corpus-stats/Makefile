@@ -13,6 +13,8 @@ work/.param-%: FORCE
 FORCE:
 
 # 文字 n-gram (変換候補の選び直し用)。CC-100 の抽出結果だけから作る。
+# 変換エンジンはまだ使っていないので、1 を指定したときだけ full 版に入れる (KenLM のビルドに Boost が要る)
+WITH_CHAR_NGRAM ?=
 # 先頭から使う文書の数 (0 なら全部)、長さ、長さごとの「この回数以下なら捨てる」
 CHAR_NGRAM_DOCUMENTS ?= 1000000
 CHAR_NGRAM_ORDER ?= 4
@@ -22,13 +24,15 @@ CHAR_NGRAM_MEMORY ?= 50%
 # 版を変えるときは、SHA256 も一緒に変える
 KENLM_COMMIT = 38cf695980384b4981b6db552cbd616d79a75855
 KENLM_SHA256 = 07c26a92ca9fb3c00b900247fa0fa2ffacff7f758d2d71797a1bc113165d7a57
+CHAR_NGRAM_BUILD_INFO = CHAR_NGRAM_DOCUMENTS=$(CHAR_NGRAM_DOCUMENTS) CHAR_NGRAM_ORDER=$(CHAR_NGRAM_ORDER) \
+	CHAR_NGRAM_PRUNE='$(CHAR_NGRAM_PRUNE)' CHAR_NGRAM_KENLM_COMMIT=$(KENLM_COMMIT)
 
 # ローカルビルドの akaza-data を優先的に使う
 export PATH := $(CURDIR)/../target/release:$(PATH)
 
 all: work/stats-vibrato-bigram.wordcnt.trie work/stats-vibrato-skip-bigram.wordcnt.trie work/vibrato-ipadic.vocab
 
-all-full: work/stats-vibrato-bigram-full.wordcnt.trie work/stats-vibrato-skip-bigram-full.wordcnt.trie work/vibrato-ipadic-full.vocab work/char-ngram.arpa
+all-full: work/stats-vibrato-bigram-full.wordcnt.trie work/stats-vibrato-skip-bigram-full.wordcnt.trie work/vibrato-ipadic-full.vocab $(if $(filter 1,$(WITH_CHAR_NGRAM)),work/char-ngram.arpa)
 
 # =========================================================================
 #  dist: 配布用 tarball の作成 (jawiki + 青空文庫のみ)
@@ -54,12 +58,11 @@ dist-full: all-full $(CIRRUS_DUMP).sha256 work/cc100/ja.txt.xz.sha256
 	cp work/stats-vibrato-bigram-full.wordcnt.trie dist-full/stats-vibrato-bigram.wordcnt.trie
 	cp work/stats-vibrato-skip-bigram-full.wordcnt.trie dist-full/stats-vibrato-skip-bigram.wordcnt.trie
 	cp work/vibrato-ipadic-full.vocab dist-full/vibrato-ipadic.vocab
-	cp work/char-ngram.arpa dist-full/
+	$(if $(filter 1,$(WITH_CHAR_NGRAM)),cp work/char-ngram.arpa dist-full/,rm -f dist-full/char-ngram.arpa)
 	cp NOTICE dist-full/
 	scripts/build-info.sh CIRRUS_DATE=$(CIRRUS_DATE) CIRRUS_SHA256=$$(cat $(CIRRUS_DUMP).sha256) \
 		CC100_SHA256=$$(cat work/cc100/ja.txt.xz.sha256) CC100_LIMIT=$(CC100_LIMIT) CC100_WEIGHT=$(CC100_WEIGHT) \
-		CHAR_NGRAM_DOCUMENTS=$(CHAR_NGRAM_DOCUMENTS) CHAR_NGRAM_ORDER=$(CHAR_NGRAM_ORDER) \
-		CHAR_NGRAM_PRUNE='$(CHAR_NGRAM_PRUNE)' CHAR_NGRAM_KENLM_COMMIT=$(KENLM_COMMIT) \
+		$(if $(filter 1,$(WITH_CHAR_NGRAM)),$(CHAR_NGRAM_BUILD_INFO)) \
 		VIBRATO_IPADIC_SHA256=$(VIBRATO_IPADIC_SHA256) > dist-full/BUILD_INFO
 
 # =========================================================================
