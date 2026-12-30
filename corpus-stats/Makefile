@@ -15,8 +15,8 @@ FORCE:
 # 文字 n-gram (変換候補の選び直し用)。CC-100 の抽出結果だけから作る。
 # 先頭から使う文書の数 (0 なら全部)、長さ、長さごとの「この回数以下なら捨てる」
 CHAR_NGRAM_DOCUMENTS ?= 1000000
-CHAR_NGRAM_ORDER ?= 5
-CHAR_NGRAM_PRUNE ?= 0 4 16 32 64
+CHAR_NGRAM_ORDER ?= 4
+CHAR_NGRAM_PRUNE ?= 0 4 16 32
 # 集計に使うメモリの量。結果には影響しない
 CHAR_NGRAM_MEMORY ?= 50%
 # 版を変えるときは、SHA256 も一緒に変える

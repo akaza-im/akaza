@@ -32,4 +32,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0018](0018-predict-from-phrase-history.md) | 確定した語句を覚えて、続きを予測する | Accepted |
 | [0019](0019-store-key-in-secret-service.md) | Linux 版の暗号鍵を Secret Service (GNOME Keyring / KWallet) に預けられるようにする | Accepted |
 | [0020](0020-correct-romaji-typos.md) | 変換結果の確からしさを見て、ローマ字の打ち間違いを直す | Accepted |
-| [0022](0022-char-ngram-table.md) | 文字 n-gram の表を独自の形式で作る | Accepted |
+| [0022](0022-char-ngram-table.md) | 文字 n-gram の表を独自の形式で作る | Proposed |

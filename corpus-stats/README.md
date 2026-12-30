@@ -13,7 +13,7 @@
 | `dist/stats-vibrato-bigram.wordcnt.trie` | Bigram wordcnt (marisa-trie) | ~186MB |
 | `dist/vibrato-ipadic.vocab` | 語彙リスト (頻度閾値=16) | ~55MB |
 | `dist/BUILD_INFO` | 作成条件 | |
-| `dist-full/char-ngram.arpa` | 文字 5-gram の確率 (ARPA 形式) | ~300MB |
+| `dist-full/char-ngram.arpa` | 文字 4-gram の確率 (ARPA 形式) | ~210MB |
 
 ## ビルド
 
@@ -63,7 +63,7 @@ make dist     # dist/ に成果物を出力
 
 ## 文字 n-gram
 
-`dist-full/` には、変換候補の選び直しに使う文字 5-gram の確率も入れます。変換エンジンはまだ使っていません。経緯と形式は [ADR 0022](../docs/adr/0022-char-ngram-table.md) を参照してください。
+`dist-full/` には、変換候補の選び直しに使う文字 4-gram の確率も入れます。変換エンジンはまだ使っていません。経緯と形式は [ADR 0022](../docs/adr/0022-char-ngram-table.md) を参照してください。
 
 ```bash
 make char-ngram                        # work/char-ngram.arpa を作る
