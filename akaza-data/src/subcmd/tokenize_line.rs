@@ -11,9 +11,13 @@ pub fn tokenize_line(
     system_dict: &str,
     user_dict: Option<String>,
     kana_preferred: bool,
+    reading_table: Option<String>,
     text: Option<String>,
 ) -> anyhow::Result<()> {
-    let tokenizer = VibratoTokenizer::new(system_dict, user_dict)?;
+    let mut tokenizer = VibratoTokenizer::new(system_dict, user_dict)?;
+    if let Some(path) = reading_table {
+        tokenizer = tokenizer.with_reading_table(&path)?;
+    }
 
     match text {
         Some(text) => {

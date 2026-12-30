@@ -107,6 +107,8 @@ make -C ../default-model char-ngram \
 
 このリポジトリ内のスクリプトおよび設定ファイル (`scripts/`, `Makefile`, `mecab-user-dict.csv` 等) は MIT License で提供されます。詳細は [LICENSE](LICENSE) を参照してください。
 
+`reading-table.tsv` は mecab-ipadic から作ったもので、[mecab-ipadic のライセンス](https://github.com/taku910/mecab/blob/master/mecab-ipadic/COPYING)に従います。
+
 ### 生成データ
 
 生成される統計データ (wordcnt trie, vocab) は以下のデータソースに由来する派生物です。

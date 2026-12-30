@@ -17,12 +17,16 @@ pub fn tokenize(
     system_dict: String,
     user_dict: Option<String>,
     kana_preferred: bool,
+    reading_table: Option<String>,
     src_dir: &str,
     dst_dir: &str,
 ) -> anyhow::Result<()> {
     info!("tokenize: {} => {}", src_dir, dst_dir);
 
-    let tokenizer = VibratoTokenizer::new(system_dict.as_str(), user_dict)?;
+    let mut tokenizer = VibratoTokenizer::new(system_dict.as_str(), user_dict)?;
+    if let Some(path) = reading_table {
+        tokenizer = tokenizer.with_reading_table(&path)?;
+    }
     let file_list = get_file_list(Path::new(src_dir), Path::new(dst_dir))?;
 
     let errors: Vec<(String, anyhow::Error)> = match reader.as_str() {

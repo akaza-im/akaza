@@ -11,6 +11,7 @@ Akaza の言語モデルとシステム辞書は、2つのディレクトリに�
 
 オープンなコーパスからトーカナイズ済みの n-gram 統計データを生成する。
 わかちがき処理及びよみがな処理には [Vibrato](https://github.com/daac-tools/vibrato) (ipadic) を利用している。
+複数の読みがある語は、`corpus-stats/reading-table.tsv` の割合で読みを振り分ける ([ADR 0023](https://github.com/akaza-im/akaza/blob/main/docs/adr/0023-split-readings-in-tokenizer.md))。
 
 ### データソース
 
