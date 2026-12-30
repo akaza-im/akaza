@@ -19,6 +19,19 @@ pub fn parse_dir_weight(s: &str) -> (String, f64) {
     (s.to_string(), 1.0)
 }
 
+/// Check if a string contains at least one Japanese character
+/// (hiragana, katakana, CJK unified ideographs, or CJK extension A).
+pub fn contains_japanese(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c,
+            '\u{3040}'..='\u{309F}'   // Hiragana
+            | '\u{30A0}'..='\u{30FF}' // Katakana
+            | '\u{4E00}'..='\u{9FFF}' // CJK Unified Ideographs
+            | '\u{3400}'..='\u{4DBF}' // CJK Unified Ideographs Extension A
+        )
+    })
+}
+
 pub fn get_file_list(src_dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut result: Vec<PathBuf> = Vec::new();
 

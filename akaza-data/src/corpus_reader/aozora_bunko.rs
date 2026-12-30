@@ -8,11 +8,11 @@ use encoding_rs::SHIFT_JIS;
 use log::info;
 use regex::{Regex, RegexBuilder};
 
-use crate::corpus_reader::base::CorpusReader;
+use crate::corpus_reader::base::{CorpusReader, split_sentences};
+use crate::utils::contains_japanese;
 
 /// wikiextractor で処理したデータを取り扱うための処理
 pub struct AozoraBunkoProcessor {
-    alnum_pattern: Regex,
     yomigana_pattern: Regex,
     comment_pattern: Regex,
     kyukana_pattern: Regex,
@@ -22,10 +22,6 @@ pub struct AozoraBunkoProcessor {
 
 impl AozoraBunkoProcessor {
     pub fn new() -> anyhow::Result<AozoraBunkoProcessor> {
-        // 英数/記号のみの行を無視するための正規表現。
-        // 75||19||colspan=2|-||1||0||76||19
-        let alnum_pattern = Regex::new("^[a-zA-Z0-9|=-]+")?;
-
         // 小《ちひ》さな
         // のようなよみがなを無視する。
         let yomigana_pattern = Regex::new(r#"《.*?》"#)?;
@@ -45,7 +41,6 @@ impl AozoraBunkoProcessor {
             .build()?;
 
         Ok(AozoraBunkoProcessor {
-            alnum_pattern,
             yomigana_pattern,
             comment_pattern,
             kyukana_pattern,
@@ -162,15 +157,18 @@ impl CorpusReader for AozoraBunkoProcessor {
                 // 空行を無視する
                 continue;
             }
-            if self.alnum_pattern.is_match(line) {
-                // 英数字のみの行は無視する
-                continue;
-            }
             let line = self.remove_yomigana(line);
             let line = self.remove_comment(&line);
 
-            buf.push_str(&annotate(&line).with_context(|| line.into_owned())?);
-            buf.push('\n');
+            for sentence in split_sentences(&line) {
+                // 日本語を含まない文 (英数字や記号だけの文) は無視する。
+                // 75||19||colspan=2|-||1||0||76||19
+                if !contains_japanese(sentence) {
+                    continue;
+                }
+                buf.push_str(&annotate(sentence).with_context(|| sentence.to_string())?);
+                buf.push('\n');
+            }
         }
 
         info!("Writing {}", ofname.to_string_lossy());
