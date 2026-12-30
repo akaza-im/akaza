@@ -285,6 +285,8 @@ Format: `よみ /候補1/候補2/.../`
 
 Evaluation data from anthy-unicode. Each line is pipe-delimited reading + expected kanji pair. corpus.4.txt is excluded from evaluation (contains known error cases).
 
+**重要**: Anthy コーパスは評価専用。学習には使わないこと。ここでいう学習には、n-gram の統計や学習コーパスに入れることだけでなく、重み・しきい値・コスト計算の定数などの値を決めることも含む。`corpus.*.txt` のどのファイルでも、その一部だけでも同じ。値の調整には、Anthy 以外のデータ（CC-100 など）を使う。
+
 **注意**: anthy コーパスの表記基準に合わせる必要はない。表記スタイルの違い（ください/下さい、ない/無い 等）は誤変換ではない。
 
 ### Evaluate フィルタリング
