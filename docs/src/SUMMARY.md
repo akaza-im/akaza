@@ -36,6 +36,7 @@
     - [ローマ字の打ち間違い補正の実測 (2026-12)](internals/notes/typo-correction-2026-12.md)
     - [辞書にないカタカナ語の変換の実測 (2026-12)](internals/notes/katakana-words-2026-12.md)
     - [モデルの作り方の点検 (2026-12)](internals/notes/model-pipeline-review-2026-12.md)
+    - [should.txt の例文の傾向 (2026-12)](internals/notes/should-corpus-analysis-2026-12.md)
     - [形態素解析用の辞書の比較 (2026-12)](internals/notes/tokenizer-dictionary-2026-12.md)
     - [前処理]()
       - [漢方薬の読み問題](internals/notes/preproc/kanpoyaku.md)
