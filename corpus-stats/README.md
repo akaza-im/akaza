@@ -30,6 +30,13 @@ make          # フルビルド (初回は Wikipedia ダンプのダウンロー
 make dist     # dist/ に成果物を出力
 ```
 
+### 作り直すとき
+
+抽出スクリプトや `akaza-data` を変えても、`work/` にある前回の抽出結果と分かち書きの結果は自動では作り直されません。そのまま `make dist` すると、`BUILD_INFO` には新しいコミットが残るのに、中身は古いままになることがあります。変えたあとは、次の順に消してから作り直してください。
+
+1. 抽出スクリプトを変えた場合は、`work/jawiki/extracted/` と `work/cc100/extracted/` を消す
+2. `make clean-tokenized` で、分かち書き以降のファイルを消す
+
 ## データソース
 
 ### Japanese Wikipedia (CirrusSearch dump)
