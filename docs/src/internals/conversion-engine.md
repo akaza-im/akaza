@@ -190,6 +190,8 @@ rerank_cost = 1.0 × Σ unigram_cost
 | `single_token_unk_discount` | 1.0 | 1 語だけの候補で、文頭と文末へのつながりが両方とも未知のときの割引率 | 未知バイグラムのコストが約 14.3 だったころは 0.5 にしていた。3.0 に下げたので割引をやめた（ADR 0016） |
 | `skip_bigram_weight` | 0.2 | スキップバイグラムの重み | 隣接 bigram より疎な信号のため控えめな重み。Viterbi DP に統合後のグリッドサーチで決定 ([#437](https://github.com/akaza-im/akaza/pull/437), [#440](https://github.com/akaza-im/akaza/pull/440)) |
 
+トークン数の重みと skip-bigram の重みは、[Anthy コーパスを使わずに決め直して](notes/retune-without-anthy-2026-12.md)、変えなくてよいことを確かめた。
+
 `unigram_weight` は基準スケールとして **1.0 に固定**し、他の重みを相対的に探索する設計になっている。これにより探索空間を 1 次元減らし、グリッドサーチが安定する。
 
 ### 設計意図

@@ -35,6 +35,7 @@
     - [辞書キャッシュの作成の高速化 (2026-12)](internals/notes/dict-cache-build-speed-2026-12.md)
     - [ローマ字の打ち間違い補正の実測 (2026-12)](internals/notes/typo-correction-2026-12.md)
     - [モデルの作り方の点検 (2026-12)](internals/notes/model-pipeline-review-2026-12.md)
+    - [Anthy コーパスを使わずに設定値を決め直した結果 (2026-12)](internals/notes/retune-without-anthy-2026-12.md)
     - [前処理]()
       - [漢方薬の読み問題](internals/notes/preproc/kanpoyaku.md)
       - [MeCab 形態素解析](internals/notes/preproc/mecab.md)
