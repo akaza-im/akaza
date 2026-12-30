@@ -22,6 +22,8 @@ use crate::user_side_data::user_data::{PairWords, UserData};
 /// 1.0 にすると、「に関して」のように 1 語として学習されている表現の途中で確定したときや、
 /// 頻度の低い組み合わせで、文頭なら正しかった変換まで変わりやすい。
 /// 値は、文節ごとに確定した場合の変換結果で決めた (`docs/adr/0012-use-previous-commit-as-context.md`)。
+/// Anthy コーパスを使わずに測り直し、0.6〜0.8 との差を確かめられなかったので据え置いた
+/// (`docs/src/internals/notes/retune-without-anthy-2026-12.md`)。
 const CONTEXT_WEIGHT: f32 = 0.5;
 
 /// k-best の1パス分の結果。分節パターンと真のパスコスト（BOSからEOSまでの累積コスト）を保持する。

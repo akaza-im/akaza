@@ -37,6 +37,7 @@
     - [ローマ字の打ち間違い補正の実測 (2026-12)](internals/notes/typo-correction-2026-12.md)
     - [辞書にないカタカナ語の変換の実測 (2026-12)](internals/notes/katakana-words-2026-12.md)
     - [モデルの作り方の点検 (2026-12)](internals/notes/model-pipeline-review-2026-12.md)
+    - [Anthy コーパスを使わずに設定値を決め直した結果 (2026-12)](internals/notes/retune-without-anthy-2026-12.md)
     - [should.txt の例文の傾向 (2026-12)](internals/notes/should-corpus-analysis-2026-12.md)
     - [形態素解析用の辞書の比較 (2026-12)](internals/notes/tokenizer-dictionary-2026-12.md)
     - [ニューラル変換モデルを自作するときの設計 (2026-12)](internals/notes/neural-conversion-design-2026-12.md)
