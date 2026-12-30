@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-conf"
-version = "2026.1226.1"
+version = "2026.1229.0"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-data"
-version = "2026.1226.1"
+version = "2026.1229.0"
 dependencies = [
  "akaza-user-data",
  "anyhow",
@@ -70,13 +70,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "time",
+ "unicode-normalization",
  "vibrato",
  "walkdir",
 ]
 
 [[package]]
 name = "akaza-dict"
-version = "2026.1226.1"
+version = "2026.1229.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -90,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-session"
-version = "2026.1226.1"
+version = "2026.1229.0"
 dependencies = [
  "anyhow",
  "kelp",
@@ -101,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "akaza-user-data"
-version = "2026.1226.1"
+version = "2026.1229.0"
 dependencies = [
  "anyhow",
  "dbus",
@@ -667,7 +668,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fcitx5-akaza"
-version = "2026.1226.1"
+version = "2026.1229.0"
 dependencies = [
  "akaza-session",
  "akaza-user-data",
@@ -1133,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "ibus-akaza"
-version = "2026.1226.1"
+version = "2026.1229.0"
 dependencies = [
  "akaza-session",
  "akaza-user-data",
@@ -1154,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "ibus-sys"
-version = "2026.1226.1"
+version = "2026.1229.0"
 
 [[package]]
 name = "indexmap"
@@ -1288,7 +1289,7 @@ checksum = "70048d97b51d107a6cf295d42210d298f0eb7d37f0518b88c816a74b8ce15f41"
 
 [[package]]
 name = "libakaza"
-version = "2026.1226.1"
+version = "2026.1229.0"
 dependencies = [
  "aes",
  "anyhow",
@@ -2095,6 +2096,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
 name = "toml"
 version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2156,6 +2163,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-width"

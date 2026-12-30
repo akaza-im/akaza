@@ -130,6 +130,23 @@ data/SKK-JISYO.akaza: work/corpus-stats/_SUCCESS dict/SKK-JISYO.akaza training-c
 
 # -------------------------------------------------------------------------
 
+# 変換候補の選び直しに使う、文字 n-gram の表。
+# 変換エンジンはまだ使わないので、all にも data/ (配布物) にも入れない。
+# 入力は corpus-stats の full 版に入っている。手元で作ったものは CHAR_NGRAM_ARPA で指定できる。
+CHAR_NGRAM_ARPA ?= work/char-ngram.arpa
+
+char-ngram: work/char_ngram.model
+
+work/char-ngram.arpa: | work/corpus-stats/_SUCCESS
+	@test -f $@ || { echo "corpus-stats $(CORPUS_STATS_VERSION) に char-ngram.arpa がありません"; exit 1; }
+
+work/char_ngram.model: $(CHAR_NGRAM_ARPA)
+	mkdir -p work
+	akaza-data make-char-ngram $(CHAR_NGRAM_ARPA) $@.tmp
+	mv $@.tmp $@
+
+# -------------------------------------------------------------------------
+
 # corpus.4.txt は誤変換をおさめたものなので評価用には使わない
 evaluate: data/bigram.model work/skk/SKK-JISYO.L
 	CORPUS_STATS_VERSION=$(CORPUS_STATS_VERSION) scripts/run-evaluate.sh
@@ -169,4 +186,4 @@ install:
 
 # -------------------------------------------------------------------------
 
-.PHONY: all install evaluate evaluate-ajimee
+.PHONY: all install char-ngram evaluate evaluate-ajimee
