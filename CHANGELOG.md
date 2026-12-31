@@ -1,5 +1,42 @@
 # Changelog
 
+## [v2026.1231.0](https://github.com/akaza-im/akaza/compare/v2026.1229.0...v2026.1231.0) - 2026-12-31
+
+### 新機能・改善
+- 標準のローマ字テーブルで「/」キーを「・」にする by @tokuhirom in https://github.com/akaza-im/akaza/pull/694
+### 不具合の修正
+- 短い入力で 1 語の候補が選ばれすぎる不具合を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/686
+- 数字のあとの「-」を、打ち間違いの補正で消さないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/696
+### 変換精度
+- カタカナの技術用語をシステム辞書に追加する by @tokuhirom in https://github.com/akaza-im/akaza/pull/668
+- コーパスの集計で語と文を取りこぼさないようにし、作成条件を残す by @tokuhirom in https://github.com/akaza-im/akaza/pull/674
+- 分かち書きで選ばれない読みも集計に入るようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/680
+- デフォルトモデルの集計を corpus-stats v2026.1231.0 に更新する by @tokuhirom in https://github.com/akaza-im/akaza/pull/687
+- 変換の第 1 候補を文字 4-gram で選び直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/689
+- 文字 4-gram の表をデフォルトモデルに入れる by @tokuhirom in https://github.com/akaza-im/akaza/pull/690
+### 速度・メモリ
+- 変換の経路探索で、結果に影響しない計算を省く by @tokuhirom in https://github.com/akaza-im/akaza/pull/693
+- 変換のたびに引く unigram を辞書の索引にも入れ、メモリを約 9MB 減らす by @tokuhirom in https://github.com/akaza-im/akaza/pull/695
+### ドキュメント・調査記録
+- モデルの作り方の点検結果を開発メモに残す by @tokuhirom in https://github.com/akaza-im/akaza/pull/673
+- 形態素解析用の辞書を比べた結果を開発メモに残す by @tokuhirom in https://github.com/akaza-im/akaza/pull/681
+- 辞書にないカタカナ語の変換の実測を開発メモに残す by @tokuhirom in https://github.com/akaza-im/akaza/pull/669
+- should.txt の例文の傾向を調べた記録を追加する by @tokuhirom in https://github.com/akaza-im/akaza/pull/678
+- 開発メモに、カタカナ 2 文字の人名がノイズになるかの確認結果を追記 by @tokuhirom in https://github.com/akaza-im/akaza/pull/682
+- 候補の選び直しの方針と実験結果を開発メモに追加する by @tokuhirom in https://github.com/akaza-im/akaza/pull/672
+- ニューラル変換モデルを自作するときの設計メモを追加 by @tokuhirom in https://github.com/akaza-im/akaza/pull/671
+- Anthy コーパスを使わずに設定値を決め直した結果を開発メモに残す by @tokuhirom in https://github.com/akaza-im/akaza/pull/679
+- 開発メモの人名ノイズの節に、短い入力の改善と悪化を追記 by @tokuhirom in https://github.com/akaza-im/akaza/pull/683
+- 文字 n-gram の長さを 4 に決め、作り直した集計での結果を記録する by @tokuhirom in https://github.com/akaza-im/akaza/pull/685
+- 文字 4-gram の選び直しを、エンジン修正後のモデルで測り直した結果を載せる by @tokuhirom in https://github.com/akaza-im/akaza/pull/688
+- 文字 4-gram の選び直しの採用を開発メモとロードマップに反映する by @tokuhirom in https://github.com/akaza-im/akaza/pull/692
+- メモリの用途別の内訳をレポートに書き、unigram の変更に説明を合わせる by @tokuhirom in https://github.com/akaza-im/akaza/pull/697
+### 開発・内部の変更
+- Anthy コーパスの扱いと評価結果のレビューのルールを AGENTS.md に書く by @tokuhirom in https://github.com/akaza-im/akaza/pull/677
+- 文字 n-gram の表を corpus-stats から作り直せるようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/675
+- 文字 n-gram の確率を Rust で計算し、KenLM を外す by @tokuhirom in https://github.com/akaza-im/akaza/pull/691
+- リリースノートを PR のラベルで分類する by @tokuhirom in https://github.com/akaza-im/akaza/pull/698
+
 ## [v2026.1229.0](https://github.com/akaza-im/akaza/compare/v2026.1226.1...v2026.1229.0) - 2026-12-29
 
 - サジェストの候補をクリックで選んだとき、一覧のとおりに確定する by @tokuhirom in https://github.com/akaza-im/akaza/pull/660
