@@ -7,6 +7,7 @@ use std::fs::File;
 use std::path::Path;
 
 use anyhow::Context;
+use log::warn;
 use memmap2::Mmap;
 
 use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY, WordNode};
@@ -67,6 +68,8 @@ impl Rescorer {
             for line in text.lines() {
                 pairs.set(line, 1);
             }
+        } else {
+            warn!("{corpus_pairs:?} がないので、例文で直した変換が選び直しで戻ることがあります");
         }
         Ok(Rescorer {
             table,

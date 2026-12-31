@@ -627,10 +627,11 @@ fn put_first(
     };
     let mut found = paths.remove(index);
     for (segment, step) in found.segments.iter_mut().zip(steps) {
-        if let Some(i) = segment
-            .iter()
-            .position(|c| c.surface == step.node.surface())
-        {
+        let surface = step.node.surface();
+        // 文節の候補には、同じ位置で同じ読みのノードがすべて入っている
+        let found = segment.iter().position(|c| c.surface == surface);
+        debug_assert!(found.is_some(), "候補に {surface} がない");
+        if let Some(i) = found {
             segment[..=i].rotate_right(1);
         }
     }
