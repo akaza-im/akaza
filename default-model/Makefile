@@ -38,7 +38,8 @@ work/corpus-stats/_SUCCESS:
 		--repo akaza-im/akaza-corpus-stats \
 		--pattern 'akaza-corpus-stats-full.tar.gz' \
 		--output work/akaza-corpus-stats.tar.gz
-	tar xzf work/akaza-corpus-stats.tar.gz -C work/
+	# 作った時刻を展開した時刻にする。元の時刻のままだと、版を変えても古い成果物が残ることがある
+	tar xzmf work/akaza-corpus-stats.tar.gz -C work/
 	rm work/akaza-corpus-stats.tar.gz
 	mkdir -p work/corpus-stats && touch work/corpus-stats/_SUCCESS
 
