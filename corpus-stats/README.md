@@ -21,7 +21,6 @@
 
 - `akaza-data` (Rust): `cargo install --git https://github.com/akaza-im/akaza.git akaza-data`
 - `wget`, `unzip`, `zstd`
-- `cmake`, C++ コンパイラ, Boost (文字 n-gram を数える KenLM のビルド用。Ubuntu なら `cmake g++ libboost-all-dev zlib1g-dev libbz2-dev liblzma-dev`)
 - Python 3 (標準ライブラリのみ使用)
 - git submodule の初期化: `git submodule update --init`
 
@@ -79,9 +78,9 @@ make -C ../default-model char-ngram \
 ```
 
 1. `akaza-data char-ngram-text` が、CC-100 の抽出結果の先頭 `CHAR_NGRAM_DOCUMENTS` 文書を NFKC で正規化し、1 文字ずつに分ける。評価データ (anthy-corpus、AJIMEE-Bench) と学習コーパス (training-corpus) の文と 12 文字以上重なる行は除く
-2. [KenLM](https://github.com/kpu/kenlm) の `lmplz` が数えて確率を計算する。`CHAR_NGRAM_PRUNE` の回数以下の n-gram は捨てる
+2. `akaza-data estimate-char-ngram` が数えて確率を計算する。`CHAR_NGRAM_PRUNE` の回数以下の n-gram は捨てる
 
-`lmplz` の処理には、100 万文書ほどのとき 4 コアのマシンで約 10 分、メモリは 4〜7GB ほどかかります。同じ入力からは同じファイルができます (使うメモリの量 `CHAR_NGRAM_MEMORY` は結果に影響しません)。
+2 の処理には、100 万文書ほどのとき 4 コアのマシンで約 8 分、メモリは約 7GB かかります。コアが多いと、使うメモリも増えます (1 コアあたり 1GB 弱)。足りないときは `RAYON_NUM_THREADS` で減らせます。結果は変わりません。計算の方法は [ADR 0025](../docs/adr/0025-estimate-char-ngram-in-rust.md) を参照してください。
 
 ## 作成条件の記録
 
@@ -123,7 +122,6 @@ Wikipedia 由来のデータを含むため、生成物の再配布には CC BY-
 
 - **Vibrato** (MeCab 互換トーカナイザー): 辞書データは Apache-2.0 / BSD ライセンス (IPADIC)
 - **akaza-data**: MIT License
-- **KenLM**: 主に LGPL-2.1 以降。文字 n-gram を数えるときに実行するだけで、成果物には含まれません
 
 ## リリース
 
