@@ -4,7 +4,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use log::{error, info};
 
 use crate::config::{DictConfig, DictEncoding, DictType, DictUsage, EngineConfig};
@@ -17,6 +17,7 @@ use crate::graph::graph_builder::GraphBuilder;
 use crate::graph::graph_resolver::{GraphResolver, KBestPath};
 use crate::graph::lattice_graph::LatticeGraph;
 use crate::graph::reranking::ReRankingWeights;
+use crate::graph::rescoring::Rescorer;
 use crate::graph::segmenter::Segmenter;
 use crate::kana_kanji::base::KanaKanjiDict;
 use crate::left_context::LeftContext;
@@ -35,6 +36,8 @@ pub struct BigramWordViterbiEngine<U: SystemUnigramLM, B: SystemBigramLM, KD: Ka
     pub user_data: Arc<Mutex<UserData>>,
     reranking_weights: ReRankingWeights,
     skip_bigram_lm: Option<Rc<MarisaSystemSkipBigramLM>>,
+    /// 文字 n-gram での選び直し。モデルに表がなければ `None`
+    rescorer: Option<Rescorer>,
     /// convert() で評価する k-best パス数（config 由来）
     convert_k: usize,
 }
@@ -129,18 +132,41 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> HenkanEngine
         k: usize,
         context: &LeftContext,
     ) -> Result<Vec<KBestPath>> {
+        self.convert_with(yomi, force_ranges, k, context, self.rescorer.as_ref())
+    }
+
+    fn lowest_cost(&self, yomi: &str, context: &LeftContext) -> Result<f32> {
+        let paths = self.convert_with(yomi, None, 1, context, None)?;
+        let path = paths.first().context("変換結果がありません")?;
+        Ok(path.rerank_cost)
+    }
+}
+
+impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> BigramWordViterbiEngine<U, B, KD> {
+    fn convert_with(
+        &self,
+        yomi: &str,
+        force_ranges: Option<&[Range<usize>]>,
+        k: usize,
+        context: &LeftContext,
+        rescorer: Option<&Rescorer>,
+    ) -> Result<Vec<KBestPath>> {
         let segmentation_result = self.segmenter.build(yomi, force_ranges);
         let lattice =
             self.graph_builder
                 .construct_with_context(yomi, &segmentation_result, context);
+        if let Some(rescorer) = rescorer {
+            let rescoring = Some((&self.reranking_weights, rescorer));
+            return self
+                .graph_resolver
+                .resolve_k_best_and_rescore(&lattice, k, rescoring);
+        }
         let mut paths = self.graph_resolver.resolve_k_best(&lattice, k)?;
         // skip-bigram コストは Viterbi DP 内で計算済み（GraphResolver 経由）
         self.reranking_weights.rerank(&mut paths);
         Ok(paths)
     }
-}
 
-impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> BigramWordViterbiEngine<U, B, KD> {
     pub fn resolve(&self, lattice: &LatticeGraph<U, B>) -> Result<Vec<Vec<Candidate>>> {
         self.graph_resolver.resolve(lattice)
     }
@@ -258,6 +284,7 @@ impl BigramWordViterbiEngineBuilder {
             user_data,
             reranking_weights,
             skip_bigram_lm,
+            rescorer: self.load_rescorer(),
             convert_k: self.config.convert_k,
         })
     }
@@ -271,6 +298,27 @@ impl BigramWordViterbiEngineBuilder {
             return Ok(None);
         }
         SystemDicts::start_cache_build(&self.dict_sources()?)
+    }
+
+    /// 文字 n-gram の表がない古いモデルでは、選び直しをせずに変換する
+    fn load_rescorer(&self) -> Option<Rescorer> {
+        let t = std::time::Instant::now();
+        let dir = Path::new(&self.config.model);
+        let table = dir.join("char_ngram.model");
+        if !table.exists() {
+            info!("Character n-gram model not found (optional): {table:?}");
+            return None;
+        }
+        match Rescorer::load(&table, &dir.join("corpus_pairs.model")) {
+            Ok(rescorer) => {
+                info!("[startup] char_ngram.model loaded in {:?}", t.elapsed());
+                Some(rescorer)
+            }
+            Err(err) => {
+                error!("Cannot load character n-gram model. Continue without it: {err:?}");
+                None
+            }
+        }
     }
 
     fn dict_sources(&self) -> Result<DictSources> {
@@ -308,6 +356,8 @@ mod tests {
     use crate::kana_kanji::hashmap_vec::HashmapVecKanaKanjiDict;
     use crate::kana_trie::cedarwood_kana_trie::CedarwoodKanaTrie;
     use crate::lm::base::SystemUnigramLM;
+    use crate::lm::char_ngram::arpa::Arpa;
+    use crate::lm::char_ngram::table::{Options, build};
     use crate::lm::system_bigram::MarisaSystemBigramLMBuilder;
     use crate::lm::system_unigram_lm::MarisaSystemUnigramLMBuilder;
     use std::collections::HashMap;
@@ -375,6 +425,7 @@ mod tests {
             user_data: Arc::new(Mutex::new(UserData::default())),
             reranking_weights: ReRankingWeights::default(),
             skip_bigram_lm: None,
+            rescorer: None,
             convert_k: 10,
         };
 
@@ -448,6 +499,7 @@ mod tests {
                 ..Default::default()
             },
             skip_bigram_lm: None,
+            rescorer: None,
             convert_k: 5,
         })
     }
@@ -508,6 +560,85 @@ mod tests {
         Ok(())
     }
 
+    /// 「記」が「汽」よりずっと出やすい文字 bigram での選び直しを付ける
+    fn rescorer(corpus_pairs: &str) -> Result<Rescorer> {
+        const OPTIONS: Options = Options {
+            prob_bits: 8,
+            backoff_bits: 8,
+        };
+        let arpa = "\\data\\\nngram 1=10\nngram 2=2\n\n\\1-grams:\n\
+            -9\t<unk>\t0\n-9\t<s>\t0\n-1\t</s>\t0\n-1\t記\t0\n-9\t汽\t0\n-1\t者\t0\n\
+            -1\t車\t0\n-1\tの\t0\n-1\t七\t0\n-5\t0\t0\n\n\
+            \\2-grams:\n-0.5\t記 者\n-0.5\t汽 車\n\n\\end\\\n";
+        let dir = tempfile::tempdir()?;
+        let table = dir.path().join("char_ngram.model");
+        let pairs = dir.path().join("corpus_pairs.model");
+        std::fs::write(&table, build(&Arpa::read(arpa.as_bytes())?, &OPTIONS)?)?;
+        std::fs::write(&pairs, corpus_pairs)?;
+        Rescorer::load(&table, &pairs)
+    }
+
+    /// 文字 n-gram で選び直しても、学習した変換と例文の変換は保つ
+    #[test]
+    fn test_rescore() -> Result<()> {
+        let mut engine = engine_for_context()?;
+        let after_no = context(&[("の", "の")]);
+        assert_eq!(first_surface(&engine, &after_no)?, "汽車");
+        let cost = engine.lowest_cost("きしゃ", &after_no)?;
+
+        engine.rescorer = Some(rescorer("")?);
+        assert_eq!(first_surface(&engine, &after_no)?, "記者");
+        // ほかの候補は残り、自然さを比べるコストは変わらない
+        let paths = engine.convert_k_best_with_context("きしゃ", None, 5, &after_no)?;
+        let surfaces: Vec<_> = paths[0].segments[0].iter().map(|c| &c.surface).collect();
+        assert!(surfaces.iter().any(|it| *it == "汽車"));
+        assert_eq!(surfaces.iter().filter(|it| **it == "記者").count(), 1);
+        assert_eq!(engine.lowest_cost("きしゃ", &after_no)?, cost);
+        // 文節の区切りを指定しても選び直す
+        let forced = engine.convert_k_best_with_context(
+            "きしゃ",
+            Some(std::slice::from_ref(&(0..9))),
+            5,
+            &after_no,
+        )?;
+        assert_eq!(forced[0].segments[0][0].surface, "記者");
+
+        // 確定した変換は変えない。忘れると、また選び直す
+        let train = Candidate::new("きしゃ", "汽車", 0.0);
+        engine.learn_with_context(std::slice::from_ref(&train), &after_no);
+        assert_eq!(first_surface(&engine, &after_no)?, "汽車");
+        assert!(engine.forget(&train));
+        assert_eq!(first_surface(&engine, &after_no)?, "記者");
+
+        // 例文にある並びを数える。文頭と文末も数える
+        let pairs = "の/の\t汽車/きしゃ\n汽車/きしゃ\t__EOS__/__EOS__\n";
+        let no = WordNode::new(0, "の", "の", None, false);
+        let train = WordNode::new(3, "汽車", "きしゃ", None, false);
+        assert_eq!(
+            rescorer(pairs)?.count_corpus_pairs([&no, &train].into_iter()),
+            2
+        );
+        Ok(())
+    }
+
+    /// 打った数字が消える候補には変えない
+    #[test]
+    fn test_rescore_keeps_typed_digits() -> Result<()> {
+        let mut engine = engine_for_context()?;
+        let surface = |engine: &dyn HenkanEngine| -> Result<String> {
+            let paths = engine.convert_k_best("007", None, 5)?;
+            Ok(paths[0]
+                .segments
+                .iter()
+                .map(|it| it[0].surface.as_str())
+                .collect())
+        };
+        assert_eq!(surface(&engine)?, "007");
+        engine.rescorer = Some(rescorer("")?);
+        assert_eq!(surface(&engine)?, "007");
+        Ok(())
+    }
+
     /// resolve メソッドは Viterbi の結果のみを返すことを確認
     #[test]
     fn test_resolve_returns_viterbi_result() -> anyhow::Result<()> {
@@ -564,6 +695,7 @@ mod tests {
             user_data: Arc::new(Mutex::new(UserData::default())),
             reranking_weights: ReRankingWeights::default(),
             skip_bigram_lm: None,
+            rescorer: None,
             convert_k: 10,
         };
 

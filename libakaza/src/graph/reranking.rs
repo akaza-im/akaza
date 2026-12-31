@@ -40,19 +40,22 @@ impl ReRankingWeights {
     /// パスの rerank_cost を再計算し、スコア昇順にソートする。
     pub fn rerank(&self, paths: &mut [KBestPath]) {
         for path in paths.iter_mut() {
-            let unk_weight = if path.token_count == 1 && path.unknown_bigram_count == 2 {
-                self.unknown_bigram_weight * self.single_token_unk_discount
-            } else {
-                self.unknown_bigram_weight
-            };
-
-            path.rerank_cost = path.unigram_cost
-                + self.bigram_weight * path.bigram_cost
-                + unk_weight * path.unknown_bigram_cost
-                + self.length_weight * path.token_count as f32
-                + self.skip_bigram_weight * path.skip_bigram_cost;
+            path.rerank_cost = self.cost(path);
         }
         paths.sort_by(|a, b| a.rerank_cost.total_cmp(&b.rerank_cost));
+    }
+
+    pub(crate) fn cost(&self, path: &KBestPath) -> f32 {
+        let unk_weight = if path.token_count == 1 && path.unknown_bigram_count == 2 {
+            self.unknown_bigram_weight * self.single_token_unk_discount
+        } else {
+            self.unknown_bigram_weight
+        };
+        path.unigram_cost
+            + self.bigram_weight * path.bigram_cost
+            + unk_weight * path.unknown_bigram_cost
+            + self.length_weight * path.token_count as f32
+            + self.skip_bigram_weight * path.skip_bigram_cost
     }
 
     /// bigram のコストの計算式を変える前 (docs/adr/0016) のデフォルト値なら、今のデフォルト値を返す。

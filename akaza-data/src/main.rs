@@ -21,6 +21,7 @@ use crate::subcmd::dump_unigram_dict::dump_unigram_dict;
 use crate::subcmd::evaluate::evaluate;
 use crate::subcmd::evaluate_ajimee::{EvaluateAjimeeOptions, evaluate_ajimee};
 use crate::subcmd::learn_corpus::learn_corpus;
+use crate::subcmd::make_corpus_pairs::make_corpus_pairs;
 use crate::subcmd::make_dict::make_system_dict;
 use crate::subcmd::make_stats_system_bigram_lm::make_stats_system_bigram_lm;
 use crate::subcmd::make_stats_system_skip_bigram_lm::make_stats_system_skip_bigram_lm;
@@ -31,7 +32,7 @@ use crate::subcmd::tokenize_line::tokenize_line;
 use crate::subcmd::vocab::vocab;
 use crate::subcmd::wfreq::wfreq;
 
-mod char_ngram;
+mod char_ngram_text;
 mod corpus_reader;
 mod subcmd;
 mod tokenizer;
@@ -100,6 +101,18 @@ enum Commands {
     MakeCharNgram(MakeCharNgramArgs),
     #[clap(arg_required_else_help = true)]
     CharNgramScore(CharNgramScoreArgs),
+    #[clap(arg_required_else_help = true)]
+    MakeCorpusPairs(MakeCorpusPairsArgs),
+}
+
+/// 学習コーパスで隣り合う 2 語の一覧を作る。変換候補の選び直しで使う
+#[derive(Debug, clap::Args)]
+struct MakeCorpusPairsArgs {
+    /// 学習コーパス。複数指定できる
+    #[arg(long, required = true)]
+    corpus: Vec<String>,
+    /// 出力ファイル
+    dst: String,
 }
 
 /// 抽出済みのコーパスを、文字 n-gram を数えるための形 (1 文字ずつ空白で区切る) に直す
@@ -599,5 +612,6 @@ fn main() -> anyhow::Result<()> {
             make_char_ngram(&opt.src, &opt.dst, opt.prob_bits, opt.backoff_bits)
         }
         Commands::CharNgramScore(opt) => char_ngram_score(&opt.model),
+        Commands::MakeCorpusPairs(opt) => make_corpus_pairs(&opt.corpus, &opt.dst),
     }
 }
