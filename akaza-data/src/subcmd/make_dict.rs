@@ -40,6 +40,8 @@ mod system_dict {
 
     use super::*;
 
+    const MIDDLE_DOT: &str = "・";
+
     pub fn make_system_dict(
         txt_file: &str,
         vocab_file_path: Option<&str>,
@@ -97,12 +99,15 @@ mod system_dict {
                     .to_string(),
             );
         }
-        // 読みが通常のひらがな (ぁ-ゔ) で始まらないエントリはかな漢字変換辞書として無意味なので除外
+        // 読みが通常のひらがな (ぁ-ゔ) で始まらないエントリはかな漢字変換辞書として無意味なので除外する。
+        // 「・」は「/」キーで読みに入り、辞書にないと未知語として扱われるので残す。
         let dicts = dicts
             .into_iter()
             .map(|dict| {
                 dict.into_iter()
-                    .filter(|(yomi, _)| yomi.starts_with(|c: char| is_hiragana(c)))
+                    .filter(|(yomi, _)| {
+                        yomi.starts_with(|c: char| is_hiragana(c)) || yomi == MIDDLE_DOT
+                    })
                     .collect()
             })
             .collect();
@@ -115,9 +120,10 @@ mod system_dict {
     /// 出来上がった辞書が問題ない品質かを確認する
     fn post_validate(path: &str) -> Result<()> {
         let dict = read_skkdict(Path::new(path), UTF_8)?;
-        let key = "あぐりげーしょん";
-        if !dict.contains_key(key) {
-            bail!("Missing key in dict: {}", key);
+        for key in ["あぐりげーしょん", MIDDLE_DOT] {
+            if !dict.contains_key(key) {
+                bail!("Missing key in dict: {}", key);
+            }
         }
         Ok(())
     }

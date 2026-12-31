@@ -1,5 +1,5 @@
 use akaza_session::key;
-use libakaza::config::SpaceStyle;
+use libakaza::config::{SpaceStyle, SymbolStyle};
 
 use super::test_harness::Harness;
 
@@ -308,6 +308,35 @@ fn test_pending_n() {
 
     t.type_text("hogenn");
     assert_eq!(t.screen.preedit, "ほげん");
+}
+
+/// 「/」キーは「・」になる。テンキーの「/」は、アプリケーションが半角のまま入力する
+#[test]
+fn test_slash() {
+    let mut t = Harness::new();
+    t.type_text("a/i");
+    assert_eq!(t.screen.preedit, "あ・い");
+    // F10 で、打ったとおりの半角にできる
+    t.press("F10");
+    assert_eq!(t.screen.preedit, "a/i");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "a/i");
+
+    const KP_DIVIDE: u32 = 0xffaf;
+    assert!(!t.session.process_key_event(&mut t.screen, KP_DIVIDE, 0, 0));
+    assert_eq!(t.screen.preedit, "");
+}
+
+#[test]
+fn test_slash_follows_symbol_style() {
+    for style in [
+        SymbolStyle::Western,
+        SymbolStyle::JapaneseBracketWesternSlash,
+    ] {
+        let mut t = Harness::with_config(|config| config.symbol_style = style);
+        t.type_text("/");
+        assert_eq!(t.screen.preedit, "/");
+    }
 }
 
 #[test]
