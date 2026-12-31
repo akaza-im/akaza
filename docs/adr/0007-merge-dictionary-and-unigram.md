@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-22
-- Related: [0005](0005-row-oriented-ngram-table.md), [0006](0006-build-dict-cache-in-child-process.md)
+- Related: [0005](0005-row-oriented-ngram-table.md), [0006](0006-build-dict-cache-in-child-process.md), [0027](0027-common-words-in-lexicon.md) (`unigram.model` を引く場面を減らした)
 
 ## Context
 
