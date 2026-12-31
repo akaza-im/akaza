@@ -477,10 +477,17 @@ impl GraphResolver {
                     // 大半はここで落ちる。skip-bigram のコストが一番安くても上位に入らない経路は、
                     // これより詳しく調べない
                     let is_too_expensive = |entries: &[KBestEntry], cost: f32| {
-                        let min_cost = if compute_skip { cost + min_skip_cost } else { cost };
+                        let min_cost = if compute_skip {
+                            cost + min_skip_cost
+                        } else {
+                            cost
+                        };
                         entries.len() >= k && entries.last().is_some_and(|it| min_cost >= it.cost)
                     };
-                    if is_too_expensive(&entries, prev.best_costs[prev_index] + edge_cost + node_cost) {
+                    if is_too_expensive(
+                        &entries,
+                        prev.best_costs[prev_index] + edge_cost + node_cost,
+                    ) {
                         continue;
                     }
                     let (known_add, unknown_add, unknown_count_add) = if is_known_bigram {
@@ -1607,6 +1614,111 @@ mod tests {
             .collect();
         assert_eq!(single_surfaces, kbest_surfaces);
 
+        Ok(())
+    }
+
+    /// 上位に入らない経路を途中でやめたり、言語モデルにない語の経路を使い回したりしても、
+    /// 何も省かないときと同じ結果になる
+    #[test]
+    fn test_shortcuts_do_not_change_paths() -> anyhow::Result<()> {
+        use crate::lm::system_skip_bigram::{
+            MarisaSystemSkipBigramLM, MarisaSystemSkipBigramLMBuilder,
+        };
+
+        /// コストの下限がわからない言語モデル。途中でやめる処理が働かない
+        struct WithoutMinCost(MarisaSystemSkipBigramLM);
+        impl SystemSkipBigramLM for WithoutMinCost {
+            fn get_skip_cost(&self, word_id1: i32, word_id2: i32) -> Option<f32> {
+                self.0.get_skip_cost(word_id1, word_id2)
+            }
+            fn get_default_skip_cost(&self) -> f32 {
+                self.0.get_default_skip_cost()
+            }
+        }
+
+        const YOMI: &str = "あいうえおか";
+        // 読みごとに 6 語。3 語は言語モデルになく、コストは再現できる適当な値にする
+        let chars: Vec<char> = YOMI.chars().collect();
+        let mut seed = 1u32;
+        let mut random = |max: f32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            max * ((seed >> 16) & 0x7fff) as f32 / 32768.0
+        };
+        let mut dict = HashMap::new();
+        let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
+        unigram_builder.set_total_words(100_000);
+        unigram_builder.set_unique_words(100);
+        for start in 0..chars.len() {
+            for end in start + 1..=chars.len().min(start + 3) {
+                let yomi: String = chars[start..end].iter().collect();
+                let words: Vec<String> = (0..6).map(|i| format!("{yomi}語{i}")).collect();
+                for word in &words[..3] {
+                    unigram_builder.add(&format!("{word}/{yomi}"), 1.0 + random(5.0));
+                }
+                dict.insert(yomi, words);
+            }
+        }
+        let unigram_lm = unigram_builder.build()?;
+        let mut ids: Vec<i32> = unigram_lm.as_hash_map().values().map(|it| it.0).collect();
+        ids.sort_unstable();
+        let mut bigram_builder = MarisaSystemBigramLMBuilder::default();
+        let mut skip_builder = MarisaSystemSkipBigramLMBuilder::default();
+        bigram_builder.set_default_edge_cost(3.0);
+        skip_builder.set_default_skip_cost(9.0);
+        for &id1 in &ids {
+            for &id2 in &ids {
+                if random(1.0) < 0.3 {
+                    bigram_builder.add(id1, id2, 2.0 + random(8.0));
+                }
+                if random(1.0) < 0.3 {
+                    // 学習コーパスの補正で、負になることもある
+                    skip_builder.add(id1, id2, random(9.0) - 1.0);
+                }
+            }
+        }
+
+        let mut user_data = UserData::default();
+        // 言語モデルにない語も学習する
+        user_data.record_entries(&[
+            Candidate::new("あい", "あい語4", 0.0),
+            Candidate::new("う", "う語5", 0.0),
+            Candidate::new("えお", "えお語1", 0.0),
+        ]);
+        let kana_trie = CedarwoodKanaTrie::build(dict.keys().cloned().collect());
+        let segments = Segmenter::new(vec![Arc::new(Mutex::new(kana_trie))]).build(YOMI, None);
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(dict),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(user_data)),
+            Rc::new(unigram_lm),
+            Rc::new(bigram_builder.build()?),
+        );
+        let lattice = graph_builder.construct(YOMI, &segments);
+
+        for weight in [0.0, 0.2, 1.0] {
+            let resolver = GraphResolver::new(Some(Rc::new(skip_builder.build()?)), weight);
+            let plain =
+                GraphResolver::new(Some(Rc::new(WithoutMinCost(skip_builder.build()?))), weight);
+            for k in [1, 5, 10] {
+                let paths = resolver.resolve_k_best(&lattice, k)?;
+                let expected = plain.resolve_k_best(&lattice, k)?;
+                assert_eq!(format!("{paths:?}"), format!("{expected:?}"));
+                for path in &paths {
+                    let sum = path.unigram_cost
+                        + path.bigram_cost
+                        + path.unknown_bigram_cost
+                        + weight * path.skip_bigram_cost;
+                    assert!((path.cost - sum).abs() < 0.001, "{} != {sum}", path.cost);
+                }
+            }
+            if weight == 0.0 {
+                // 1 語飛ばしのコストを使わなければ、k によらず一番安い経路が見つかる。
+                // k がとても大きければ、どの経路も捨てない
+                let best = &resolver.resolve_k_best(&lattice, 1)?[0];
+                let all = resolver.resolve_k_best(&lattice, 100_000)?;
+                assert_eq!(best.cost, all[0].cost);
+            }
+        }
         Ok(())
     }
 
