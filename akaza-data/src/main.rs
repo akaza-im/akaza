@@ -12,7 +12,7 @@ use libakaza::graph::reranking::ReRankingWeights;
 
 use crate::subcmd::bench::{BenchOptions, bench};
 use crate::subcmd::char_ngram::{
-    CharNgramTextOptions, char_ngram_score, char_ngram_text, make_char_ngram,
+    CharNgramTextOptions, char_ngram_score, char_ngram_text, estimate_char_ngram, make_char_ngram,
 };
 use crate::subcmd::check::{CheckOptions, check};
 use crate::subcmd::convert_skip_bigram_model::convert_skip_bigram_model;
@@ -32,6 +32,7 @@ use crate::subcmd::tokenize_line::tokenize_line;
 use crate::subcmd::vocab::vocab;
 use crate::subcmd::wfreq::wfreq;
 
+mod char_ngram_estimate;
 mod char_ngram_text;
 mod corpus_reader;
 mod subcmd;
@@ -100,9 +101,23 @@ enum Commands {
     #[clap(arg_required_else_help = true)]
     MakeCharNgram(MakeCharNgramArgs),
     #[clap(arg_required_else_help = true)]
+    EstimateCharNgram(EstimateCharNgramArgs),
+    #[clap(arg_required_else_help = true)]
     CharNgramScore(CharNgramScoreArgs),
     #[clap(arg_required_else_help = true)]
     MakeCorpusPairs(MakeCorpusPairsArgs),
+}
+
+/// 文字 n-gram を数えて確率を計算し、ARPA 形式で書く
+#[derive(Debug, clap::Args)]
+struct EstimateCharNgramArgs {
+    /// 長さごとに、この回数以下の n-gram を捨てる。長さの最大は、並べた数になる (4 まで)
+    #[arg(long, value_delimiter = ' ', default_value = "0 4 16 32")]
+    prune: Vec<u32>,
+    /// 入力: char-ngram-text で作った文章
+    src: String,
+    /// 出力: ARPA ファイル
+    dst: String,
 }
 
 /// 学習コーパスで隣り合う 2 語の一覧を作る。変換候補の選び直しで使う
@@ -608,6 +623,7 @@ fn main() -> anyhow::Result<()> {
             exclude_training: &opt.exclude_training,
             exclude_ajimee: opt.exclude_ajimee.as_deref(),
         }),
+        Commands::EstimateCharNgram(opt) => estimate_char_ngram(&opt.src, &opt.dst, &opt.prune),
         Commands::MakeCharNgram(opt) => {
             make_char_ngram(&opt.src, &opt.dst, opt.prob_bits, opt.backoff_bits)
         }

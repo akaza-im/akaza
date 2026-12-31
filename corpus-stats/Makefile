@@ -13,15 +13,9 @@ work/.param-%: FORCE
 FORCE:
 
 # 文字 n-gram (変換候補の選び直し用)。CC-100 の抽出結果だけから作る。
-# 先頭から使う文書の数 (0 なら全部)、長さ、長さごとの「この回数以下なら捨てる」
+# 先頭から使う文書の数 (0 なら全部)、長さごとの「この回数以下なら捨てる」。長さの最大は並べた数で、4 まで
 CHAR_NGRAM_DOCUMENTS ?= 1000000
-CHAR_NGRAM_ORDER ?= 4
 CHAR_NGRAM_PRUNE ?= 0 4 16 32
-# 集計に使うメモリの量。結果には影響しない
-CHAR_NGRAM_MEMORY ?= 50%
-# 版を変えるときは、SHA256 も一緒に変える
-KENLM_COMMIT = 38cf695980384b4981b6db552cbd616d79a75855
-KENLM_SHA256 = 07c26a92ca9fb3c00b900247fa0fa2ffacff7f758d2d71797a1bc113165d7a57
 
 # ローカルビルドの akaza-data を優先的に使う
 export PATH := $(CURDIR)/../target/release:$(PATH)
@@ -58,8 +52,7 @@ dist-full: all-full $(CIRRUS_DUMP).sha256 work/cc100/ja.txt.xz.sha256
 	cp NOTICE dist-full/
 	scripts/build-info.sh CIRRUS_DATE=$(CIRRUS_DATE) CIRRUS_SHA256=$$(cat $(CIRRUS_DUMP).sha256) \
 		CC100_SHA256=$$(cat work/cc100/ja.txt.xz.sha256) CC100_LIMIT=$(CC100_LIMIT) CC100_WEIGHT=$(CC100_WEIGHT) \
-		CHAR_NGRAM_DOCUMENTS=$(CHAR_NGRAM_DOCUMENTS) CHAR_NGRAM_ORDER=$(CHAR_NGRAM_ORDER) \
-		CHAR_NGRAM_PRUNE='$(CHAR_NGRAM_PRUNE)' CHAR_NGRAM_KENLM_COMMIT=$(KENLM_COMMIT) \
+		CHAR_NGRAM_DOCUMENTS=$(CHAR_NGRAM_DOCUMENTS) CHAR_NGRAM_PRUNE='$(CHAR_NGRAM_PRUNE)' \
 		VIBRATO_IPADIC_SHA256=$(VIBRATO_IPADIC_SHA256) > dist-full/BUILD_INFO
 
 # =========================================================================
@@ -243,15 +236,6 @@ work/stats-vibrato-skip-bigram-full.wordcnt.trie: work/stats-vibrato-unigram-ful
 
 char-ngram: work/char-ngram.arpa
 
-work/kenlm/lmplz:
-	mkdir -p work/kenlm/src work/kenlm/build
-	wget -O work/kenlm/kenlm.tar.gz https://codeload.github.com/kpu/kenlm/tar.gz/$(KENLM_COMMIT)
-	echo "$(KENLM_SHA256)  work/kenlm/kenlm.tar.gz" | sha256sum -c -
-	tar -xzf work/kenlm/kenlm.tar.gz -C work/kenlm/src --strip-components=1
-	cmake -S work/kenlm/src -B work/kenlm/build -DCMAKE_BUILD_TYPE=Release
-	cmake --build work/kenlm/build --target lmplz --parallel
-	cp work/kenlm/build/bin/lmplz $@
-
 # 評価データ。学習データに同じ文が入ると精度を高く見誤るので、重なる行を除く
 CHAR_NGRAM_AJIMEE = ../default-model/work/ajimee-bench/evaluation_items.json
 CHAR_NGRAM_ANTHY = $(wildcard ../default-model/anthy-corpus/corpus.*.txt)
@@ -269,10 +253,8 @@ work/char-ngram.txt: work/cc100/extracted/_SUCCESS work/.param-CHAR_NGRAM_DOCUME
 		work/cc100/extracted $@.tmp
 	mv $@.tmp $@
 
-work/char-ngram.arpa: work/char-ngram.txt work/kenlm/lmplz work/.param-CHAR_NGRAM_ORDER work/.param-CHAR_NGRAM_PRUNE
-	mkdir -p work/char-ngram-tmp
-	work/kenlm/lmplz -o $(CHAR_NGRAM_ORDER) --prune $(CHAR_NGRAM_PRUNE) \
-		-S $(CHAR_NGRAM_MEMORY) -T work/char-ngram-tmp/ < work/char-ngram.txt > $@.tmp
+work/char-ngram.arpa: work/char-ngram.txt work/.param-CHAR_NGRAM_PRUNE
+	akaza-data estimate-char-ngram --prune="$(CHAR_NGRAM_PRUNE)" work/char-ngram.txt $@.tmp
 	mv $@.tmp $@
 
 # =========================================================================

@@ -10,6 +10,7 @@ use libakaza::lm::char_ngram::arpa::Arpa;
 use libakaza::lm::char_ngram::normalize;
 use libakaza::lm::char_ngram::table::{CharNgram, Options, build};
 
+use crate::char_ngram_estimate::estimate;
 use crate::char_ngram_text::{Excluded, write_corpus_text};
 use crate::utils::get_file_list;
 
@@ -99,6 +100,12 @@ pub fn make_char_ngram(
         data.len()
     );
     Ok(())
+}
+
+pub fn estimate_char_ngram(src: &str, dst: &str, prune: &[u32]) -> anyhow::Result<()> {
+    let file = File::open(src).with_context(|| src.to_string())?;
+    let out = BufWriter::new(File::create(dst).with_context(|| dst.to_string())?);
+    estimate(BufReader::new(file), out, prune)
 }
 
 pub fn char_ngram_score(model: &str) -> anyhow::Result<()> {
