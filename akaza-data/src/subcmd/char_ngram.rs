@@ -6,11 +6,11 @@ use anyhow::{Context, ensure};
 use serde::Deserialize;
 
 use libakaza::corpus::read_corpus_file;
+use libakaza::lm::char_ngram::arpa::Arpa;
+use libakaza::lm::char_ngram::normalize;
+use libakaza::lm::char_ngram::table::{CharNgram, Options, build};
 
-use crate::char_ngram::arpa::Arpa;
-use crate::char_ngram::corpus_text::{Excluded, write_corpus_text};
-use crate::char_ngram::normalize;
-use crate::char_ngram::table::{CharNgram, Options, build};
+use crate::char_ngram_text::{Excluded, write_corpus_text};
 use crate::utils::get_file_list;
 
 pub struct CharNgramTextOptions<'a> {

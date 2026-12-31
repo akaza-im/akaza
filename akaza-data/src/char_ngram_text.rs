@@ -9,7 +9,7 @@ use anyhow::Context;
 use rayon::prelude::*;
 use rustc_hash::{FxHashSet, FxHasher};
 
-use super::normalize;
+use libakaza::lm::char_ngram::normalize;
 
 /// 1 行に並べる文字数の上限。長すぎる行は分ける
 const MAX_LINE_CHARS: usize = 2000;
