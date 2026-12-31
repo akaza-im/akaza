@@ -121,13 +121,10 @@ fn select(
     for (romaji, edit) in candidates {
         let Threshold { min_gain, penalty } = threshold(edit);
         let yomi = romkan.to_hiragana(&romaji);
-        let Ok(paths) = engine.convert_k_best_with_context(&yomi, None, 1, context) else {
+        let Ok(new_cost) = engine.lowest_cost(&yomi, context) else {
             continue;
         };
-        let Some(path) = paths.into_iter().next() else {
-            continue;
-        };
-        let new_cost = path.rerank_cost + penalty;
+        let new_cost = new_cost + penalty;
         if new_cost + min_gain < cost && best.as_ref().is_none_or(|(it, _)| new_cost < *it) {
             best = Some((new_cost, romaji));
         }

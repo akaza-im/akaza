@@ -34,3 +34,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0020](0020-correct-romaji-typos.md) | 変換結果の確からしさを見て、ローマ字の打ち間違いを直す | Accepted |
 | [0022](0022-char-ngram-table.md) | 文字 n-gram の表を独自の形式で作る | Accepted |
 | [0023](0023-split-readings-in-tokenizer.md) | 分かち書きで、複数の読みを割合に従って振り分ける | Proposed |
+| [0024](0024-rescore-with-char-ngram.md) | 変換の第 1 候補を文字 4-gram で選び直す | Accepted |

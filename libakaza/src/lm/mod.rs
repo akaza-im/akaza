@@ -1,4 +1,5 @@
 pub mod base;
+pub mod char_ngram;
 pub mod model_metadata;
 pub mod ngram_table;
 pub mod on_memory;
