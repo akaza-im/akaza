@@ -3,6 +3,8 @@ use std::collections::BinaryHeap;
 use std::ops::Range;
 use std::rc::Rc;
 
+mod nbest;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use anyhow::{Context, bail};
@@ -12,6 +14,8 @@ use log::{debug, error, trace};
 
 use crate::graph::candidate::Candidate;
 use crate::graph::lattice_graph::{LatticeGraph, NodeCost};
+use crate::graph::reranking::ReRankingWeights;
+use crate::graph::rescoring::Rescorer;
 use crate::graph::word_node::WordNode;
 use crate::lm::base::{SystemBigramLM, SystemSkipBigramLM, SystemUnigramLM};
 use crate::user_side_data::user_data::{PairWords, UserData};
@@ -101,6 +105,11 @@ struct Position<'a> {
     entries: Vec<KBestEntry>,
     /// ノードごとの、`entries` の中での範囲。BOS にはエントリがないので空
     entry_ranges: Vec<Range<u32>>,
+    /// 前のノードからのコスト (bigram) と、それが言語モデルか学習データにあるか。
+    /// ノードごとに、前に来るノードの順に並べてつなげたもの。選び直しをするときだけ記録する
+    edges: Vec<(f32, bool)>,
+    /// ノードごとの、`edges` の中での始まり
+    edge_starts: Vec<u32>,
 }
 
 /// ノードごとに 1 回だけ計算しておく値
@@ -196,19 +205,32 @@ impl GraphResolver {
         (grandparent, grandparent_info): (&WordNode, &NodeInfo),
         (node, node_info): (&WordNode, &NodeInfo),
         user_data: &UserData,
+        bos_word_id: Option<i32>,
     ) -> f32 {
         let user_cost =
             user_data.skip_bigram_cost(grandparent_info.user_words, node_info.user_words);
-        let system_cost = self.system_skip_bigram_cost(grandparent, node);
+        let system_cost = self.system_skip_bigram_cost(grandparent, node, bos_word_id);
         match (user_cost, system_cost) {
             (Some(user_cost), Some(system_cost)) => user_cost.min(system_cost),
             (cost, None) | (None, cost) => cost.unwrap_or(0.0),
         }
     }
 
-    fn system_skip_bigram_cost(&self, grandparent: &WordNode, node: &WordNode) -> Option<f32> {
+    fn system_skip_bigram_cost(
+        &self,
+        grandparent: &WordNode,
+        node: &WordNode,
+        bos_word_id: Option<i32>,
+    ) -> Option<f32> {
         let skip_lm = self.skip_bigram_lm.as_ref()?;
         let (grandparent_id, _) = grandparent.word_id_and_score?;
+        // 文頭からの 1 語飛ばしの並びは集計していないので、LM にない並びとは扱わない。
+        // 扱うと、2 語以上の経路だけに LM にない並びのコストが足され、1 語の候補が有利になる。
+        // 言語モデルにない語を左文脈にしたときも、始点に文頭の word_id が入るので、key ではなく
+        // word_id で見分ける。
+        if Some(grandparent_id) == bos_word_id {
+            return None;
+        }
         let (node_id, _) = node.word_id_and_score?;
         Some(
             skip_lm
@@ -241,6 +263,18 @@ impl GraphResolver {
         lattice: &LatticeGraph<U, B>,
         k: usize,
     ) -> anyhow::Result<Vec<KBestPath>> {
+        self.resolve_k_best_and_rescore(lattice, k, None)
+    }
+
+    /// [`Self::resolve_k_best`] の結果を 重みで並べ、文字 n-gram で選び直す。
+    ///
+    /// 選び直した経路は先頭に来る。返す経路は `k` 個まで。
+    pub(crate) fn resolve_k_best_and_rescore<U: SystemUnigramLM, B: SystemBigramLM>(
+        &self,
+        lattice: &LatticeGraph<U, B>,
+        k: usize,
+        rescoring: Option<(&ReRankingWeights, &Rescorer)>,
+    ) -> anyhow::Result<Vec<KBestPath>> {
         let yomi = &lattice.yomi;
 
         // user_data のロックを一度だけ取得し、処理が終わるまで保持する
@@ -260,6 +294,8 @@ impl GraphResolver {
             .as_ref()
             .map(|node| (node, node_info(node)));
 
+        let bos_word_id = lattice.bos_word_id();
+
         let mut num_nodes = 0;
         let mut positions: Positions = (0..yomi.len() + 2)
             .map(|end_pos| {
@@ -272,6 +308,8 @@ impl GraphResolver {
                     first_id,
                     entries: Vec::with_capacity(if end_pos == 0 { 0 } else { nodes.len() * k }),
                     entry_ranges: Vec::with_capacity(nodes.len()),
+                    edges: Vec::new(),
+                    edge_starts: Vec::new(),
                 })
             })
             .collect();
@@ -315,6 +353,9 @@ impl GraphResolver {
                 let compute_skip = !is_eos && self.skip_bigram_weight != 0.0;
                 // 上位 k 件だけをコスト昇順で保持する（全件を集めてソートするより速い）。
                 entries.clear();
+                if rescoring.is_some() {
+                    position.edge_starts.push(position.edges.len() as u32);
+                }
                 for (prev_index, prev_node) in prev.nodes.iter().enumerate() {
                     let user_cost = user_data
                         .bigram_cost(prev.infos[prev_index].user_words, node_info.user_words);
@@ -339,6 +380,9 @@ impl GraphResolver {
                         }
                         _ => (edge_cost, is_known_bigram),
                     };
+                    if rescoring.is_some() {
+                        position.edges.push((edge_cost, is_known_bigram));
+                    }
                     let (known_add, unknown_add, unknown_count_add) = if is_known_bigram {
                         (edge_cost, 0.0, 0)
                     } else {
@@ -354,6 +398,7 @@ impl GraphResolver {
                                 (before, before_info),
                                 (node, node_info),
                                 &user_data,
+                                bos_word_id,
                             ),
                             _ => 0.0,
                         };
@@ -392,6 +437,7 @@ impl GraphResolver {
                                         grandparent,
                                         (node, node_info),
                                         &user_data,
+                                        bos_word_id,
                                     );
                                     *cache = (node_id, cost);
                                 }
@@ -512,6 +558,32 @@ impl GraphResolver {
             }
         }
 
+        if let Some((weights, rescorer)) = rescoring {
+            weights.rerank(&mut all_paths);
+            let search = nbest::Search {
+                resolver: self,
+                positions: &positions,
+                user_data: &user_data,
+                node_before_start: node_before_start.as_ref(),
+                bos_for_context: bos_for_context.as_ref(),
+                bos_word_id,
+            };
+            if let Some((path, steps)) = search.rescore(&all_paths, weights, rescorer) {
+                let segments = || {
+                    let mut end_pos = 0;
+                    steps
+                        .iter()
+                        .map(|step| {
+                            end_pos += step.node.yomi().len() as i32;
+                            breakdown.get_candidates(step.node, step.position, end_pos)
+                        })
+                        .collect()
+                };
+                put_first(&mut all_paths, path, &steps, segments);
+                all_paths.truncate(k);
+            }
+        }
+
         if all_paths.is_empty() {
             // 最低限 1 パスは返す
             all_paths.push(KBestPath {
@@ -531,6 +603,40 @@ impl GraphResolver {
 
         Ok(all_paths)
     }
+}
+
+/// 選び直した経路 `path` を先頭に置く。
+///
+/// 同じ区切りの経路がすでにあれば、その経路の候補を並べ替えて先頭に移す。コストは、その区切りで
+/// 一番安い経路のものを残す。
+fn put_first(
+    paths: &mut Vec<KBestPath>,
+    path: KBestPath,
+    steps: &[nbest::Step],
+    segments: impl FnOnce() -> Vec<Vec<Candidate>>,
+) {
+    let same_pattern = |it: &KBestPath| {
+        it.segments.len() == steps.len()
+            && (it.segments.iter().zip(steps))
+                .all(|(segment, step)| segment[0].yomi.len() == step.node.yomi().len())
+    };
+    let Some(index) = paths.iter().position(same_pattern) else {
+        let segments = segments();
+        paths.insert(0, KBestPath { segments, ..path });
+        return;
+    };
+    let mut found = paths.remove(index);
+    for (segment, step) in found.segments.iter_mut().zip(steps) {
+        let surface = step.node.surface();
+        // 文節の候補には、同じ位置で同じ読みのノードがすべて入っている
+        let found = segment.iter().position(|c| c.surface == surface);
+        debug_assert!(found.is_some(), "候補に {surface} がない");
+        if let Some(i) = found {
+            segment[..=i].rotate_right(1);
+        }
+    }
+    found.word_ids = path.word_ids;
+    paths.insert(0, found);
 }
 
 /// 文節の候補を集めるときに参照するもの
@@ -1391,7 +1497,9 @@ mod tests {
         // skip-bigram LM を有効にした状態で、best パスに (w_{i-2}, w_i) の
         // skip-bigram コストが正しく蓄積されることを確認する。
         // メモ化（祖父ノード単位のキャッシュ）を導入しても結果が変わらないことの回帰テスト。
+        use crate::graph::word_node::BOS_TOKEN_KEY;
         use crate::kana_trie::cedarwood_kana_trie::CedarwoodKanaTrie;
+        use crate::left_context::LeftContext;
         use crate::lm::system_skip_bigram::MarisaSystemSkipBigramLMBuilder;
 
         let kana_trie =
@@ -1409,6 +1517,8 @@ mod tests {
         unigram_builder.add("和/わ", 1.0);
         unigram_builder.add("田/た", 1.0);
         unigram_builder.add("詩/し", 1.0);
+        // 本番のモデルと同じように、文頭にも word_id を付ける
+        unigram_builder.add(BOS_TOKEN_KEY, 1.0);
         unigram_builder.set_total_words(100);
         unigram_builder.set_unique_words(50);
         let system_unigram_lm = unigram_builder.build()?;
@@ -1434,31 +1544,35 @@ mod tests {
             Rc::new(system_unigram_lm),
             Rc::new(system_bigram_lm),
         );
-        let lattice = graph_builder.construct("わたし", &graph);
-
         let resolver = GraphResolver::new(Some(Rc::new(skip_lm)), 1.0);
-        let paths = resolver.resolve_k_best(&lattice, 5)?;
 
-        // 和/田/詩 (3トークン) のパスを探す。
-        let target = paths
-            .iter()
-            .find(|p| {
-                let s: Vec<String> = p
-                    .segments
-                    .iter()
-                    .filter_map(|seg| seg.first().map(|c| c.surface.clone()))
-                    .collect();
-                s == ["和", "田", "詩"]
-            })
-            .expect("和/田/詩 path should exist");
+        // 言語モデルにない語が左文脈のときは、文頭と同じ扱いになる
+        let unknown_word = [Candidate::new("みち", "未知語", 0.0)];
+        for context in [LeftContext::default(), LeftContext::new(&unknown_word)] {
+            let lattice = graph_builder.construct_with_context("わたし", &graph, &context);
+            let paths = resolver.resolve_k_best(&lattice, 5)?;
 
-        // skip ペアは (BOS, 田) と (和, 詩)。BOS は word_id 未設定なので 0.0。
-        // よって skip_bigram_cost ≈ skip(和, 詩) = 2.5（f16 丸め誤差を許容）。
-        assert!(
-            (target.skip_bigram_cost - 2.5).abs() < 0.05,
-            "expected skip_bigram_cost ~2.5, got {}",
-            target.skip_bigram_cost
-        );
+            // 和/田/詩 (3トークン) のパスを探す。
+            let target = paths
+                .iter()
+                .find(|p| {
+                    let s: Vec<String> = p
+                        .segments
+                        .iter()
+                        .filter_map(|seg| seg.first().map(|c| c.surface.clone()))
+                        .collect();
+                    s == ["和", "田", "詩"]
+                })
+                .expect("和/田/詩 path should exist");
+
+            // skip ペアは (BOS, 田) と (和, 詩)。文頭からの並びは集計にないので 0.0。
+            // よって skip_bigram_cost ≈ skip(和, 詩) = 2.5（f16 丸め誤差を許容）。
+            assert!(
+                (target.skip_bigram_cost - 2.5).abs() < 0.05,
+                "expected skip_bigram_cost ~2.5, got {}",
+                target.skip_bigram_cost
+            );
+        }
 
         Ok(())
     }
