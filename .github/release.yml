@@ -1,4 +1,31 @@
+# リリースノートの分類。PR は、付いているラベルに合う最初の分類にだけ載る。
+# ラベルの使い分けは AGENTS.md の「PR のラベル」を参照。
 changelog:
   exclude:
     labels:
       - tagpr
+  categories:
+    - title: 新機能・改善
+      labels:
+        - enhancement
+    - title: 不具合の修正
+      labels:
+        - bug
+    - title: 変換精度
+      labels:
+        - accuracy
+    - title: 速度・メモリ
+      labels:
+        - performance
+    - title: ドキュメント・調査記録
+      labels:
+        - documentation
+    - title: 開発・内部の変更
+      labels:
+        - internal
+    - title: 依存関係の更新
+      labels:
+        - dependencies
+    - title: その他
+      labels:
+        - "*"

@@ -96,6 +96,22 @@ cargo clippy --all-targets --all-features
   - 関連する Issue があれば記載（例: `Related: #354`）
 - コメントも日本語で記述する
 
+### PR のラベル
+
+リリースノートは、PR のラベルで分類される（`.github/release.yml`）。PR を作ったら、次のどれか 1 つを必ず付けること。ラベルがない PR は「その他」に載る。
+
+| ラベル | 付ける PR |
+|---|---|
+| `enhancement` | 使う人から見て、できることが増える・使い勝手が変わる |
+| `bug` | 不具合を直す |
+| `accuracy` | 変換結果をよくする（モデル、辞書、学習コーパス、スコアリング） |
+| `performance` | 速度やメモリ使用量を改善する |
+| `documentation` | ドキュメント、調査や実験の記録だけを変える |
+| `internal` | 使う人には影響しない（CI、テスト、リファクタリング、開発用ツール） |
+| `dependencies` | 依存関係を更新する（Dependabot の PR には自動で付く） |
+
+迷ったら、使う人にとって一番大きい変化で選ぶ。複数付けた場合は、`.github/release.yml` で先に書いてある分類に載る。
+
 ## 開発フロー
 
 1. main ブランチから最新版を取得: `git checkout main && git pull`
@@ -105,7 +121,7 @@ cargo clippy --all-targets --all-features
 5. テストを実行: `cargo test`
 6. 変更をコミット: `git add -A && git commit -m "..."`
 7. プッシュ: `git push -u origin feature-name`
-8. PR を作成: `gh pr create ...`
+8. PR を作成し、ラベルを付ける: `gh pr create --label <ラベル> ...`
 
 ## プロジェクト固有の注意事項
 
