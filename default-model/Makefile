@@ -24,6 +24,8 @@ export PATH := $(CURDIR)/../target/release:$(PATH)
 
 all: data/bigram.model \
 	 data/skip_bigram.model \
+	 data/char_ngram.model \
+	 data/corpus_pairs.model \
 	 data/SKK-JISYO.akaza
 
 # -------------------------------------------------------------------------
@@ -131,24 +133,30 @@ data/SKK-JISYO.akaza: work/corpus-stats/_SUCCESS dict/SKK-JISYO.akaza training-c
 # -------------------------------------------------------------------------
 
 # 変換候補の選び直しに使う、文字 n-gram の表。
-# 変換エンジンはまだ使わないので、all にも data/ (配布物) にも入れない。
 # 入力は corpus-stats の full 版に入っている。手元で作ったものは CHAR_NGRAM_ARPA で指定できる。
 CHAR_NGRAM_ARPA ?= work/char-ngram.arpa
-
-char-ngram: work/char_ngram.model
 
 work/char-ngram.arpa: | work/corpus-stats/_SUCCESS
 	@test -f $@ || { echo "corpus-stats $(CORPUS_STATS_VERSION) に char-ngram.arpa がありません"; exit 1; }
 
-work/char_ngram.model: $(CHAR_NGRAM_ARPA)
-	mkdir -p work
+data/char_ngram.model: $(CHAR_NGRAM_ARPA)
+	mkdir -p data
 	akaza-data make-char-ngram $(CHAR_NGRAM_ARPA) $@.tmp
 	mv $@.tmp $@
+
+# 学習コーパスで隣り合う 2 語の一覧。例文で直した変換が、選び直しで戻らないようにする。
+data/corpus_pairs.model: training-corpus/must.txt training-corpus/should.txt training-corpus/may.txt
+	mkdir -p data
+	akaza-data make-corpus-pairs \
+		--corpus training-corpus/must.txt \
+		--corpus training-corpus/should.txt \
+		--corpus training-corpus/may.txt \
+		$@
 
 # -------------------------------------------------------------------------
 
 # corpus.4.txt は誤変換をおさめたものなので評価用には使わない
-evaluate: data/bigram.model work/skk/SKK-JISYO.L
+evaluate: all work/skk/SKK-JISYO.L
 	CORPUS_STATS_VERSION=$(CORPUS_STATS_VERSION) scripts/run-evaluate.sh
 
 # -------------------------------------------------------------------------
@@ -170,7 +178,7 @@ work/skk/SKK-JISYO.L:
 	echo "$(SKK_JISYO_L_SHA256)  $@.tmp" | sha256sum -c -
 	mv $@.tmp $@
 
-evaluate-ajimee: data/bigram.model data/SKK-JISYO.akaza work/ajimee-bench/evaluation_items.json work/skk/SKK-JISYO.L work/vibrato/ipadic-mecab-2_7_0/system.dic
+evaluate-ajimee: all work/ajimee-bench/evaluation_items.json work/skk/SKK-JISYO.L work/vibrato/ipadic-mecab-2_7_0/system.dic
 	akaza-data evaluate-ajimee \
 		--vibrato-dict=work/vibrato/ipadic-mecab-2_7_0/system.dic \
 		--eucjp-dict=work/skk/SKK-JISYO.L \
@@ -186,4 +194,4 @@ install:
 
 # -------------------------------------------------------------------------
 
-.PHONY: all install char-ngram evaluate evaluate-ajimee
+.PHONY: all install evaluate evaluate-ajimee

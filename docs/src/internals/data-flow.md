@@ -31,7 +31,7 @@ weight=0.3 を適用すると実効的な寄与は `1.9 × 0.3 ≒ 0.57 倍`と�
 
 詳細な評価は [CC-100 重み付き統合レポート](notes/default-model/cc100-weighted-integration.md) を参照。
 
-full バリアントには、CC-100 だけから作った文字 4-gram の確率 (`char-ngram.arpa`) も入る。変換候補の選び直しに使うためのもので、変換エンジンはまだ使っていない（[ADR 0022](https://github.com/akaza-im/akaza/blob/main/docs/adr/0022-char-ngram-table.md)）。
+full バリアントには、CC-100 だけから作った文字 4-gram の確率 (`char-ngram.arpa`) も入る。変換候補の選び直しに使う（[ADR 0022](https://github.com/akaza-im/akaza/blob/main/docs/adr/0022-char-ngram-table.md)）。
 
 ### パイプライン
 
@@ -116,6 +116,11 @@ graph TD
     learn_corpus --> bigram_model[bigram.model]
     learn_corpus --> skip_bigram_model[skip_bigram.model]
 
+    corpus_stats --> |char-ngram.arpa| make_char_ngram[akaza-data make-char-ngram]
+    make_char_ngram --> char_ngram_model[char_ngram.model]
+    training --> make_corpus_pairs[akaza-data make-corpus-pairs]
+    make_corpus_pairs --> corpus_pairs_model[corpus_pairs.model]
+
     corpus_stats --> |vocab| make_dict[akaza-data make-dict]
     training --> make_dict
     unidic --> make_dict
@@ -139,6 +144,8 @@ IPAdic はコーパス（Wikipedia・青空文庫）のトーカナイズに使�
 | `unigram.model` | 単語出現コスト (MARISA Trie) |
 | `bigram.model` | 単語間遷移コスト (n-gram テーブル) |
 | `skip_bigram.model` | 1語スキップ遷移コスト (n-gram テーブル) |
+| `char_ngram.model` | 文字 4-gram の確率。変換候補の選び直しに使う |
+| `corpus_pairs.model` | 学習コーパスにある単語の並びの一覧 (テキスト)。変換候補の選び直しに使う |
 | `SKK-JISYO.akaza` | システム辞書 (SKK-JISYO.L に含まれない語彙) |
 
 ## 3. ユーザー言語モデル
