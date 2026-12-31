@@ -60,6 +60,16 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         self.graph.get(&(node.start_pos))
     }
 
+    /// 文頭 (BOS) の word_id。言語モデルに文頭がなければ `None`
+    pub(crate) fn bos_word_id(&self) -> Option<i32> {
+        // 左文脈がなければ、始点が BOS
+        let bos = match &self.bos_for_context {
+            Some(bos) => bos,
+            None => self.graph.get(&0)?.first()?,
+        };
+        bos.word_id_and_score.map(|(word_id, _)| word_id)
+    }
+
     pub(crate) fn get(&self, n: i32) -> Option<&Vec<WordNode>> {
         self.graph.get(&n)
     }
