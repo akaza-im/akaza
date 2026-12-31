@@ -105,11 +105,42 @@ struct Position<'a> {
     entries: Vec<KBestEntry>,
     /// ノードごとの、`entries` の中での範囲。BOS にはエントリがないので空
     entry_ranges: Vec<Range<u32>>,
-    /// 前のノードからのコスト (bigram) と、それが言語モデルか学習データにあるか。
-    /// ノードごとに、前に来るノードの順に並べてつなげたもの。選び直しをするときだけ記録する
-    edges: Vec<(f32, bool)>,
-    /// ノードごとの、`edges` の中での始まり
-    edge_starts: Vec<u32>,
+    /// ノードまでの最小コスト。前のノードを順に見るときに、まとめて読めるように並べておく。
+    /// 始点のノードは、コスト 0 として扱う
+    best_costs: Vec<f32>,
+    /// 後ろに続く語とのつながりを引けるノードの、[`Edges`] の中での番号。引けないノードは [`UNLINKED`]
+    links: Vec<u32>,
+    num_links: usize,
+    /// ノードごとの、前のノードからのコスト。選び直しをするときだけ記録する
+    edges: Edges,
+}
+
+/// 言語モデルにも学習データにもない語の、[`Position::links`] での値
+const UNLINKED: u32 = u32::MAX;
+
+/// 前のノードからのコスト (bigram) と、それが言語モデルか学習データにあるか
+type Edge = (f32, bool);
+
+/// ノードと、その前に来るノードの組ごとのコスト。
+///
+/// 組の大半は、どちらかの語が言語モデルにも学習データにもなく、コストは一定になる。
+/// そうでない組だけを持つ。
+#[derive(Default)]
+struct Edges {
+    costs: Vec<Edge>,
+    /// ノードごとの、`costs` の中での始まり。どの前のノードとも一定のコストなら `None`
+    starts: Vec<Option<u32>>,
+}
+
+impl Edges {
+    /// `index` 番目のノードの、`prev` の中の `prev_index` 番目のノードからのコスト
+    #[inline]
+    fn get(&self, index: usize, prev: &Position, prev_index: usize, unknown_cost: f32) -> Edge {
+        match (self.starts[index], prev.links[prev_index]) {
+            (None, _) | (_, UNLINKED) => (unknown_cost, false),
+            (Some(start), link) => self.costs[(start + link) as usize],
+        }
+    }
 }
 
 /// ノードごとに 1 回だけ計算しておく値
@@ -117,6 +148,13 @@ struct Position<'a> {
 struct NodeInfo {
     cost: NodeCost,
     user_words: PairWords,
+}
+
+impl NodeInfo {
+    /// ほかの語とのつながりが、言語モデルか学習データにあるかもしれないか
+    fn is_linked(&self, node: &WordNode) -> bool {
+        node.word_id_and_score.is_some() || self.user_words.has_bigram()
+    }
 }
 
 impl Position<'_> {
@@ -216,6 +254,19 @@ impl GraphResolver {
         }
     }
 
+    /// 重みを掛けた [`Self::skip_bigram_cost`] の下限。わからなければ負の無限大
+    fn min_weighted_skip_cost(&self) -> f32 {
+        // 学習データのコストは確率から計算するので、負にならない
+        let min_cost = match &self.skip_bigram_lm {
+            Some(lm) => lm.min_skip_cost().map(|cost| cost.min(0.0)),
+            None => Some(0.0),
+        };
+        match min_cost {
+            Some(cost) if self.skip_bigram_weight >= 0.0 => self.skip_bigram_weight * cost,
+            _ => f32::NEG_INFINITY,
+        }
+    }
+
     fn system_skip_bigram_cost(
         &self,
         grandparent: &WordNode,
@@ -302,14 +353,30 @@ impl GraphResolver {
                 let nodes = lattice.node_list(end_pos as i32)?;
                 let first_id = num_nodes;
                 num_nodes += nodes.len();
+                let infos: Vec<NodeInfo> = nodes.iter().map(node_info).collect();
+                let mut num_links = 0;
+                let links = nodes.iter().zip(&infos).map(|(node, info)| {
+                    // 始点からのコストは、文頭からのコストと混ぜることがあるので、いつも計算する
+                    if end_pos != 0 && !info.is_linked(node) {
+                        return UNLINKED;
+                    }
+                    num_links += 1;
+                    num_links - 1
+                });
+                let links = links.collect();
                 Some(Position {
                     nodes,
-                    infos: nodes.iter().map(node_info).collect(),
+                    infos,
                     first_id,
                     entries: Vec::with_capacity(if end_pos == 0 { 0 } else { nodes.len() * k }),
                     entry_ranges: Vec::with_capacity(nodes.len()),
-                    edges: Vec::new(),
-                    edge_starts: Vec::new(),
+                    best_costs: match end_pos {
+                        0 => vec![0.0; nodes.len()],
+                        _ => Vec::with_capacity(nodes.len()),
+                    },
+                    links,
+                    num_links: num_links as usize,
+                    edges: Edges::default(),
                 })
             })
             .collect();
@@ -319,6 +386,31 @@ impl GraphResolver {
         // k-best では1つの prev の k 本のパスが同じ祖父を共有することが多い。
         // 値と一緒に、どの現ノードのときに計算したかを記録し、現ノードが変わったら無効とみなす。
         let mut skip_cache: Vec<(usize, f32)> = vec![(usize::MAX, 0.0); num_nodes];
+
+        let min_skip_cost = self.min_weighted_skip_cost();
+
+        let unknown_edge_cost = lattice.get_default_edge_cost();
+        let get_edge = |(prev_node, prev_info): (&WordNode, &NodeInfo),
+                        (node, node_info): (&WordNode, &NodeInfo)| {
+            let edge_from = |prev_node, prev_info: &NodeInfo| {
+                lattice.get_edge_cost_detail(
+                    (prev_node, prev_info.cost),
+                    (node, node_info.cost),
+                    user_data.bigram_cost(prev_info.user_words, node_info.user_words),
+                )
+            };
+            let (edge_cost, is_known) = edge_from(prev_node, prev_info);
+            match &bos_for_context {
+                Some((bos, bos_info)) if node.start_pos == 0 => {
+                    let (bos_cost, is_known_from_bos) = edge_from(bos, bos_info);
+                    (
+                        CONTEXT_WEIGHT * edge_cost + (1.0 - CONTEXT_WEIGHT) * bos_cost,
+                        is_known || is_known_from_bos,
+                    )
+                }
+                _ => (edge_cost, is_known),
+            }
+        };
 
         // 計算中のノードのエントリ。ノードごとに空にして使い回す
         let mut entries: Vec<KBestEntry> = Vec::with_capacity(k);
@@ -353,35 +445,32 @@ impl GraphResolver {
                 let compute_skip = !is_eos && self.skip_bigram_weight != 0.0;
                 // 上位 k 件だけをコスト昇順で保持する（全件を集めてソートするより速い）。
                 entries.clear();
+                let is_linked = node.start_pos == 0 || node_info.is_linked(node);
                 if rescoring.is_some() {
-                    position.edge_starts.push(position.edges.len() as u32);
+                    let start = position.edges.costs.len() as u32;
+                    position.edges.starts.push(is_linked.then_some(start));
+                    if is_linked {
+                        position.edges.costs.reserve(prev.num_links);
+                    }
                 }
                 for (prev_index, prev_node) in prev.nodes.iter().enumerate() {
-                    let user_cost = user_data
-                        .bigram_cost(prev.infos[prev_index].user_words, node_info.user_words);
-                    let (edge_cost, is_known_bigram) = lattice.get_edge_cost_detail(
-                        (prev_node, prev.infos[prev_index].cost),
-                        (node, node_info.cost),
-                        user_cost,
-                    );
-                    let (edge_cost, is_known_bigram) = match &bos_for_context {
-                        Some((bos, bos_info)) if node.start_pos == 0 => {
-                            let user_cost =
-                                user_data.bigram_cost(bos_info.user_words, node_info.user_words);
-                            let (bos_cost, is_known_from_bos) = lattice.get_edge_cost_detail(
-                                (bos, bos_info.cost),
-                                (node, node_info.cost),
-                                user_cost,
-                            );
-                            (
-                                CONTEXT_WEIGHT * edge_cost + (1.0 - CONTEXT_WEIGHT) * bos_cost,
-                                is_known_bigram || is_known_from_bos,
-                            )
-                        }
-                        _ => (edge_cost, is_known_bigram),
+                    let is_linked = is_linked && prev.links[prev_index] != UNLINKED;
+                    let (edge_cost, is_known_bigram) = if is_linked {
+                        get_edge((prev_node, &prev.infos[prev_index]), (node, node_info))
+                    } else {
+                        (unknown_edge_cost, false)
                     };
-                    if rescoring.is_some() {
-                        position.edges.push((edge_cost, is_known_bigram));
+                    if is_linked && rescoring.is_some() {
+                        position.edges.costs.push((edge_cost, is_known_bigram));
+                    }
+                    // 大半はここで落ちる。skip-bigram のコストが一番安くても上位に入らない経路は、
+                    // これより詳しく調べない
+                    let is_too_expensive = |entries: &[KBestEntry], cost: f32| {
+                        let min_cost = if compute_skip { cost + min_skip_cost } else { cost };
+                        entries.len() >= k && entries.last().is_some_and(|it| min_cost >= it.cost)
+                    };
+                    if is_too_expensive(&entries, prev.best_costs[prev_index] + edge_cost + node_cost) {
+                        continue;
                     }
                     let (known_add, unknown_add, unknown_count_add) = if is_known_bigram {
                         (edge_cost, 0.0, 0)
@@ -424,6 +513,11 @@ impl GraphResolver {
                     // 祖父ノードがある位置
                     let grandparents = position_at(done, prev_node.start_pos);
                     for (rank, prev_entry) in prev_entries.iter().enumerate() {
+                        // エントリは安い順なので、残りも入らない
+                        let cost = prev_entry.cost + edge_cost + node_cost;
+                        if is_too_expensive(&entries, cost) {
+                            break;
+                        }
                         // skip-bigram: 祖父ノードと現在ノード (node)
                         // 重みが 0 のときは DP・rerank 双方への寄与が 0 なので lookup を省略する
                         let skip_cost = match grandparents {
@@ -446,8 +540,7 @@ impl GraphResolver {
                             _ => 0.0,
                         };
                         let weighted_skip = self.skip_bigram_weight * skip_cost;
-                        let cost = prev_entry.cost + edge_cost + node_cost + weighted_skip;
-                        // 大半はここで落ちるので、エントリを組み立てる前に確かめる
+                        let cost = cost + weighted_skip;
                         if entries.len() >= k && entries.last().is_some_and(|it| cost >= it.cost) {
                             continue;
                         }
@@ -482,6 +575,7 @@ impl GraphResolver {
                     );
                 }
 
+                position.best_costs.push(entries[0].cost);
                 let start = position.entries.len() as u32;
                 position.entries.append(&mut entries);
                 let end = position.entries.len() as u32;
@@ -489,6 +583,7 @@ impl GraphResolver {
             }
             for (index, last) in duplicated_nodes(position.nodes) {
                 position.entry_ranges[index] = position.entry_ranges[last].clone();
+                position.best_costs[index] = position.best_costs[last];
             }
         }
 
@@ -567,6 +662,7 @@ impl GraphResolver {
                 node_before_start: node_before_start.as_ref(),
                 bos_for_context: bos_for_context.as_ref(),
                 bos_word_id,
+                unknown_edge_cost,
             };
             if let Some((path, steps)) = search.rescore(&all_paths, weights, rescorer) {
                 let segments = || {
