@@ -41,6 +41,14 @@ impl PairCosts {
         }
     }
 
+    /// 表にあるコストの下限。旧形式では、全件を調べないとわからないので `None`
+    pub(crate) fn min_cost(&self) -> Option<f32> {
+        match self {
+            PairCosts::Table(table) => Some(table.min_cost()),
+            PairCosts::LegacyTrie(_) => None,
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         match self {
             PairCosts::Table(table) => table.len(),

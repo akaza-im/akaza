@@ -180,6 +180,11 @@ impl NgramTable {
         self.default_cost
     }
 
+    /// 表にあるコストの下限
+    pub fn min_cost(&self) -> f32 {
+        self.costs.iter().copied().fold(f32::INFINITY, f32::min)
+    }
+
     pub fn metadata(&self) -> ModelMetadata {
         let mut metadata = ModelMetadata::default();
         let text = String::from_utf8_lossy(&self.bytes[self.metadata.clone()]);
