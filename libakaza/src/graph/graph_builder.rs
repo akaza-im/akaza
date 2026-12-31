@@ -93,7 +93,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             bos.word_id_and_score = Some((word_id, 0.0));
         }
         let context_node = |word: &Candidate| {
-            let word_id_and_score = find_word(&*self.system_unigram_lm, &word.surface, &word.yomi);
+            let word_id_and_score = self.system_kana_kanji_dict.find_score(
+                &word.yomi,
+                &word.surface,
+                &*self.system_unigram_lm,
+            );
             WordNode::new(0, &word.surface, &word.yomi, word_id_and_score, false)
         };
         let mut bos_for_context = None;
@@ -151,8 +155,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         if seen.contains(surface) {
                             continue;
                         }
-                        let word_id_and_score =
-                            find_word(&*self.system_unigram_lm, surface, segmented_yomi);
+                        let word_id_and_score = self.system_kana_kanji_dict.find_score(
+                            segmented_yomi,
+                            surface,
+                            &*self.system_unigram_lm,
+                        );
                         let node = WordNode::new(
                             (end_pos - segmented_yomi.len()) as i32,
                             surface,
