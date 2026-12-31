@@ -282,6 +282,7 @@ mod tests {
             ("wo", "を"),
             ("z,", "‥"),
             ("z.", "…"),
+            ("/", "・"),
             ("z/", "・"),
             ("z[", "『"),
             ("z]", "』"),
@@ -392,9 +393,8 @@ mod tests {
     #[test]
     fn test_punctuation_and_symbol_styles() -> anyhow::Result<()> {
         let path = detect_resource_path("romkan", "default.json")?;
-        // テーブル既定では従来どおり（`/` は未変換）。
         let converter = RomKanConverter::new(&path)?;
-        assert_eq!(converter.to_hiragana(",./[]"), "、。/「」");
+        assert_eq!(converter.to_hiragana(",./[]"), "、。・「」");
 
         let cases = [
             (

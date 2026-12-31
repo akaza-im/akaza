@@ -157,7 +157,9 @@ fn candidates(
     for i in range.start..range.end.min(romaji.len()) {
         let (head, tail) = romaji.split_at(i);
         let (typed, rest) = tail.split_at(1);
-        if !is_target(typed) {
+        // 「03-1234」「-5度」の「-」は長音ではないので変えない
+        let is_hyphen = typed == "-" && !head.ends_with(|c: char| c.is_ascii_lowercase());
+        if !is_target(typed) || is_hyphen {
             continue;
         }
         if let Some(next) = rest.get(..1)
@@ -177,8 +179,11 @@ fn candidates(
     // 同じ読みになるなら、入れ替えとして扱う
     edited.sort_by_key(|(_, edit)| *edit != Edit::Swap);
 
-    // zh の「←」のような記号を、直した結果として新しく作らない
-    let arrows = |yomi: &str| yomi.matches(['←', '↓', '↑', '→']).count();
+    // zh の「←」や z/ の「・」のような記号を、直した結果として新しく作らない
+    let symbols = |yomi: &str| {
+        yomi.matches(['←', '↓', '↑', '→', '・', '‥', '…', '『', '』'])
+            .count()
+    };
     let letters = |yomi: &str| yomi.matches(|c: char| c.is_ascii_alphabetic()).count();
     let typed_yomi = romkan.to_hiragana(romaji);
     let mut seen = HashSet::from([typed_yomi.clone()]);
@@ -187,7 +192,7 @@ fn candidates(
         !yomi.is_empty()
             // ssh を「っす」、nhk を「んほ」にしない
             && !yomi.starts_with(['っ', 'ん'])
-            && arrows(&yomi) <= arrows(&typed_yomi)
+            && symbols(&yomi) <= symbols(&typed_yomi)
             && letters(&yomi) <= letters(&typed_yomi)
             && romkan.find_unconverted(romaji).is_none()
             && seen.insert(yomi)
@@ -232,6 +237,7 @@ fn neighbors(key: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{PunctuationStyle, SymbolStyle};
 
     fn corrected(romaji: &str) -> Vec<String> {
         let romkan = RomKanConverter::default_mapping().unwrap();
@@ -311,8 +317,28 @@ mod tests {
         // 打ったとおりの読みは含まない
         assert!(got.iter().all(|(it, _)| it != "おねぎあします"));
         assert!(has(&edited("hiuga"), "ほうが", Edit::Other));
+        // 「ニーズ/指導」の uz を入れ替えて、z/ の「・」を作らない
+        let table = "../romkan/default.json";
+        let slash = SymbolStyle::JapaneseBracketWesternSlash;
+        let romkan =
+            RomKanConverter::new_with_styles(table, PunctuationStyle::TableDefault, slash).unwrap();
+        let got = candidates(&romkan, "ni-zu/sidou", 0..11, "");
+        assert!(!got.is_empty());
+        assert!(
+            got.iter()
+                .all(|(it, _)| !romkan.to_hiragana(it).contains('・'))
+        );
         // 数字は変えない
         assert!(edited("12gatu").iter().all(|(it, _)| it.starts_with("12")));
+        // 番地や電話番号の「-」は、長音として打ちすぎたものではない
+        assert!(edited("03-1234-5678").is_empty());
+        assert!(
+            edited("14-4gou")
+                .iter()
+                .all(|(it, _)| it.starts_with("14ー4"))
+        );
+        // 長音の「-」は直す
+        assert!(has(&edited("de-ta-a"), "でーたあ", Edit::Other));
     }
 
     #[test]
