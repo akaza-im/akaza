@@ -12,7 +12,7 @@ use log::{debug, error, trace};
 
 use crate::graph::candidate::Candidate;
 use crate::graph::lattice_graph::{LatticeGraph, NodeCost};
-use crate::graph::word_node::WordNode;
+use crate::graph::word_node::{BOS_TOKEN_KEY, WordNode};
 use crate::lm::base::{SystemBigramLM, SystemSkipBigramLM, SystemUnigramLM};
 use crate::user_side_data::user_data::{PairWords, UserData};
 
@@ -208,6 +208,11 @@ impl GraphResolver {
 
     fn system_skip_bigram_cost(&self, grandparent: &WordNode, node: &WordNode) -> Option<f32> {
         let skip_lm = self.skip_bigram_lm.as_ref()?;
+        // 文頭からの 1 語飛ばしの並びは集計していないので、LM にない並びとは扱わない。
+        // 扱うと、2 語以上の経路だけに LM にない並びのコストが足され、1 語の候補が有利になる。
+        if grandparent.key() == BOS_TOKEN_KEY {
+            return None;
+        }
         let (grandparent_id, _) = grandparent.word_id_and_score?;
         let (node_id, _) = node.word_id_and_score?;
         Some(
@@ -1409,6 +1414,8 @@ mod tests {
         unigram_builder.add("和/わ", 1.0);
         unigram_builder.add("田/た", 1.0);
         unigram_builder.add("詩/し", 1.0);
+        // 本番のモデルと同じように、文頭にも word_id を付ける
+        unigram_builder.add(BOS_TOKEN_KEY, 1.0);
         unigram_builder.set_total_words(100);
         unigram_builder.set_unique_words(50);
         let system_unigram_lm = unigram_builder.build()?;
@@ -1452,7 +1459,7 @@ mod tests {
             })
             .expect("和/田/詩 path should exist");
 
-        // skip ペアは (BOS, 田) と (和, 詩)。BOS は word_id 未設定なので 0.0。
+        // skip ペアは (BOS, 田) と (和, 詩)。文頭からの並びは集計にないので 0.0。
         // よって skip_bigram_cost ≈ skip(和, 詩) = 2.5（f16 丸め誤差を許容）。
         assert!(
             (target.skip_bigram_cost - 2.5).abs() < 0.05,
