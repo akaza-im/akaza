@@ -72,7 +72,7 @@ BOS → [わたし: 私, 渡し, ...] → [は: は, 葉, ...] → [がっこう
 | `word_id` | 言語モデル内の単語 ID |
 | `unigram_cost` | ユニグラムコスト |
 
-システム辞書の候補の単語 ID とコストは、[辞書の索引](#システム辞書の索引)に候補と一緒に入っている。それ以外の候補は、`unigram.model` を引いて求める。
+システム辞書の候補の単語 ID とコストは、[辞書の索引](#システム辞書の索引)に候補と一緒に入っている。数字と助数詞の候補やかぎ括弧も、索引だけから求める。ユーザー辞書の語と直前に確定した語は、先に索引で探し、そこになければ `unigram.model` を引く。
 
 **実装**: `libakaza/src/graph/graph_builder.rs` — `GraphBuilder::construct()`
 
@@ -255,7 +255,7 @@ SKK 形式の辞書ファイルは、そのままでは検索できない。起�
 
 索引は、読みごとに候補と、その単語 ID とユニグラムコストをまとめて持つ。1 回の検索で、読みの共通接頭辞、候補、コストのすべてが得られる。
 
-辞書の候補ではないが変換のたびに引く語（文頭と文末、数字で始まる語、かぎ括弧）も、索引に入れておく。`unigram.model` を引くのは、索引にない語だけになる（[ADR 0027](https://github.com/akaza-im/akaza/blob/main/docs/adr/0027-common-words-in-lexicon.md)）。
+辞書の候補ではないが変換のたびに引く語（文頭と文末、数字で始まる語、かぎ括弧）も、索引に入れておく。変換中に `unigram.model` を引くのは、ユーザー辞書の語や直前に確定した語が索引にないときだけになる（[ADR 0027](https://github.com/akaza-im/akaza/blob/main/docs/adr/0027-common-words-in-lexicon.md)）。
 
 辞書やモデルのファイル、辞書の設定、akaza のバージョンのどれかが変わると、キャッシュを作り直す。作成中は一時的に数百 MB のメモリを使うため、子プロセスで行い、IME のプロセスにメモリが残らないようにしている。ibus-akaza は完成を待たずに IBus へ登録し、準備ができるまではキー入力をそのままアプリケーションに渡す（[ADR 0011](https://github.com/akaza-im/akaza/blob/main/docs/adr/0011-register-before-dict-cache.md)）。
 
