@@ -252,6 +252,7 @@ impl BigramWordViterbiEngineBuilder {
             SystemDicts::build_in_memory(&sources)?
         };
         info!("[startup] dictionaries ready in {:?}", t.elapsed());
+        let system_unigram_lm = system_unigram_lm.with_common_words(dicts.normal.clone());
 
         let segmenter = Segmenter::new(vec![
             Arc::new(Mutex::new(dicts.normal.clone())),

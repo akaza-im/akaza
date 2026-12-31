@@ -36,3 +36,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0023](0023-split-readings-in-tokenizer.md) | 分かち書きで、複数の読みを割合に従って振り分ける | Proposed |
 | [0024](0024-rescore-with-char-ngram.md) | 変換の第 1 候補を文字 4-gram で選び直す | Accepted |
 | [0025](0025-estimate-char-ngram-in-rust.md) | 文字 n-gram の確率を Rust で計算する | Accepted |
+| [0026](0026-common-words-in-lexicon.md) | 変換のたびに引く unigram を、辞書の索引にも入れる | Accepted |

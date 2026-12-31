@@ -22,4 +22,14 @@ pub trait KanaKanjiDict {
             })
             .collect()
     }
+
+    /// 1 つの候補の、`lm` での単語 ID とコストを返す。辞書にない候補でもよい。
+    fn find_score(
+        &self,
+        kana: &str,
+        surface: &str,
+        lm: &dyn SystemUnigramLM,
+    ) -> Option<(i32, f32)> {
+        find_word(lm, surface, kana)
+    }
 }
