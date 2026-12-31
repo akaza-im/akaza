@@ -1,6 +1,6 @@
 [package]
 name = "akaza-conf"
-version = "2026.1229.0"
+version = "2026.1231.0"
 edition = "2024"
 license = "MIT"
 
