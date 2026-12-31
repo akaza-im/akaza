@@ -20,7 +20,7 @@ export AKAZA_MODEL_DIR
 cd "$(dirname "$0")/.."
 VERSION=${2:-$(sed -n 's/^version = "\(.*\)"/\1/p' ibus-akaza/Cargo.toml | head -1)}
 
-for f in unigram.model bigram.model skip_bigram.model SKK-JISYO.akaza; do
+for f in unigram.model bigram.model skip_bigram.model char_ngram.model corpus_pairs.model SKK-JISYO.akaza; do
   if [ ! -s "$AKAZA_MODEL_DIR/$f" ]; then
     echo "ERROR: $AKAZA_MODEL_DIR/$f がありません" >&2
     exit 1

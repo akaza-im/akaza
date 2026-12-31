@@ -70,12 +70,12 @@ make dist     # dist/ に成果物を出力
 
 ## 文字 n-gram
 
-`dist-full/` には、変換候補の選び直しに使う文字 4-gram の確率も入れます。変換エンジンはまだ使っていません。経緯と形式は [ADR 0022](../docs/adr/0022-char-ngram-table.md) を参照してください。
+`dist-full/` には、変換候補の選び直しに使う文字 4-gram の確率も入れます。経緯と形式は [ADR 0022](../docs/adr/0022-char-ngram-table.md) を参照してください。
 
 ```bash
 make char-ngram                        # work/char-ngram.arpa を作る
-make -C ../default-model char-ngram \
-  CHAR_NGRAM_ARPA=../corpus-stats/work/char-ngram.arpa   # 小さい表 (work/char_ngram.model) に詰める
+make -C ../default-model data/char_ngram.model \
+  CHAR_NGRAM_ARPA=../corpus-stats/work/char-ngram.arpa   # 小さい表 (data/char_ngram.model) に詰める
 ```
 
 1. `akaza-data char-ngram-text` が、CC-100 の抽出結果の先頭 `CHAR_NGRAM_DOCUMENTS` 文書を NFKC で正規化し、1 文字ずつに分ける。評価データ (anthy-corpus、AJIMEE-Bench) と学習コーパス (training-corpus) の文と 12 文字以上重なる行は除く
