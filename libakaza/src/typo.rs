@@ -157,7 +157,9 @@ fn candidates(
     for i in range.start..range.end.min(romaji.len()) {
         let (head, tail) = romaji.split_at(i);
         let (typed, rest) = tail.split_at(1);
-        if !is_target(typed) {
+        // 「03-1234」「-5度」の「-」は長音ではないので変えない
+        let is_hyphen = typed == "-" && !head.ends_with(|c: char| c.is_ascii_lowercase());
+        if !is_target(typed) || is_hyphen {
             continue;
         }
         if let Some(next) = rest.get(..1)
@@ -328,6 +330,15 @@ mod tests {
         );
         // 数字は変えない
         assert!(edited("12gatu").iter().all(|(it, _)| it.starts_with("12")));
+        // 番地や電話番号の「-」は、長音として打ちすぎたものではない
+        assert!(edited("03-1234-5678").is_empty());
+        assert!(
+            edited("14-4gou")
+                .iter()
+                .all(|(it, _)| it.starts_with("14ー4"))
+        );
+        // 長音の「-」は直す
+        assert!(has(&edited("de-ta-a"), "でーたあ", Edit::Other));
     }
 
     #[test]
