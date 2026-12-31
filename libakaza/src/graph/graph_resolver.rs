@@ -415,6 +415,10 @@ impl GraphResolver {
         // 計算中のノードのエントリ。ノードごとに空にして使い回す
         let mut entries: Vec<KBestEntry> = Vec::with_capacity(k);
 
+        // 言語モデルにも学習データにもない語は、前の語とのコストがどれも一定なので、開始位置が同じなら
+        // 上位の経路も同じになる。そのノードのコストを足す前のエントリを、開始位置ごとに覚えておく
+        let mut shared_entries: Vec<Vec<KBestEntry>> = vec![Vec::new(); yomi.len() + 1];
+
         // 前向きに動的計画法でたどる
         for end_pos in 1..positions.len() {
             // ノードは必ず 1 文字以上あるので、前ノードの位置は end_pos より前にある
@@ -425,8 +429,7 @@ impl GraphResolver {
             for (node_index, node) in position.nodes.iter().enumerate() {
                 let node_id = position.first_id + node_index;
                 let node_info = &position.infos[node_index];
-                let node_cost = node_info.cost.cost;
-                trace!("kanji={}, Cost={}", node, node_cost);
+                trace!("kanji={}, Cost={}", node, node_info.cost.cost);
 
                 let prev = usize::try_from(node.start_pos)
                     .ok()
@@ -453,7 +456,15 @@ impl GraphResolver {
                         position.edges.costs.reserve(prev.num_links);
                     }
                 }
-                for (prev_index, prev_node) in prev.nodes.iter().enumerate() {
+                let shared = (!is_eos && !is_linked && !node_info.user_words.has_skip_bigram())
+                    .then(|| &mut shared_entries[node.start_pos as usize]);
+                // 共有するエントリには、ノードのコストをあとで足す
+                let (node_cost, prev_nodes) = match &shared {
+                    Some(shared) if shared.is_empty() => (0.0, prev.nodes),
+                    Some(_) => (0.0, &[][..]),
+                    None => (node_info.cost.cost, prev.nodes),
+                };
+                for (prev_index, prev_node) in prev_nodes.iter().enumerate() {
                     let is_linked = is_linked && prev.links[prev_index] != UNLINKED;
                     let (edge_cost, is_known_bigram) = if is_linked {
                         get_edge((prev_node, &prev.infos[prev_index]), (node, node_info))
@@ -564,6 +575,17 @@ impl GraphResolver {
                             kbest_entry_less,
                         );
                     }
+                }
+
+                if let Some(shared) = shared {
+                    if shared.is_empty() {
+                        shared.append(&mut entries);
+                    }
+                    entries.extend(shared.iter().map(|entry| KBestEntry {
+                        cost: entry.cost + node_info.cost.cost,
+                        unigram_cost_sum: entry.unigram_cost_sum + node_info.cost.cost,
+                        ..entry.clone()
+                    }));
                 }
 
                 if entries.is_empty() {

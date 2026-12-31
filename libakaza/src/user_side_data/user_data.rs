@@ -206,6 +206,11 @@ impl PairWords {
     pub(crate) fn has_bigram(&self) -> bool {
         self.bigram.is_known()
     }
+
+    /// 学習データに、この語を含む 1 語飛ばしの並びがあるか
+    pub(crate) fn has_skip_bigram(&self) -> bool {
+        self.skip_bigram.is_known()
+    }
 }
 
 impl UserData {
