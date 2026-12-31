@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use super::{GraphResolver, KBestPath, NodeInfo, Position, Positions, position_at};
+use super::{Edge, GraphResolver, KBestPath, NodeInfo, Position, Positions, position_at};
 use crate::graph::candidate::Candidate;
 use crate::graph::reranking::ReRankingWeights;
 use crate::graph::rescoring::{Rescorer, RescoringPath};
@@ -123,6 +123,8 @@ pub(super) struct Search<'a> {
     pub node_before_start: Option<&'a (&'a WordNode, NodeInfo)>,
     pub bos_for_context: Option<&'a (&'a WordNode, NodeInfo)>,
     pub bos_word_id: Option<i32>,
+    /// 言語モデルにも学習データにもない並びのコスト
+    pub unknown_edge_cost: f32,
 }
 
 impl<'a> Search<'a> {
@@ -223,6 +225,11 @@ impl<'a> Search<'a> {
         ((&position.nodes[index], &position.infos[index]), position)
     }
 
+    fn edge(&self, position: &Position, index: usize, prev: &Position, prev_index: usize) -> Edge {
+        let unknown_cost = self.unknown_edge_cost;
+        position.edges.get(index, prev, prev_index, unknown_cost)
+    }
+
     /// 安い順に、おおむね [`MAX_PATHS`] 本の経路を返す
     fn paths(&self) -> Vec<(KBestPath, Vec<Step<'a>>)> {
         let weight = self.resolver.skip_bigram_weight;
@@ -278,17 +285,10 @@ impl<'a> Search<'a> {
                 tail_cost += skip_cost((before, before_info), (node, info));
             }
 
-            let edges = &position.edges[position.edge_starts[current.index] as usize..];
             let max = limit.get() + SLACK;
             children.clear();
-            for (index, (edge_cost, _)) in edges[..prev.nodes.len()].iter().enumerate() {
-                let head_cost = if is_start {
-                    0.0
-                } else if let Some(cost) = prev.best_cost(index) {
-                    cost
-                } else {
-                    continue;
-                };
+            for (index, &head_cost) in prev.best_costs.iter().enumerate() {
+                let (edge_cost, _) = self.edge(position, current.index, prev, index);
                 let mut tail_cost = tail_cost + edge_cost;
                 if head_cost + tail_cost > max {
                     continue;
@@ -338,12 +338,11 @@ impl<'a> Search<'a> {
         };
         let mut steps = Vec::new();
         let mut current = &partials[first];
-        // 前のノードの、一覧の中での番号
-        let mut prev_index = 0;
+        // 前のノードがある位置と、一覧の中での番号
+        let mut prev = (position_at(self.positions, 0).expect("始点はいつもある"), 0);
         loop {
             let ((node, info), position) = self.node(current);
-            let edge = position.edge_starts[current.index] as usize + prev_index;
-            let (edge_cost, is_known) = position.edges[edge];
+            let (edge_cost, is_known) = self.edge(position, current.index, prev.0, prev.1);
             if is_known {
                 path.bigram_cost += edge_cost;
             } else {
@@ -361,7 +360,7 @@ impl<'a> Search<'a> {
                 info,
                 position,
             });
-            prev_index = current.index;
+            prev = (position, current.index);
             current = &partials[next];
         }
         if self.resolver.skip_bigram_weight != 0.0 {

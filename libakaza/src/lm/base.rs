@@ -20,4 +20,8 @@ pub trait SystemSkipBigramLM {
 
     /// ペアが見つからなかった場合のデフォルトコスト。
     fn get_default_skip_cost(&self) -> f32;
+    /// どのペアのコストもこれより小さくならない、という値。わからなければ `None`
+    fn min_skip_cost(&self) -> Option<f32> {
+        None
+    }
 }
