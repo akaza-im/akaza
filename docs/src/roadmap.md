@@ -105,7 +105,7 @@ IBus 版は、GNOME の標準なので続ける。
 
 ### 4. 変換精度をさらに上げる
 
-候補を選び直す方法は、一度試して見送った。同じ実験を繰り返さないよう、始める前に[試作の記録](internals/notes/jasmine-gap-2026-12.md)を読むこと。
+第 1 候補を文字 4-gram で選び直す仕組みは、変換エンジンに組み込んだ ([ADR 0024](https://github.com/akaza-im/akaza/blob/main/docs/adr/0024-rescore-with-char-ngram.md))。同じ実験を繰り返さないよう、始める前に[選び直しの記録](internals/notes/reranking-features-2026-12.md)と、それより前の[試作の記録](internals/notes/jasmine-gap-2026-12.md)を読むこと。
 
 **分かっていること**
 
