@@ -656,8 +656,9 @@ mod tests {
         engine.learn(&[
             Candidate::new("1", "1", 0.0),
             Candidate::new("きしゃ", "汽車", 0.0),
+            Candidate::new("きしゃ", "汽車", 0.0),
         ]);
-        assert_eq!(surface(&engine, "1きしゃ")?, "1汽車");
+        assert_eq!(surface(&engine, "1きしゃきしゃ")?, "1汽車汽車");
         Ok(())
     }
 
