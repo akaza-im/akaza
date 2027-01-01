@@ -254,6 +254,24 @@ fn press(t: &mut Harness, key: &str) -> Result<bool, TestCaseError> {
             "{key}: 確定しても入力が残っている: {before:?} -> {after:?}"
         );
     }
+    if !handled {
+        let is_navigation = [
+            "Tab",
+            "Left",
+            "Right",
+            "Up",
+            "Down",
+            "S-Left",
+            "S-Right",
+            "Page_Up",
+            "Page_Down",
+        ]
+        .contains(&key);
+        prop_assert!(
+            !is_navigation || after.preedit.is_empty(),
+            "{key}: 確定していない文字があるのに、カーソルや入力欄が動く: {before:?} -> {after:?}"
+        );
+    }
     if !handled && let Some(c) = char_typed_by_application(key) {
         prop_assert!(
             after.preedit.is_empty(),
@@ -303,10 +321,23 @@ impl Checker {
 
     fn press(&mut self, key: &str) -> Result<(), TestCaseError> {
         let before = self.t.screen.clone();
+        let learned_before = self.t.learned().len();
         let handled = press(&mut self.t, key)?;
         let after = self.t.screen.clone();
         let committed = after.committed != before.committed;
         let just_converted = std::mem::take(&mut self.just_converted);
+        // 印があるのは、変換結果を表示していたとき。確定したら、そのまま学習する
+        if committed && before.preedit.contains(|c| MARKS.contains(&u32::from(c))) {
+            prop_assert!(
+                self.t.learned().len() == learned_before + 1,
+                "{key}: 変換して確定したのに学習していない: {before:?} -> {after:?}"
+            );
+            let text = self.t.learned().last().unwrap().clone();
+            prop_assert!(
+                text == before.preedit || key.starts_with("click"),
+                "{key}: 学習した内容が表示と違う: {text} {before:?} -> {after:?}"
+            );
+        }
 
         let typed = char_typed_by_application(key).filter(|c| *c != ' ');
         if committed {
@@ -316,7 +347,12 @@ impl Checker {
             "BackSpace" if handled => {
                 // 変換していたら、変換をやめるだけのこともある
                 if !self.converted || !self.shows_raw(&after) {
-                    self.raw = self.romkan.remove_last_char(&self.raw);
+                    if self.romkan.is_latin_input(&self.raw) {
+                        // 「Go」のように英字のまま表示しているときは、必ず 1 文字だけ消える
+                        self.raw.pop();
+                    } else {
+                        self.raw = self.romkan.remove_last_char(&self.raw);
+                    }
                 }
                 self.converted = false;
             }
@@ -350,6 +386,8 @@ impl Checker {
         } else if handled
             && !["BackSpace", "Escape", "commit"].contains(&key)
             && !key.starts_with("click")
+            // 割り当てた操作がない矢印キーなどは、何も起きない
+            && (key == "space" || visible(&before) != visible(&after))
         {
             self.just_converted = key == "space" && !self.converted;
             self.converted = true;
@@ -402,6 +440,7 @@ fn typing() -> impl Strategy<Value = Vec<&'static str>> {
         1 => select(&["KP_2", "KP_3", "KP_Subtract", "KP_Decimal"][..]).prop_map(|it| vec![it]),
         1 => select(&["S-K", "S-A", "S-!", "S-(", "S-)", "[", "]", "S-~", "S-%", "=", "x", "z"][..])
             .prop_map(|it| vec![it]),
+        1 => word(&["S-G", "o"]),
         2 => word(&["k", "a", "n", "a"]),
         2 => word(&["n", "i", "h", "o", "n", "n"]),
         1 => word(&["1", "0", "k", "m"]),

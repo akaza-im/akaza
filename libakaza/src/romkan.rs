@@ -1791,6 +1791,18 @@ mod random_tests {
             prop_assert!(shown.starts_with(&rest) && shown != rest, "{} {} {} {}", name, src, shown, rest);
         }
 
+        /// 英字のまま表示しているときの BackSpace は、かなになる並びでも 1 文字だけ消す
+        #[test]
+        fn random_backspace_in_latin_input(
+            (name, romkan) in romaji_table(),
+            src in "[A-Z]([a-z]{0,4}|[ksthmgrn][aiueo]|[A-Z0-9]){1,3}|(i|e)[BCDFGKPT][a-z]{1,5}",
+        ) {
+            // 「Aka」のように、2 文字目からがかなになるものを除く
+            if romkan.is_latin_input(&src) {
+                prop_assert_eq!(romkan.remove_last_char(&src), &src[..src.len() - 1], "{} {}", name, src);
+            }
+        }
+
         /// ほかの関数も、どんな入力でも落ちず、結果が入力と食い違わない
         #[test]
         fn random_input_is_split_consistently((name, romkan) in table(), src in typed()) {

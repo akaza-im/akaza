@@ -1430,6 +1430,8 @@ mod random_tests {
             ("くうはく", "\u{3000}"),
             ("てぃーしーぴー", "TCP/IP"),
             ("かお", "(;_;)"),
+            ("12/31", "大晦日"),
+            ("1/2", "1/2"),
             ("ひくいち", "C#\"\\"),
         ];
         (select(words.to_vec()), prop::bool::weighted(0.2)).prop_map(
@@ -1497,7 +1499,14 @@ mod random_tests {
         // 学習した語と登録した語は、どれも読みで区切れる。「3かい」のような数の読みは、
         // 学習データがなくても区切れるので、比べない
         let kana_trie = user_data.kana_trie.lock().unwrap();
-        for yomi in ["きょう", "にゅーよーく", "くうはく", "てぃーしーぴー"] {
+        for yomi in [
+            "きょう",
+            "にゅーよーく",
+            "くうはく",
+            "てぃーしーぴー",
+            "12/31",
+            "1/2",
+        ] {
             lines.push(format!("{yomi} {}", kana_trie.contains(yomi)));
         }
         // 変換に使うコストは、回数の合計から計算する
