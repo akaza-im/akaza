@@ -139,6 +139,30 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         (cost - ANY_NUMBER_COST).max(0.0)
     }
 
+    /// SKK 辞書に `yomi` の見出しがあっても 1 語にせず、記号で分けて変換するか
+    fn is_split_at_symbol(&self, head: &str, yomi: &str, tail: &str) -> bool {
+        // 「x=-.5」の「-.」を「…」に、「=|」を「〒」にしない
+        if is_split_in_formula(head, yomi, tail) {
+            return true;
+        }
+        // 「x<-1」の「<-」を「←」にしない
+        if yomi == "<-" && starts_with_number(tail) && head.ends_with(is_operand_end) {
+            return true;
+        }
+        // SKK-JISYO.L の「だん> /団/」「>すずき /鈴木/」は、接頭辞と接尾辞の見出し。
+        // 打った「>」を消さない
+        let has_kana = yomi.contains(|c: char| ('ぁ'..='ん').contains(&c));
+        if has_kana && (yomi.starts_with('>') || yomi.ends_with('>')) {
+            return true;
+        }
+        // 「#ばん」は「#」と「ばん」に分ける
+        yomi.len() > 1
+            && yomi.contains('#')
+            && (self.system_kana_kanji_dict.get(yomi)).is_some_and(|surfaces| {
+                !surfaces.is_empty() && surfaces.iter().all(|it| is_number_template(yomi, it))
+            })
+    }
+
     /// 「4321めーる」を 1 語の「4321メール」にするときに足すコスト。言語モデルにない「数+語」なので、
     /// 辞書の候補と同じように、その数である確率の分を足す
     fn number_word_penalty(&self, yomi: &str) -> f32 {
@@ -213,15 +237,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 
                 seen.clear();
 
-                // 「#ばん」のような見出しは使わず、「#」と「ばん」に分けて変換する
-                if segmented_yomi.len() > 1
-                    && segmented_yomi.contains('#')
-                    && let Some(surfaces) = self.system_kana_kanji_dict.get(segmented_yomi)
-                    && !surfaces.is_empty()
-                    && (surfaces.iter()).all(|it| is_number_template(segmented_yomi, it))
-                {
-                    continue;
-                }
+                let start = end_pos - segmented_yomi.len();
+                let is_split =
+                    self.is_split_at_symbol(&yomi[..start], segmented_yomi, &yomi[*end_pos..]);
 
                 // TODO このへんコピペすぎるので整理必要。
                 // システム辞書にある候補を元に候補をリストアップする
@@ -641,7 +659,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 // 「-3.14」や「(123)」の記号は、数字と同じく打ったとおりの半角を先頭にする
                 let start = end_pos - segmented_yomi.len();
                 let is_symbol = match segmented_yomi.as_str() {
-                    "(" | ")" | "[" | "]" => is_numeric_parenthesis(yomi, start),
+                    "(" | ")" | "[" | "]" if is_numeric_parenthesis(yomi, start) => true,
+                    // 「x<=(y)」の「(」は、辞書の「［」などにしない
+                    "(" if yomi[..start].ends_with(is_operator) => true,
                     "+" | "-" | "." | "," => {
                         // 「-.5」の「-」も数字に付いたものとみなす
                         let next = &yomi[*end_pos..];
@@ -650,6 +670,13 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             || next
                                 .strip_prefix('.')
                                 .is_some_and(|it| it.starts_with(|c: char| c.is_ascii_digit()))
+                            // 「x=1+-y」。読みに「-」が残るのは、式の中だけ
+                            || (segmented_yomi != "."
+                                && segmented_yomi != ","
+                                && yomi[..start].contains(['=', '<', '>'])
+                                && next.starts_with(|c: char| {
+                                    c.is_ascii_alphabetic() || matches!(c, '(' | '|')
+                                }))
                     }
                     // 「12/31」「10km/h」
                     "/" => {
@@ -664,6 +691,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 let typed_symbol = match segmented_yomi.as_str() {
                     "<" => "＜",
                     ">" => "＞",
+                    "(" if !is_numeric_parenthesis(yomi, start) => "（",
                     it => it,
                 };
                 if is_symbol {
@@ -682,6 +710,12 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         vec[typed].word_id_and_score = None;
                         vec[typed].unknown_cost = Some(lowest);
                         vec[first_node..=typed].rotate_right(1);
+                        // 「x<=-3」の「<=」のあとには、言語モデルで「～」や「…」が続きやすい
+                        if yomi[..start].ends_with(|c| is_operator(c) || c == '(') {
+                            for node in &mut vec[first_node + 1..] {
+                                node.penalty += OTHER_SYMBOL_PENALTY;
+                            }
+                        }
                         // 「10-20人」の「～」を、2 番目の候補にする
                         let is_range = segmented_yomi == "-"
                             && yomi[..start].ends_with(is_ascii_digit)
@@ -698,20 +732,23 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     }
                 }
 
-                // 「x<-1」の「<-」を「←」にしない
-                if segmented_yomi == "<-"
-                    && is_inequality(yomi, start, start + 1)
-                    && yomi[*end_pos..].starts_with(|c: char| c.is_ascii_digit())
-                {
-                    vec.truncate(first_node);
-                }
-                // SKK-JISYO.L の「だん> /団/」「>すずき /鈴木/」は、接頭辞と接尾辞の見出し。
-                // 打った「>」を消さない
-                let is_kana = |c: char| ('ぁ'..='ん').contains(&c);
-                if (segmented_yomi.starts_with('>') || segmented_yomi.ends_with('>'))
-                    && segmented_yomi.contains(is_kana)
-                {
-                    vec.truncate(first_node);
+                // 文節の長さを変えて選べるように、かなの候補は残す
+                if is_split {
+                    let user_data = self.user_data.lock().unwrap();
+                    let registered = user_data.dict.get(segmented_yomi);
+                    let is_registered = |surface: &str| {
+                        registered.is_some_and(|it| it.iter().any(|it| it == surface))
+                    };
+                    let katakana = to_katakana(segmented_yomi);
+                    let mut index = 0;
+                    vec.retain_mut(|node| {
+                        index += 1;
+                        if index <= first_node || is_registered(node.surface()) {
+                            return true;
+                        }
+                        node.penalty += SPLIT_PENALTY;
+                        node.surface() == segmented_yomi || node.surface() == katakana
+                    });
                 }
 
                 // SKK-JISYO.L には「14 /十四/フォーティーン/」のような見出しがある。コストが同じ候補は
@@ -741,6 +778,12 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 ///
 /// 珍しい数でも数字であることに変わりはないので、未知語ほど高くしない。
 pub(crate) const UNKNOWN_NUMBER_COST: f32 = 8.2;
+
+/// 記号で分けて変換する区切りを、1 語にした候補に足すコスト
+const SPLIT_PENALTY: f32 = 30.0;
+
+/// 式の演算子のあとで、打った記号と違う候補に足すコスト。並びのコストの差より大きければよい
+const OTHER_SYMBOL_PENALTY: f32 = 10.0;
 
 /// 全角の数字の候補に足すコスト。
 ///
@@ -800,14 +843,43 @@ fn is_number_template(yomi: &str, surface: &str) -> bool {
         && (surface.split('#').skip(1)).any(|it| it.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-/// 「x>3」の「>」のように、語や数にはさまれた不等号かどうか。「->」「<div>」は含まない
+fn is_operator(c: char) -> bool {
+    matches!(c, '=' | '<' | '>' | '+' | '-' | '*' | '/' | '^')
+}
+
+/// 式の中で、記号 `symbols` をまとめて 1 語にせず、1 文字ずつに分けるかどうか
+fn is_split_in_formula(head: &str, symbols: &str, tail: &str) -> bool {
+    let is_symbol = |c: char| is_operator(c) || matches!(c, '.' | '(' | ')' | '|' | '!');
+    symbols.len() > 1
+        && symbols.chars().all(is_symbol)
+        && !matches!(
+            symbols,
+            "<=" | ">=" | "!=" | "==" | "<>" | "->" | "=>" | "<-" | "<->" | "<=>" | "<<" | ">>"
+        )
+        && (head.contains(['=', '<', '>']) || symbols.contains('='))
+        && head.contains(|c: char| c.is_ascii_alphanumeric())
+        && tail.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '('))
+}
+
+/// 「3」か「.5」で始まるか
+fn starts_with_number(text: &str) -> bool {
+    text.strip_prefix('.')
+        .unwrap_or(text)
+        .starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// 不等号の左に来る文字か。「x」「値段」「50%」「好き!」
+fn is_operand_end(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, 'ー' | '(' | ')' | '|' | '%' | '!' | '?')
+}
+
+/// 「x>3」「x<-.5」の「>」「<」のように、語や数にはさまれた不等号かどうか。「->」「<div>」は含まない
 fn is_inequality(yomi: &str, start: usize, end: usize) -> bool {
-    let is_word = |c: char| c.is_alphanumeric() || c == 'ー' || matches!(c, '(' | ')');
     let next = &yomi[end..];
-    let has_closing = yomi[start..].starts_with('<') && next.contains('>');
-    yomi[..start].ends_with(is_word)
-        && next.strip_prefix('-').unwrap_or(next).starts_with(is_word)
-        && !has_closing
+    let next = next.strip_prefix(['-', '+']).unwrap_or(next);
+    yomi[..start].ends_with(is_operand_end)
+        && (next.starts_with(|c: char| is_operand_end(c) && !matches!(c, '%' | '!' | '?'))
+            || starts_with_number(next))
 }
 
 /// 「(123)」「1)」のように、括弧の中が数字と記号だけかどうか。
@@ -1090,7 +1162,22 @@ mod tests {
 
     use super::*;
 
-    /// 「3ぶんの」のあとが、分数の分子か
+    #[test]
+    fn test_is_split_in_formula() {
+        for (yomi, symbols, expected) in [
+            ("x=-.5", "-.", true),
+            ("x<=-.5", "-.", true),
+            ("x=|y|", "=|", true),
+            ("x<=3", "<=", false),
+            ("えー...3", "...", false),
+            ("x=1...", "...", false),
+        ] {
+            let start = yomi.find(symbols).unwrap();
+            let (head, tail) = (&yomi[..start], &yomi[start + symbols.len()..]);
+            assert_eq!(is_split_in_formula(head, symbols, tail), expected, "{yomi}");
+        }
+    }
+
     #[test]
     fn test_is_number_template() {
         assert!(is_number_template("#", "#1"));
@@ -1109,13 +1196,18 @@ mod tests {
             (">3", false),
             ("x>", false),
             ("x->y", false),
-            ("x<y>", false),
+            ("50%>30%", true),
+            ("<div>", false),
+            ("x<.5", true),
+            ("x<-.5", true),
+            ("x<-1またはx>1", true),
         ] {
             let start = yomi.find(['<', '>']).unwrap();
             assert_eq!(is_inequality(yomi, start, start + 1), expected, "{yomi}");
         }
     }
 
+    /// 「3ぶんの」のあとが、分数の分子か
     #[test]
     fn test_is_followed_by_numerator() {
         for (rest, expected) in [
