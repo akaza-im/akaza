@@ -335,7 +335,7 @@ mod tests {
         assert!(
             edited("14-4gou")
                 .iter()
-                .all(|(it, _)| it.starts_with("14ー4"))
+                .all(|(it, _)| it.starts_with("14-4"))
         );
         // 長音の「-」は直す
         assert!(has(&edited("de-ta-a"), "でーたあ", Edit::Other));

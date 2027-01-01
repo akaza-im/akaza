@@ -327,6 +327,25 @@ fn test_slash() {
     assert_eq!(t.screen.preedit, "");
 }
 
+/// 数字にはさまれた「-」は、長音にせず半角のまま入力する
+#[test]
+fn test_hyphen_in_numbers() {
+    let mut t = Harness::new();
+    // 次のキーを打つまでは、「2ー」のような長音かもしれない
+    t.type_text("03-");
+    assert_eq!(t.screen.preedit, "03ー");
+    t.type_text("1234");
+    assert_eq!(t.screen.preedit, "03-1234");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "03-1234");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "03-1234");
+
+    let mut t = Harness::new();
+    t.type_text("3ra-menn");
+    assert_eq!(t.screen.preedit, "3らーめん");
+}
+
 #[test]
 fn test_slash_follows_symbol_style() {
     for style in [
