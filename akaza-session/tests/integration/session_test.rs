@@ -325,6 +325,10 @@ fn test_slash() {
     const KP_DIVIDE: u32 = 0xffaf;
     assert!(!t.session.process_key_event(&mut t.screen, KP_DIVIDE, 0, 0));
     assert_eq!(t.screen.preedit, "");
+
+    // 数字にはさまれた「/」は、半角のままになる
+    t.type_text("12/31");
+    assert_eq!(t.screen.preedit, "12/31");
 }
 
 /// 数字にはさまれた「-」は、長音にせず半角のまま入力する
