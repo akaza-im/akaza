@@ -213,6 +213,16 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 
                 seen.clear();
 
+                // 「#ばん」のような見出しは使わず、「#」と「ばん」に分けて変換する
+                if segmented_yomi.len() > 1
+                    && segmented_yomi.contains('#')
+                    && let Some(surfaces) = self.system_kana_kanji_dict.get(segmented_yomi)
+                    && !surfaces.is_empty()
+                    && (surfaces.iter()).all(|it| is_number_template(segmented_yomi, it))
+                {
+                    continue;
+                }
+
                 // TODO このへんコピペすぎるので整理必要。
                 // システム辞書にある候補を元に候補をリストアップする
                 for ScoredSurface {
@@ -224,6 +234,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         .get_scored(segmented_yomi, &*self.system_unigram_lm),
                     self.system_unigram_lm.get_cost(1),
                 ) {
+                    if is_number_template(segmented_yomi, &surface) {
+                        continue;
+                    }
                     let mut node = WordNode::new(
                         (end_pos - segmented_yomi.len()) as i32,
                         &surface,
@@ -781,6 +794,12 @@ fn with_halfwidth_digits(
     result
 }
 
+/// SKK-JISYO.L の「#がつ /#1月/」のような、「#」と「#1」を数に置き換えて使う候補かどうか
+fn is_number_template(yomi: &str, surface: &str) -> bool {
+    yomi.contains('#')
+        && (surface.split('#').skip(1)).any(|it| it.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// 「x>3」の「>」のように、語や数にはさまれた不等号かどうか。「->」「<div>」は含まない
 fn is_inequality(yomi: &str, start: usize, end: usize) -> bool {
     let is_word = |c: char| c.is_alphanumeric() || c == 'ー' || matches!(c, '(' | ')');
@@ -1072,6 +1091,15 @@ mod tests {
     use super::*;
 
     /// 「3ぶんの」のあとが、分数の分子か
+    #[test]
+    fn test_is_number_template() {
+        assert!(is_number_template("#", "#1"));
+        assert!(is_number_template("#がつ#にち", "#1月#1日"));
+        assert!(!is_number_template("#", "＃"));
+        assert!(!is_number_template("C#", "C#"));
+        assert!(!is_number_template("いちばん", "#1"));
+    }
+
     #[test]
     fn test_is_inequality() {
         for (yomi, expected) in [
