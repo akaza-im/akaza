@@ -50,6 +50,11 @@ fn test_navigation_keys_during_input() {
     let mut t = Harness::new();
     t.type_text("kisya");
     assert!(!t.send_key("C-Left"));
+    // Super は、IBus では SUPER_MASK も、fcitx5 では MOD4_MASK だけが付く
+    for modifiers in [key::MOD4_MASK, key::SUPER_MASK] {
+        let handled = (t.session).process_key_event(&mut t.screen, 0xff51, 0, modifiers);
+        assert!(!handled, "{modifiers:#x}");
+    }
     assert!(!t.send_key("Home"));
     assert_eq!(t.screen.committed, "きしゃ");
 }

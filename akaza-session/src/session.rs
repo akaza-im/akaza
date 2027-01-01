@@ -128,7 +128,8 @@ impl Session {
         if !handled
             && !is_release
             && is_editing_key(keyval)
-            && modifiers & (key::CONTROL_MASK | key::MOD1_MASK | key::SUPER_MASK) == 0
+            && modifiers & (key::CONTROL_MASK | key::MOD1_MASK | key::MOD4_MASK | key::SUPER_MASK)
+                == 0
             && !self.state.get_raw_input().is_empty()
         {
             // 割り当てた操作がなくても、確定していない文字があるうちは、カーソルや入力欄を動かさない
