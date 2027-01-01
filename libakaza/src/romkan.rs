@@ -130,7 +130,25 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
     let is_aru = rest.starts_with("ru")
         && !["ru-", "rui", "rusu"].iter().any(|it| rest.starts_with(it))
         || rest.starts_with("ruiha");
-    // 「10mgari」「10mgamaru」(あり、余る) のあと。「100mgari-do」は「100m がリード」
+    // 「まるで」「丸い」「丸 1 日」などのほかは、「maru」で始まれば「余る」とみなす
+    let is_amaru = rest.strip_prefix("maru").is_some_and(|it| {
+        let is_other = it.starts_with(|c: char| c == '-' || c.is_ascii_digit())
+            || [
+                "de", "i", "ku", "goto", "mi", "me", "ma", "ta", "ti", "chi", "tto", "kko", "kki",
+                "naga", "nage", "noma", "nomi", "nouti", "nouchi", "da", "hada", "ya", "ara",
+                "ann", "kaj", "kaz", "kari", "ko",
+            ]
+            .iter()
+            .any(|next| it.starts_with(next));
+        // 「余るでしょう」「余るみたい」「余るくらい」「余るまで」「余るだけ」
+        let is_ending = [
+            "desho", "desyo", "mita", "kura", "made", "dake", "daro", "koto",
+        ]
+        .iter()
+        .any(|next| it.starts_with(next));
+        !is_other || is_ending
+    });
+    // 「10mgari」(あり) のあと。「100mgari-do」は「100m がリード」
     let is_end = |rest: &str| {
         !rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
             || [
@@ -140,15 +158,13 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
             .any(|next| rest.starts_with(next))
     };
     is_aru
+        || is_amaru
         || [
             "rima", "rina", "risou", "rieru", "reba", "rou", "tta", "tte", "wase",
         ]
         .iter()
         .any(|it| rest.starts_with(it))
-        || ["ri", "maru"]
-            .iter()
-            .filter_map(|it| rest.strip_prefix(it))
-            .any(is_end)
+        || rest.strip_prefix("ri").is_some_and(is_end)
         || has_ending("ge", &ichidan)
         || has_ending("tae", &ichidan)
         || has_ending(
@@ -158,13 +174,154 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
         || has_ending("ma", &["ri", "reba", "rana", "razu", "tta", "tte"])
 }
 
-/// 「x=1+y」の「y」のように、式の最後にある変数 1 文字かどうか。`head` は変数の前、`tail` はあとのローマ字
-fn is_last_variable(head: &str, tail: &str) -> bool {
-    !tail.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && head.contains('=')
-        && head
-            .strip_suffix(['+', '-', '*', '/'])
-            .is_some_and(|it| it.ends_with(|c: char| c.is_ascii_alphanumeric() || c == ')'))
+/// 式のすぐあとに続く助詞など
+const WORDS_AFTER_FORMULA: [&str; 18] = [
+    "no", "to", "de", "ni", "wo", "ha", "ga", "mo", "ka", "da", "nara", "nanode", "naru", "made",
+    "yori", "shita", "sita", "deshita",
+];
+
+fn is_vowel(c: char) -> bool {
+    matches!(c, 'a' | 'i' | 'u' | 'e' | 'o')
+}
+
+/// 式の変数 1 文字のあとで、式を終えられるか。`before` は変数の前の演算子
+fn can_end_with_variable(variable: char, before: Option<char>, rest: &str) -> bool {
+    let Some(next) = rest.chars().next() else {
+        return true;
+    };
+    if !next.is_ascii_alphanumeric() {
+        // 「x=a-puru」(アープル) の「a」
+        return next != '-';
+    }
+    if is_vowel(variable) && matches!(before, None | Some('=')) {
+        // 「x=3ika」は「3 以下」、「x=ano」は「あの」
+        return ["notoki", "desu", "dearu"]
+            .iter()
+            .any(|it| rest.starts_with(it));
+    }
+    starts_with_word_after_formula(variable, rest)
+}
+
+fn starts_with_word_after_formula(variable: char, rest: &str) -> bool {
+    WORDS_AFTER_FORMULA
+        .iter()
+        // 「sha」「cha」「kyori」は別のかな
+        .filter(|it| !(**it == "ha" && matches!(variable, 's' | 'c')))
+        .filter(|it| !(**it == "yori" && !matches!(variable, 'x' | 'y')))
+        .any(|it| rest.starts_with(it))
+}
+
+/// 項から始まる `text` のうち、式とみなせる長さ。「1-y=x」「2y」「(x+1)*a」
+///
+/// `before` は項の前の演算子。`has_comparator` は、ここまでに「=」などがあったか。
+/// `is_long_vowel` は「a-i」(アーイ) のように長音かもしれない並びがあったか
+fn formula_len(
+    text: &str,
+    before: Option<char>,
+    has_comparator: bool,
+    is_long_vowel: bool,
+) -> Option<usize> {
+    // 「f(x)」の「f(」
+    let function = text
+        .strip_prefix(|c: char| c.is_ascii_alphabetic())
+        .filter(|it| it.starts_with('('));
+    let term = function.unwrap_or(text).trim_start_matches('(');
+    let open = text.len() - term.len();
+    let number = term
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(term.len());
+    let letter = (term[number..].chars().next()).filter(|c| c.is_ascii_alphabetic());
+    let mut ends = vec![];
+    if number > 0 {
+        ends.push((number, None));
+    }
+    if let Some(letter) = letter {
+        ends.push((number + 1, Some(letter)));
+        // 「x1」
+        let index = term[number + 1..]
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(term.len() - number - 1);
+        if number == 0 && index > 0 {
+            ends.push((1 + index, None));
+        }
+    }
+    let mut longest = None;
+    for (end, variable) in ends {
+        let rest = term[end..].trim_start_matches(')');
+        let len = text.len() - rest.len();
+        debug_assert!(len >= open + end);
+        let is_closed = term[end..].starts_with(')');
+        let can_end = match variable {
+            Some(variable) if !is_closed => {
+                let before = before.filter(|_| number == 0);
+                // 先頭の変数だけでは式にならない
+                can_end_with_variable(variable, before, rest)
+            }
+            _ => true,
+        };
+        if before.is_some() && can_end && (has_comparator || !is_long_vowel) {
+            longest = longest.max(Some(len));
+        }
+        let comparator = ["<=", ">=", "==", "!=", "=", "<", ">"]
+            .iter()
+            .find(|it| rest.starts_with(**it));
+        let (operator, operator_len) = match (comparator, rest.chars().next()) {
+            (Some(it), _) => ('=', it.len()),
+            (None, Some(c @ ('+' | '-' | '*' | '/'))) => (c, 1),
+            _ => continue,
+        };
+        let mut next = &rest[operator_len..];
+        if comparator.is_some() {
+            next = next.strip_prefix(['+', '-']).unwrap_or(next);
+        }
+        let is_long_vowel = is_long_vowel
+            || (matches!(operator, '-' | '/') && number == 0 && variable.is_some_and(is_vowel));
+        if let Some(it) = formula_len(
+            next,
+            Some(operator),
+            has_comparator || comparator.is_some(),
+            is_long_vowel,
+        ) {
+            longest = longest.max(Some(text.len() - next.len() + it));
+        }
+    }
+    longest
+}
+
+/// 「x=1-y」「1/y=x」のような式の範囲。「=」の左右どちらかに、演算子や変数があるもの
+fn formulas(src: &str) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = vec![];
+    if !src.contains(['=', '<', '>']) {
+        return ranges;
+    }
+    for (start, c) in src.char_indices() {
+        if ranges.last().is_some_and(|it| start < it.end) {
+            continue;
+        }
+        let head = &src[..start];
+        let is_start = match c {
+            '(' => true,
+            '0'..='9' => !head.ends_with(|c: char| c.is_ascii_digit() || c == '.'),
+            // 「ataihax=10」は「値は x=10」
+            _ if c.is_ascii_alphabetic() => {
+                !head.ends_with(|c: char| c.is_ascii_alphanumeric())
+                    || (!is_vowel(c)
+                        && c != 'n'
+                        && head.ends_with(|c: char| is_vowel(c) || c == 'n'))
+            }
+            _ => false,
+        };
+        if !is_start {
+            continue;
+        }
+        let is_right_side = head.ends_with(['=', '<', '>']);
+        if let Some(len) = formula_len(&src[start..], None, false, false)
+            && (is_right_side || src[start..start + len].contains(['=', '<', '>']))
+        {
+            ranges.push(start..start + len);
+        }
+    }
+    ranges
 }
 
 /// 「x=10」「n-1」のような、式の変数 1 文字かどうか。`head` は変数の前、`tail` はあとのローマ字
@@ -189,7 +346,6 @@ fn is_variable(head: &str, variable: char, tail: &str) -> bool {
     if !starts_with_digit(value) && !is_next_variable {
         return false;
     }
-    let is_vowel = |c: char| matches!(c, 'a' | 'i' | 'u' | 'e' | 'o');
     let is_word_start = !head.ends_with(|c: char| c.is_ascii_alphanumeric());
     match operator {
         '!' if !tail.starts_with("!=") => false,
@@ -420,10 +576,16 @@ impl RomKanConverter {
     /// かなにせず、打ったとおりに残す範囲。数字に付いた記号、単位、指数の「e」など
     /// (`docs/adr/0029-keep-letters-and-minus-with-numbers.md`)
     pub(crate) fn literals(&self, src: &str) -> Vec<Range<usize>> {
+        let formulas = if self.is_romaji() {
+            formulas(src)
+        } else {
+            vec![]
+        };
         let mut ranges = vec![];
         let mut start = 0;
         while let Some(c) = src[start..].chars().next() {
-            let len = self.literal_len(src, start);
+            let is_in_formula = formulas.iter().any(|it| it.contains(&start));
+            let len = self.literal_len(src, start, is_in_formula);
             if len > 0 {
                 ranges.push(start..start + len);
             }
@@ -432,7 +594,7 @@ impl RomKanConverter {
         ranges
     }
 
-    fn literal_len(&self, src: &str, position: usize) -> usize {
+    fn literal_len(&self, src: &str, position: usize, is_in_formula: bool) -> usize {
         // かな入力では、数字もかなのキー
         if !src.contains(|c: char| c.is_ascii_digit() && !self.is_mapped(c)) {
             return 0;
@@ -447,11 +609,10 @@ impl RomKanConverter {
             && head.chars().next_back().is_some_and(|c| {
                 c.is_ascii_lowercase() && is_variable(&head[..head.len() - 1], c, rest)
             });
-        // 「x=1-y」「x=1/y」の演算子
-        let is_before_last_variable = self.is_romaji()
-            && tail.starts_with(|c: char| c.is_ascii_lowercase())
-            && is_last_variable(&src[..position + c.len_utf8()], &tail[1..]);
         let is_literal = match c {
+            'a'..='z' | 'A'..='Z' if is_in_formula => true,
+            '-' if is_in_formula && self.is_symbol("-", "ー") => true,
+            '/' if is_in_formula && self.is_symbol("/", "・") => true,
             '-' if self.is_symbol("-", "ー") => {
                 let is_fraction = tail.strip_prefix('.').is_some_and(starts_with_digit);
                 // 「1-」のように、続きがまだないときも、打ったとおりにする
@@ -459,7 +620,6 @@ impl RomKanConverter {
                     || (can_precede_minus(head) && (starts_with_digit(tail) || is_fraction))
                     || is_minus_after_ga(head, tail)
                     || is_after_variable
-                    || is_before_last_variable
             }
             '.' if self.is_symbol(".", "。") => {
                 let before_sign = head.strip_suffix(['-', '+']).unwrap_or(head);
@@ -475,20 +635,13 @@ impl RomKanConverter {
             }
             ',' if self.is_symbol(",", "、") => ends_with_digit(head) && starts_with_digit(tail),
             '/' if self.is_symbol("/", "・") => {
-                (ends_with_digit(head) && starts_with_digit(tail))
-                    || is_after_variable
-                    || is_before_last_variable
+                (ends_with_digit(head) && starts_with_digit(tail)) || is_after_variable
             }
             // AZIK では「:」で長音を入れる
             ':' if self.is_symbol(":", "ー") => ends_with_digit(head) && starts_with_digit(tail),
             // 「A4」「PS5」
             'A'..='Z' if self.is_romaji() && uppercase_code_len(rest) > 0 => true,
-            'a'..='z'
-                if self.is_romaji()
-                    && (is_variable(head, c, tail) || is_last_variable(head, tail)) =>
-            {
-                true
-            }
+            'a'..='z' if self.is_romaji() && is_variable(head, c, tail) => true,
             'a'..='z' | 'A'..='Z' if self.is_romaji() => return self.literal_letters(head, rest),
             _ => false,
         };
@@ -1082,6 +1235,29 @@ mod tests {
             ("x=1-y", "x=1-y"),
             ("x=1+a", "x=1+a"),
             ("x=1+ka", "x=1+か"),
+            ("x=1+ynotoki", "x=1+yのとき"),
+            ("x=1+ydesu", "x=1+yです"),
+            ("x=1+anotoki", "x=1+aのとき"),
+            ("x=1/ydesu", "x=1/yです"),
+            ("1-y=x", "1-y=x"),
+            ("1/y=x", "1/y=x"),
+            ("2*y=x", "2*y=x"),
+            ("1+y=x", "1+y=x"),
+            ("1-y=xnotoki", "1-y=xのとき"),
+            ("y=(x+1)*a", "y=(x+1)*a"),
+            ("a-3=b", "a-3=b"),
+            ("f(x)=x-1", "f(x)=x-1"),
+            ("y=f(x)+1", "y=f(x)+1"),
+            ("x=2y-1", "x=2y-1"),
+            ("kotae=3-a", "こたえ=3-a"),
+            ("x=3ika", "x=3いか"),
+            ("x=3kai", "x=3かい"),
+            ("x=1+sato-", "x=1+さとー"),
+            ("namae=a-to3", "なまえ=あーと3"),
+            ("namae=a-3", "なまえ=あー3"),
+            ("10mgamarukedo", "10mgあまるけど"),
+            ("10mgamarunndesu", "10mgあまるんです"),
+            ("1mgamarui", "1mがまるい"),
             ("x!=3", "x!=3"),
             ("y=x-1", "y=x-1"),
             ("x+y=10", "x+y=10"),
