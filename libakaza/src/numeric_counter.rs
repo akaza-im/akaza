@@ -104,6 +104,16 @@ const COUNTER_DEFS: &[CounterDef] = &[
         surfaces: &["か月", "ヶ月", "箇月"],
     },
     CounterDef {
+        canonical: "かげつかん",
+        aliases: &["かげつかん"],
+        surfaces: &["ヶ月間", "か月間"],
+    },
+    CounterDef {
+        canonical: "かげつご",
+        aliases: &["かげつご"],
+        surfaces: &["ヶ月後", "か月後"],
+    },
+    CounterDef {
         canonical: "にち",
         aliases: &["にち"],
         surfaces: &["日"],
@@ -229,6 +239,31 @@ const COUNTER_DEFS: &[CounterDef] = &[
         surfaces: &["粒"],
     },
     CounterDef {
+        canonical: "きろ",
+        aliases: &["きろ"],
+        surfaces: &["キロ"],
+    },
+    CounterDef {
+        canonical: "ぎょう",
+        aliases: &["ぎょう"],
+        surfaces: &["行"],
+    },
+    CounterDef {
+        canonical: "ぎょうめ",
+        aliases: &["ぎょうめ"],
+        surfaces: &["行目"],
+    },
+    CounterDef {
+        canonical: "ぶんめ",
+        aliases: &["ぶんめ"],
+        surfaces: &["分目"],
+    },
+    CounterDef {
+        canonical: "ぱーせんと",
+        aliases: &["ぱーせんと"],
+        surfaces: &["%"],
+    },
+    CounterDef {
         canonical: "かぶ",
         aliases: &["かぶ"],
         surfaces: &["株"],
@@ -239,6 +274,214 @@ const COUNTER_DEFS: &[CounterDef] = &[
         surfaces: &["隻"],
     },
 ];
+
+/// 読みが決まった数にだけ続く語や、言語モデルに別の読みで入っている語。
+pub struct NumberWord {
+    pub yomi: &'static str,
+    pub surface: &'static str,
+    /// 言語モデルのコストを借りる語
+    pub lm_key: &'static str,
+    /// 「3か」(みっか) のように、日を「か」と読む数のときだけ使う
+    is_day: bool,
+}
+
+const fn day(yomi: &'static str, surface: &'static str, lm_key: &'static str) -> NumberWord {
+    NumberWord {
+        yomi,
+        surface,
+        lm_key,
+        is_day: true,
+    }
+}
+
+const NUMBER_WORDS: &[NumberWord] = &[
+    day("か", "日", "<NUM>日/<NUM>にち"),
+    day("かかん", "日間", "<NUM>日間/<NUM>にちかん"),
+    day("かめ", "日目", "<NUM>日目/<NUM>にちめ"),
+    day("かご", "日後", "<NUM>日後/<NUM>にちご"),
+    // 「日前」は 1 語では入っていないので、「日後」と同じとみなす
+    day("かまえ", "日前", "<NUM>日後/<NUM>にちご"),
+    // 「ひとつ目」は入っているが、「1つ目」は入っていない。意味の近い「番目」と同じとみなす
+    NumberWord {
+        yomi: "つめ",
+        surface: "つ目",
+        lm_key: "<NUM>番目/<NUM>ばんめ",
+        is_day: false,
+    },
+    // 言語モデルでは「せき」と読んでいる
+    NumberWord {
+        yomi: "ごく",
+        surface: "石",
+        lm_key: "<NUM>石/<NUM>せき",
+        is_day: false,
+    },
+    NumberWord {
+        yomi: "しな",
+        surface: "品",
+        lm_key: "<NUM>品/<NUM>ひん",
+        is_day: false,
+    },
+    NumberWord {
+        yomi: "とうしょう",
+        surface: "等賞",
+        lm_key: "<NUM>等賞/<NUM>とうしょう",
+        is_day: false,
+    },
+    // 「百均」は言語モデルにないので、上の「等賞」と同じくらい珍しいとみなす
+    NumberWord {
+        yomi: "きん",
+        surface: "均",
+        lm_key: "<NUM>等賞/<NUM>とうしょう",
+        is_day: false,
+    },
+    // 「3階」は「さんがい」と読む
+    NumberWord {
+        yomi: "がい",
+        surface: "階",
+        lm_key: "<NUM>階/<NUM>かい",
+        is_day: false,
+    },
+    NumberWord {
+        yomi: "かこくご",
+        surface: "カ国語",
+        lm_key: "<NUM>カ国/<NUM>かこく",
+        is_day: false,
+    },
+    // 「1万」に続く「ぽ」だけでは「歩」にならない
+    NumberWord {
+        yomi: "まんぽ",
+        surface: "万歩",
+        lm_key: "<NUM>歩/<NUM>ほ",
+        is_day: false,
+    },
+];
+
+/// 「二、三日」のような、隣り合う 2 つの数の読み
+const NEIGHBOR_NUMBERS: [(&str, &str, &str); 11] = [
+    ("にさん", "二、三", "2、3"),
+    ("さんよん", "三、四", "3、4"),
+    ("さんよ", "三、四", "3、4"),
+    ("さんし", "三、四", "3、4"),
+    ("しご", "四、五", "4、5"),
+    ("ごろく", "五、六", "5、6"),
+    ("ろくしち", "六、七", "6、7"),
+    ("ろくなな", "六、七", "6、7"),
+    ("しちはち", "七、八", "7、8"),
+    ("ななはち", "七、八", "7、8"),
+    ("はっく", "八、九", "8、9"),
+];
+
+/// おおよその数を表す語。「二、三日」「五、六十人」
+pub struct ApproximateNumber {
+    /// 読みの長さ
+    pub len: usize,
+    pub surfaces: Vec<String>,
+    /// 言語モデルのコストを借りる語
+    pub lm_keys: Vec<String>,
+}
+
+/// `yomi` の先頭から、「にさんにち」(二、三日) のような、おおよその数を表す語を探す。
+///
+/// 「23日」は「にじゅうさんにち」と読むので、かなで打った「にさんにち」は「23日」にしない。
+/// `head` は `yomi` の前の読み。「週に3回」「これまでに3回」の「に」のような、助詞かもしれない
+/// 場所では探さない。
+pub fn parse_approximate_numbers(head: &str, yomi: &str) -> Vec<ApproximateNumber> {
+    let is_start = head.is_empty()
+        || head.ends_with(['は', 'を', 'が', 'も', 'の', 'で', '、', '。'])
+        || ["あと", "やく", "ここ", "まだ", "もう"]
+            .iter()
+            .any(|it| head.ends_with(it));
+    if !is_start || head.ends_with("まで") {
+        return vec![];
+    }
+    let mut result = vec![];
+    for (number, kanji, digits) in &NEIGHBOR_NUMBERS {
+        let Some(rest) = yomi.strip_prefix(number) else {
+            continue;
+        };
+        for (scale, scale_kanji) in [
+            ("", ""),
+            ("じゅう", "十"),
+            ("じゅっ", "十"),
+            ("ひゃく", "百"),
+            ("びゃく", "百"),
+            ("せん", "千"),
+            ("ぜん", "千"),
+            ("まん", "万"),
+        ] {
+            let Some(rest) = rest.strip_prefix(scale) else {
+                continue;
+            };
+            // 「二、三年生」は「二、三年」+「せい」より長いので、別に作る
+            if rest.starts_with("ねんせい") {
+                let digits = scale.is_empty().then(|| format!("{digits}年生"));
+                result.push(ApproximateNumber {
+                    len: yomi.len() - rest.len() + "ねんせい".len(),
+                    surfaces: std::iter::once(format!("{kanji}{scale_kanji}年生"))
+                        .chain(digits)
+                        .collect(),
+                    lm_keys: vec!["<NUM>年生/<NUM>ねんせい".to_string()],
+                });
+                continue;
+            }
+            for alias in counter_yomi_aliases() {
+                let Some(next) = rest.strip_prefix(alias) else {
+                    continue;
+                };
+                let is_word = match *alias {
+                    // 「2、3個」「2、3度」。「のに賛同」「誤動作」などと区別する
+                    "こ" | "ど" => {
+                        next.is_empty()
+                            || next.starts_with(['の', 'を', 'は', 'も', 'し', 'か'])
+                            || ["あり", "くだ"].iter().any(|it| next.starts_with(it))
+                    }
+                    // 「会議」「会社」「会場」
+                    "かい"
+                        if ["ぎ", "しゃ", "じょう"]
+                            .iter()
+                            .any(|it| next.starts_with(it)) =>
+                    {
+                        false
+                    }
+                    // 「三姉妹」「サンシモン」「語録集」
+                    "まい" | "もん" if *number == "さんし" && scale.is_empty() => false,
+                    "しゅう" if *number == "ごろく" && scale.is_empty() => false,
+                    _ => alias.chars().count() >= MIN_COUNTER_LEN_FOR_KANA_NUMERIC,
+                };
+                let Some(canonical) = normalize_counter_yomi(alias).filter(|_| is_word) else {
+                    continue;
+                };
+                let counters = counter_surfaces_for(canonical).unwrap_or_default();
+                result.push(ApproximateNumber {
+                    len: yomi.len() - next.len(),
+                    surfaces: (counters.iter())
+                        .flat_map(|it| {
+                            let digits = scale.is_empty().then(|| format!("{digits}{it}"));
+                            std::iter::once(format!("{kanji}{scale_kanji}{it}")).chain(digits)
+                        })
+                        .collect(),
+                    lm_keys: (counters.iter())
+                        .map(|it| format!("<NUM>{it}/<NUM>{canonical}"))
+                        .collect(),
+                });
+            }
+        }
+    }
+    result
+}
+
+/// 算用数字の `value` に続けられる語
+pub fn number_words(value: i64) -> impl Iterator<Item = &'static NumberWord> {
+    let has_day_reading = matches!(value, 2..=10 | 20) || value % 10 == 4;
+    // 「444家族」のような大きな数で、日付にならない「444日」を出さない
+    (NUMBER_WORDS.iter())
+        .filter(move |it| match it.yomi {
+            "きん" => value == 100,
+            "がい" => value % 10 == 3,
+            _ => true,
+        })
+        .filter(move |it| !it.is_day || (has_day_reading && (it.yomi != "か" || value <= 31)))
+}
 
 /// COUNTER_DEFS から全エイリアスを集約した配列を返す。
 /// 手動同期の不整合を防ぐため、COUNTER_DEFS を唯一の情報源とする。
@@ -289,7 +532,15 @@ const KANA_HUNDREDS: [(&str, i64); 19] = [
     ("ひゃっ", 100),
 ];
 
-const KANA_TENS: [(&str, i64); 19] = [
+const KANA_TENS: [(&str, i64); 27] = [
+    ("きゅうじゅっ", 90),
+    ("はちじゅっ", 80),
+    ("ななじゅっ", 70),
+    ("ろくじゅっ", 60),
+    ("ごじゅっ", 50),
+    ("よんじゅっ", 40),
+    ("さんじゅっ", 30),
+    ("にじゅっ", 20),
     ("きゅうじっ", 90),
     ("はちじっ", 80),
     ("ななじっ", 70),
@@ -573,6 +824,148 @@ fn parse_kana_number_exact(s: &str) -> Option<i64> {
     i64::try_from(total).ok()
 }
 
+/// 小数点のあとの 1 桁ずつの読み。「れい」と「ろく」のように、先に一致したものを使う
+const KANA_DIGITS: [(&str, char); 15] = [
+    ("きゅう", '9'),
+    ("れい", '0'),
+    ("ぜろ", '0'),
+    ("いち", '1'),
+    ("さん", '3'),
+    ("よん", '4'),
+    ("ろく", '6'),
+    ("なな", '7'),
+    ("しち", '7'),
+    ("はち", '8'),
+    ("まる", '0'),
+    ("に", '2'),
+    ("し", '4'),
+    ("ご", '5'),
+    ("く", '9'),
+];
+/// 小数に続く語。「れいてんごう」のような、数ではない読みを小数にしないために確かめる
+const WORDS_AFTER_DECIMAL: [&str; 28] = [
+    "の",
+    "を",
+    "は",
+    "が",
+    "に",
+    "で",
+    "と",
+    "も",
+    "や",
+    "から",
+    "まで",
+    "より",
+    "くらい",
+    "ぐらい",
+    "ぱーせんと",
+    "びょう",
+    "じかん",
+    "めーとる",
+    "せんち",
+    "みり",
+    "きろ",
+    "ぐらむ",
+    "りっとる",
+    "ど",
+    "ばい",
+    "かける",
+    "たす",
+    "です",
+];
+
+/// かなで打った小数
+pub struct KanaDecimal {
+    /// 読みの長さ
+    pub len: usize,
+    /// 算用数字の表記
+    pub surface: String,
+    /// 最後の桁が「に」「し」「く」で、助詞かもしれないかどうか。「れいてんごに」の「0.52」
+    pub may_end_with_particle: bool,
+}
+
+/// 「れいてんご」(0.5) や「さんてんいちよん」(3.14) のような、かなで打った小数を `yomi` の先頭から探す。
+///
+/// `head` は `yomi` の前の読み。「3点になった」の「さんてんに」のように、助詞と区別できないものは
+/// 小数にしない。「れいてんごに」は、「0.5」と「0.52」の両方を返す。
+pub fn parse_kana_decimals(head: &str, yomi: &str) -> Vec<KanaDecimal> {
+    let Some((value, digits)) = find_kana_decimal(head, yomi) else {
+        return vec![];
+    };
+    let to_decimal = |digits: &[(&str, char)]| {
+        let kana_len: usize = digits.iter().map(|(kana, _)| kana.len()).sum();
+        let digits: String = digits.iter().map(|(_, digit)| digit).collect();
+        KanaDecimal {
+            len: yomi.find("てん").unwrap_or(0) + "てん".len() + kana_len,
+            surface: format!("{value}.{digits}"),
+            may_end_with_particle: false,
+        }
+    };
+    let is_end =
+        |rest: &str| rest.is_empty() || WORDS_AFTER_DECIMAL.iter().any(|it| rest.starts_with(it));
+    let mut whole = to_decimal(&digits);
+    let is_whole = is_end(&yomi[whole.len..]);
+    let mut result = vec![];
+    if let [shorter @ .., ("に" | "し" | "く", _)] = digits.as_slice()
+        && !shorter.is_empty()
+    {
+        whole.may_end_with_particle = true;
+        let shorter = to_decimal(shorter);
+        // 「1.5になる」「1.5くらい」
+        if is_whole || is_end(&yomi[shorter.len..]) {
+            result.push(shorter);
+        }
+    }
+    if is_whole {
+        result.push(whole);
+    } else {
+        // 「1.5にして」の「ごにし」は 3 桁に読めるが、後ろが「て」なので数にならない。
+        // 後ろの語が助詞で始まる桁の境界で、数を終わらせる
+        for count in 1..digits.len().saturating_sub(1) {
+            let shorter = to_decimal(&digits[..count]);
+            if is_end(&yomi[shorter.len..]) {
+                result.push(shorter);
+            }
+        }
+    }
+    result
+}
+
+/// 小数の整数部と、小数部の桁
+fn find_kana_decimal(head: &str, yomi: &str) -> Option<(i64, Vec<(&'static str, char)>)> {
+    let is_start = head.is_empty()
+        || head.ends_with([
+            'は', 'が', 'を', 'の', 'に', 'で', 'と', 'や', 'も', '、', '。', '(',
+        ])
+        || head.ends_with("やく");
+    if !is_start {
+        return None;
+    }
+    let (integer, tail) = yomi.split_once("てん")?;
+    let value = match integer {
+        "れい" | "ぜろ" => 0,
+        // 「視点後」「句点後」「発展後」「満点後」「千点後」
+        "し" | "く" | "はっ" | "せん" | "まん" | "おく" | "ちょう" => return None,
+        "いっ" => 1,
+        _ => parse_kana_number_exact(integer)?,
+    };
+
+    let mut digits = vec![];
+    let mut rest = tail;
+    while let Some(&(kana, digit)) = KANA_DIGITS.iter().find(|(kana, _)| rest.starts_with(kana)) {
+        digits.push((kana, digit));
+        rest = &rest[kana.len()..];
+    }
+    let is_word = match digits.as_slice() {
+        [] => true,
+        [("に" | "し" | "く", _)] => value != 0,
+        // 「10点ごと」
+        [.., ("ご", _)] => rest.starts_with('と'),
+        _ => false,
+    };
+    (!is_word).then_some((value, digits))
+}
+
 pub fn parse_numeric_prefix_surface(s: &str) -> Option<NumericPrefix> {
     parse_ascii_or_fullwidth_digits_prefix(s).or_else(|| parse_kanji_number_prefix(s))
 }
@@ -604,6 +997,17 @@ const AMBIGUOUS_NUMERAL_COUNTERS: &[(&str, &str)] =
 /// かな数詞との組み合わせでは除外する。ASCII/全角数字との組み合わせでは有効。
 const MIN_COUNTER_LEN_FOR_KANA_NUMERIC: usize = 2;
 
+/// かなの数 `number` のあとの `rest` が、続きの語があっても助数詞 `counter` で始まると言い切れるか。
+///
+/// 「ごじゅっ」「ひゃっ」のように詰まる読みは、あとに助数詞が来る。「パーセント」はほかの語にならない。
+pub fn is_certain_kana_counter(number: &str, rest: &str, counter: &str) -> bool {
+    rest.starts_with(counter)
+        && (counter == "ぱーせんと"
+            || ["じゅっ", "ひゃっ", "びゃっ", "ぴゃっ"]
+                .iter()
+                .any(|it| number.ends_with(it)))
+}
+
 pub fn parse_kana_numeric_prefix_before_counter(s: &str) -> Option<NumericPrefix> {
     let mut best: Option<NumericPrefix> = None;
     for (split, _) in s.char_indices().skip(1) {
@@ -611,9 +1015,10 @@ pub fn parse_kana_numeric_prefix_before_counter(s: &str) -> Option<NumericPrefix
         let suffix = &s[split..];
         // 助数詞が suffix に完全一致するケースのみマッチする。
         // starts_with だと「じょう」が「じ」(時) にマッチするような誤爆が起きる。
-        let matched_counter = counter_yomi_aliases()
-            .iter()
-            .any(|a| suffix == *a && a.chars().count() >= MIN_COUNTER_LEN_FOR_KANA_NUMERIC);
+        let matched_counter = counter_yomi_aliases().iter().any(|a| {
+            (suffix == *a || is_certain_kana_counter(prefix, suffix, a))
+                && a.chars().count() >= MIN_COUNTER_LEN_FOR_KANA_NUMERIC
+        });
         if !matched_counter {
             continue;
         }
@@ -703,6 +1108,11 @@ pub fn normalize_counter_key_for_lm(key: &str) -> Option<String> {
 /// 「2台/にだい」を一度確定しただけで「せんだい→1000台」「ごかい→5回」のように、
 /// 同音の一般語（仙台・誤解）を押しのけて全ての数詞候補が最上位に来てしまう。
 /// 数字で入力された読みは数値表記を明示的に望んでいるので、汎化しても競合が起きない。
+///
+/// 数の表記 (半角、全角、漢数字) の選択も覚えるため、全角と漢数字には別のキーを使う
+/// (`docs/adr/0030-learn-number-style.md`)。漢数字をほかの数にも使うのは
+/// 2〜10 だけにし、「三年」を選んだあとの「2024ねん」を「二千二十四年」に、「一度」を選んだ
+/// あとの「5ど」を「五度」にしない。
 pub fn normalize_counter_key_for_user_stats(key: &str) -> Option<String> {
     let slash_pos = key.find('/')?;
     let reading = &key[slash_pos + 1..];
@@ -710,12 +1120,119 @@ pub fn normalize_counter_key_for_user_stats(key: &str) -> Option<String> {
     if !(first.is_ascii_digit() || ('０'..='９').contains(&first)) {
         return None;
     }
-    normalize_counter_key_for_lm(key)
+    let normalized = normalize_counter_key_for_lm(key)?;
+    let style = match key.chars().next()? {
+        '0'..='9' => return Some(normalized),
+        '０'..='９' => FULLWIDTH_NUMBER,
+        _ if (2..=10).contains(&parse_numeric_prefix_surface(&key[..slash_pos])?.value) => {
+            KANJI_NUMBER
+        }
+        _ => return None,
+    };
+    Some(normalized.replacen("<NUM>", style, 1))
 }
+
+/// 学習のキーで、全角の数を表すもの。`<全角>人/<NUM>にん`
+const FULLWIDTH_NUMBER: &str = "<全角>";
+/// 学習のキーで、漢数字の数を表すもの
+const KANJI_NUMBER: &str = "<漢数字>";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_approximate_numbers() {
+        for (head, yomi, expected) in [
+            ("", "にさんにち", vec!["二、三日", "2、3日"]),
+            ("あと", "さんよんかい", vec!["三、四回", "3、4回"]),
+            ("", "ごろくじゅうにん", vec!["五、六十人"]),
+            ("", "にさんこの", vec!["二、三個", "2、3個"]),
+            ("その", "にさんどう", vec![]),
+            ("", "にさんねんせいの", vec!["二、三年生", "2、3年生"]),
+            ("", "にさんかいの", vec!["二、三回"]),
+            ("", "にさんかいじょう", vec![]),
+            ("これまで", "にさんかい", vec![]),
+            ("で", "にさんかい", vec!["二、三回"]),
+            ("", "さんしまい", vec![]),
+            ("", "さんしもん", vec![]),
+            ("", "さんしにん", vec!["三、四人"]),
+            ("", "ごろくしゅう", vec![]),
+            ("", "ごろくしゅうかん", vec!["五、六週間"]),
+            ("しゅう", "にさんかい", vec![]),
+            ("", "さんにち", vec![]),
+            ("", "にじゅうさんにち", vec![]),
+        ] {
+            let got: Vec<_> = (parse_approximate_numbers(head, yomi).into_iter())
+                .flat_map(|it| it.surfaces)
+                .collect();
+            for surface in &expected {
+                assert!(got.iter().any(|it| it == surface), "{yomi} {got:?}");
+            }
+            assert_eq!(got.is_empty(), expected.is_empty(), "{head} {yomi} {got:?}");
+        }
+    }
+
+    #[test]
+    fn test_kana_number_before_certain_counter() {
+        for (yomi, expected) in [
+            ("ごじゅっきろの", Some(50)),
+            ("ひゃっかいめの", Some(100)),
+            ("さんじゅっぱーせんとの", Some(30)),
+            ("ごじゅうぱーせんとを", Some(50)),
+            // ほかの語かもしれないので、続きがあるときは数にしない
+            ("はっけんした", None),
+            ("じゅうにんの", None),
+        ] {
+            let got = parse_kana_numeric_prefix_before_counter(yomi).map(|it| it.value);
+            assert_eq!(got, expected, "{yomi}");
+        }
+    }
+
+    #[test]
+    fn test_parse_kana_decimals() {
+        for (head, yomi, expected) in [
+            ("", "れいてんご", Some("0.5")),
+            ("", "ぜろてんれいご", Some("0.05")),
+            ("", "れいてんごぜろ", Some("0.50")),
+            ("", "さんてんいちよん", Some("3.14")),
+            ("", "いってんごばい", Some("1.5")),
+            ("", "じゅってんご", Some("10.5")),
+            ("", "れいてんにの", Some("0.2")),
+            ("しりょくは", "いってんにの", None),
+            ("しりょくは", "いってんごです", Some("1.5")),
+            ("えんしゅうりつは", "さんてんいちよん", Some("3.14")),
+            ("", "さんてんに", None),
+            ("", "さんてんになった", None),
+            ("", "さんてんせっと", None),
+            ("", "ひゃくてんまんてん", None),
+            ("", "さんてんいか", None),
+            ("", "れいてんごう", None),
+            ("", "してんご", None),
+            ("てい", "れいてんご", None),
+            ("", "れいてんごに", Some("0.5")),
+            ("", "さんてんいちよんに", Some("3.14")),
+            ("", "いってんごになる", Some("1.5")),
+            ("", "いってんごくらい", Some("1.5")),
+            ("", "いってんごにして", Some("1.5")),
+            ("", "いってんごにします", Some("1.5")),
+            ("", "さんてんいちよんにして", Some("3.14")),
+            ("", "さんてんにします", None),
+            ("", "じゅってんごとの", None),
+            ("", "まんてんごは", None),
+            ("", "せんてんご", None),
+        ] {
+            let got = parse_kana_decimals(head, yomi);
+            let surface = got.first().map(|it| it.surface.as_str());
+            assert_eq!(surface, expected, "{head} {yomi}");
+            for it in got {
+                assert!(yomi.is_char_boundary(it.len), "{yomi}");
+            }
+        }
+        let got = parse_kana_decimals("", "れいてんごに");
+        assert_eq!(got[1].surface, "0.52");
+        assert!(got[1].may_end_with_particle);
+    }
 
     #[test]
     fn test_parse_numeric_prefix_surface() {
@@ -745,8 +1262,16 @@ mod tests {
         );
         assert_eq!(
             normalize_counter_key_for_user_stats("３台/３だい"),
-            Some("<NUM>台/<NUM>だい".to_string())
+            Some("<全角>台/<NUM>だい".to_string())
         );
+        assert_eq!(
+            normalize_counter_key_for_user_stats("三台/3だい"),
+            Some("<漢数字>台/<NUM>だい".to_string())
+        );
+        // 「2024年」を「二千二十四年」にしない。「一度」は数を表すとは限らない
+        for key in ["二十五年/25ねん", "一度/1ど"] {
+            assert_eq!(normalize_counter_key_for_user_stats(key), None);
+        }
         // かな数詞の読みは正規化しない
         assert_eq!(
             normalize_counter_key_for_user_stats("1000台/せんだい"),

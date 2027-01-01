@@ -911,6 +911,28 @@ mod tests {
         assert!(generalized.is_some());
     }
 
+    /// 数の表記の選択を、ほかの数にも使う
+    #[test]
+    fn test_learn_number_style() {
+        let cost = |user_data: &UserData, surface| {
+            user_data.get_unigram_cost(&WordNode::new(0, surface, "5にん", None, false))
+        };
+        for (chosen, same, others) in [
+            ("3人", "5人", ["５人", "五人"]),
+            ("３人", "５人", ["5人", "五人"]),
+            ("三人", "五人", ["5人", "５人"]),
+        ] {
+            let mut user_data = UserData::default();
+            user_data.record_entries(&[Candidate::new("3にん", chosen, 0.0)]);
+            assert!(cost(&user_data, same).is_some(), "{chosen}");
+            for other in others {
+                assert!(cost(&user_data, other).is_none(), "{chosen} {other}");
+            }
+            assert!(user_data.forget(&Candidate::new("5にん", same, 0.0)));
+            assert!(cost(&user_data, same).is_none());
+        }
+    }
+
     /// かな数詞の読みで確定した助数詞は <NUM> 汎化しない。
     /// 「2台/にだい」を一度学習しただけで「せんだい→1000台」が「仙台」を押しのける退行を防ぐ。
     #[test]

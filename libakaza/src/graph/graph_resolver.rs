@@ -13,11 +13,13 @@ use log::info;
 use log::{debug, error, trace};
 
 use crate::graph::candidate::Candidate;
+use crate::graph::graph_builder::is_fullwidth_of_kana;
 use crate::graph::lattice_graph::{LatticeGraph, NodeCost};
 use crate::graph::reranking::ReRankingWeights;
 use crate::graph::rescoring::Rescorer;
 use crate::graph::word_node::WordNode;
 use crate::lm::base::{SystemBigramLM, SystemSkipBigramLM, SystemUnigramLM};
+use crate::numeric_counter::to_halfwidth_digits;
 use crate::user_side_data::user_data::{PairWords, UserData};
 
 /// 先頭の単語の bigram コストのうち、直前に確定した単語からのコストが占める割合。
@@ -727,7 +729,34 @@ impl GraphResolver {
             });
         }
 
+        for segment in all_paths.iter_mut().flat_map(|it| &mut it.segments) {
+            put_halfwidth_first(segment, &user_data);
+        }
         Ok(all_paths)
+    }
+}
+
+/// 「きゅうふんかかる」の「９分」のように、かなで打った数が全角のまま先頭に来たら、半角を先頭にする。
+///
+/// 言語モデルには、全角の「９分」と、数をまとめた「<NUM>分」が別の語として入っていて、前後の語によって
+/// 全角のほうが安くなる。コストを変えると「休分」のような別の語まで勝つので、並び順だけを直す。
+/// ユーザーが全角を選んで覚えさせたときは、そのままにする。
+fn put_halfwidth_first(segment: &mut [Candidate], user_data: &UserData) {
+    let Some(first) = segment.first() else {
+        return;
+    };
+    if !is_fullwidth_of_kana(&first.yomi, &first.surface) {
+        return;
+    }
+    let halfwidth = to_halfwidth_digits(&first.surface);
+    let learned_cost = |surface: &str| {
+        user_data.get_unigram_cost(&WordNode::new(0, surface, &first.yomi, None, false))
+    };
+    let is_chosen = learned_cost(&first.surface).is_some_and(|cost| {
+        learned_cost(&halfwidth).is_none_or(|halfwidth_cost| cost < halfwidth_cost)
+    });
+    if !is_chosen && let Some(index) = segment.iter().position(|it| it.surface == halfwidth) {
+        segment[..=index].rotate_right(1);
     }
 }
 
@@ -1034,6 +1063,31 @@ mod tests {
             push_top_k(&mut v, k, item, |a, b| a.0 < b.0);
         }
         v
+    }
+
+    /// かなで打った数は半角を先頭にし、全角を選んで覚えさせたあとは全角のままにする
+    #[test]
+    fn test_put_halfwidth_first() {
+        let segment = |yomi: &str, surfaces: [&str; 3]| {
+            surfaces.map(|it| Candidate::new(yomi, it, 0.0)).to_vec()
+        };
+        let surfaces = |segment: &[Candidate]| {
+            (segment.iter().map(|it| it.surface.clone())).collect::<Vec<_>>()
+        };
+        let mut user_data = UserData::default();
+        let mut words = segment("きゅうふん", ["９分", "九分", "9分"]);
+        put_halfwidth_first(&mut words, &user_data);
+        assert_eq!(surfaces(&words), ["9分", "９分", "九分"]);
+
+        // 読みも数字なら、変えない
+        let mut typed = segment("９ふん", ["９分", "九分", "9分"]);
+        put_halfwidth_first(&mut typed, &user_data);
+        assert_eq!(surfaces(&typed), ["９分", "九分", "9分"]);
+
+        user_data.record_entries(&[Candidate::new("きゅうふん", "９分", 0.0)]);
+        let mut words = segment("きゅうふん", ["９分", "九分", "9分"]);
+        put_halfwidth_first(&mut words, &user_data);
+        assert_eq!(surfaces(&words), ["９分", "九分", "9分"]);
     }
 
     #[test]

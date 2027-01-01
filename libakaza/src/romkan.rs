@@ -63,10 +63,24 @@ const PER_UNITS: [&str; 17] = [
     "h", "s", "m", "g", "l", "L", "d", "kg", "km", "cm", "mm", "mg", "ml", "mL", "dL", "min", "sec",
 ];
 /// 単位に続けて打つ語。「10km/hayai」の「h」は単位ではない
-const WORDS_AFTER_UNIT: [&str; 19] = [
+const WORDS_AFTER_UNIT: [&str; 20] = [
     "no", "wo", "ha", "ga", "ni", "de", "to", "mo", "ka", "kara", "made", "yori", "da", "ijou",
-    "ika", "gurai", "kurai", "hodo", "nara",
+    "ika", "miman", "gurai", "kurai", "hodo", "nara",
 ];
+/// 助詞や「以上」などが続くときだけ単位とみなすもの。ローマ字の一部や打ち間違いと紛らわしい
+const AMBIGUOUS_UNITS: [&str; 6] = ["mm", "g", "m", "l", "w", "v"];
+
+/// 「A4」「PS5」のような、大文字と数字の並びの長さ。なければ 0
+fn uppercase_code_len(src: &str) -> usize {
+    let digits = src.trim_start_matches(|c: char| c.is_ascii_uppercase());
+    if digits.len() == src.len() || !starts_with_digit(digits) {
+        return 0;
+    }
+    src.len()
+        - digits
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .len()
+}
 
 fn starts_with_digit(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_digit())
@@ -79,6 +93,461 @@ fn ends_with_digit(s: &str) -> bool {
 fn can_follow_unit(rest: &str) -> bool {
     !rest.starts_with(|c: char| c.is_ascii_alphabetic())
         || WORDS_AFTER_UNIT.iter().any(|it| rest.starts_with(it))
+}
+
+/// 「500gijou」の「ijou」のように、母音で始まり、前の単位と続けるとかなになってしまう語が続くか
+fn starts_with_word_joined_to_unit(rest: &str) -> bool {
+    let is_phrase = |rest: &str| {
+        !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+            || ["no", "ni", "de", "ha", "wo", "to", "mo", "ga", "da", "nara"]
+                .iter()
+                .any(|it| rest.starts_with(it))
+    };
+    rest.starts_with("ijou")
+        || ["ika", "inai"]
+            .iter()
+            .any(|it| rest.strip_prefix(it).is_some_and(is_phrase))
+        // 「100gatari」(100g あたり)。「100gatarinai」は「100 が足りない」
+        || rest
+            .strip_prefix("atari")
+            .is_some_and(|it| !it.starts_with("na") && !it.starts_with("ma"))
+}
+
+/// 「ある」「あげる」「上がる」「余る」「与える」「合わせる」から、先頭の「a」を除いたもので始まるか。
+///
+/// 「10mgagemasu」は「10mg あげます」で、「10m が」ではない。「1mgagennkai」(1m が限界) や
+/// 「1mgamarude」(1m がまるで) と区別するため、活用語尾まで見る
+fn starts_with_verb_without_a(rest: &str) -> bool {
+    let has_ending = |stem: &str, endings: &[&str]| {
+        rest.strip_prefix(stem)
+            .is_some_and(|it| endings.iter().any(|next| it.starts_with(next)))
+    };
+    // 下一段活用の語尾
+    let ichidan = [
+        "ru", "ta", "te", "ma", "na", "re", "ra", "ro", "yo", "sa", "tu", "tsu", "zu",
+    ];
+    // 「ルート」「累計」「留守」のほかは、「ru」で始まれば「ある」とみなす。「ruiha」は「あるいは」
+    let is_aru = rest.starts_with("ru")
+        && !["ru-", "rui", "rusu"].iter().any(|it| rest.starts_with(it))
+        || rest.starts_with("ruiha");
+    // 「まるで」「丸い」「丸 1 日」などのほかは、「maru」で始まれば「余る」とみなす
+    let is_amaru = rest.strip_prefix("maru").is_some_and(|it| {
+        let is_other = it.starts_with(|c: char| c == '-' || c.is_ascii_digit())
+            || [
+                "de", "i", "ku", "goto", "mi", "me", "ma", "ta", "ti", "chi", "tto", "kko", "kki",
+                "naga", "nage", "noma", "nomi", "nouti", "nouchi", "da", "hada", "ya", "ara",
+                "ann", "kaj", "kaz", "kari", "ko",
+            ]
+            .iter()
+            .any(|next| it.starts_with(next));
+        // 「余るでしょう」「余るみたい」「余るくらい」「余るまで」「余るだけ」
+        let is_ending = [
+            "desho", "desyo", "mita", "kura", "made", "dake", "daro", "koto", "tame", "tabi", "mae",
+        ]
+        .iter()
+        .any(|next| it.starts_with(next));
+        !is_other || is_ending
+    });
+    // 「10mgari」(あり) のあと。「100mgari-do」は「100m がリード」
+    let is_end = |rest: &str| {
+        !rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
+            || [
+                "no", "to", "ka", "ko", "na", "dake", "hazu", "mono", "you", "ba",
+            ]
+            .iter()
+            .any(|next| rest.starts_with(next))
+    };
+    is_aru
+        || is_amaru
+        || [
+            "rima", "rina", "risou", "rieru", "reba", "rou", "tta", "tte", "wase",
+        ]
+        .iter()
+        .any(|it| rest.starts_with(it))
+        || rest.strip_prefix("ri").is_some_and(is_end)
+        || has_ending("ge", &ichidan)
+        || has_ending("tae", &ichidan)
+        || has_ending(
+            "ga",
+            &["ru", "ri", "reba", "rou", "rana", "razu", "tta", "tte"],
+        )
+        || has_ending("ma", &["ri", "reba", "rana", "razu", "tta", "tte"])
+}
+
+/// 式のすぐあとに続く助詞など
+const WORDS_AFTER_FORMULA: [&str; 23] = [
+    "janai", "mataha", "igai", "nandesu", "tteiu", "no", "to", "de", "ni", "wo", "ha", "ga", "mo",
+    "ka", "da", "nara", "nanode", "naru", "made", "yori", "shita", "sita", "deshita",
+];
+
+fn is_vowel(c: char) -> bool {
+    matches!(c, 'a' | 'i' | 'u' | 'e' | 'o')
+}
+
+/// 「x=a」「x=2a」のように、母音の変数が語の一部と紛らわしいときに、変数のあとの語とみなすもの
+const WORDS_AFTER_SHORT_FORMULA: [&str; 15] = [
+    "notoki",
+    "desu",
+    "dearu",
+    "nara",
+    "toiu",
+    "tteiu",
+    "toshite",
+    "dakara",
+    "dattara",
+    "janai",
+    "nandesu",
+    "mataha",
+    "nitsuite",
+    "igainotoki",
+    "wo",
+];
+
+/// 式の変数 1 文字のあとで、式を終えられるか。`before` は変数の前の演算子で、「2y」のような係数の
+/// あとでは `None`。`is_kana` は、2 文字以上のローマ字でかなになる並びで始まるか
+fn can_end_with_variable(
+    variable: char,
+    before: Option<char>,
+    rest: &str,
+    is_kana: &dyn Fn(&str) -> bool,
+) -> bool {
+    let Some(next) = rest.chars().next() else {
+        return true;
+    };
+    if !next.is_ascii_alphanumeric() {
+        // 「x=a-puru」(アープル) の「a」
+        return next != '-';
+    }
+    let starts_word = is_vowel(next) || is_kana(rest);
+    // 「xi」は「ぃ」で、語の先頭には来ない
+    if variable == 'x' && starts_word {
+        return true;
+    }
+    if is_vowel(variable) && matches!(before, None | Some('=')) {
+        // 「x=3ika」は「3 以下」、「x=ano」は「あの」
+        return WORDS_AFTER_SHORT_FORMULA
+            .iter()
+            .any(|it| rest.starts_with(it));
+    }
+    // 「1+yigai」「1+ynandesu」のように、かなにならない英字。「3kmade」の「k」は単位の一部
+    let can_be_variable = before.is_some()
+        || matches!(variable, 'a' | 'b' | 'n' | 't' | 'y' | 'z')
+        || matches!(next, 'd' | 'j')
+        || rest.starts_with("mataha");
+    let is_unconverted = match variable {
+        // 「njanai」(んじゃない) で始まる語はない
+        'n' => !is_vowel(next) && !matches!(next, 'n' | 'y'),
+        _ => !is_vowel(variable) && !is_kana(&format!("{variable}{rest}")),
+    };
+    (can_be_variable && is_unconverted && starts_word)
+        || starts_with_word_after_formula(variable, rest)
+}
+
+/// 変数とつなげるとかなになるが、変数のあとの語とみなせるもの。「1+ano」「1+tto」「1+xigai」
+fn starts_with_word_after_formula(variable: char, rest: &str) -> bool {
+    WORDS_AFTER_FORMULA
+        .iter()
+        // 「sha」「cha」「kyori」は別のかな
+        .filter(|it| !(**it == "ha" && matches!(variable, 's' | 'c')))
+        .filter(|it| !(**it == "yori" && !matches!(variable, 'x' | 'y')))
+        // 「x=1+ika」は「イカ」
+        .filter(|it| !(**it == "ka" && variable == 'i'))
+        // 「x=1+kigai」は「危害」
+        .filter(|it| !(**it == "igai" && !is_vowel(variable)))
+        .any(|it| rest.starts_with(it))
+}
+
+/// 「pa-n=100」(パーン) の「n」のように、長音のあとの「ん」か
+fn is_n_after_long_vowel(head: &str, c: char) -> bool {
+    let mut before = head.chars().rev();
+    c == 'n'
+        && before.next() == Some('-')
+        && before.next().is_some_and(is_vowel)
+        && before.next().is_some_and(|c| c.is_ascii_alphabetic())
+}
+
+/// 「1.5」「1,000」「1e-3」の長さ
+fn number_len(text: &str) -> usize {
+    let mut len = 0;
+    for (index, c) in text.char_indices() {
+        let next = &text.as_bytes()[index + 1..];
+        let is_separator =
+            c == ',' && len > 0 && next.len() >= 3 && next[..3].iter().all(u8::is_ascii_digit);
+        if !(c.is_ascii_digit()
+            || is_separator
+            || (c == '.' && starts_with_digit(&text[index + 1..])))
+        {
+            break;
+        }
+        len = index + 1;
+    }
+    if len > 0
+        && let Some(exponent) = text[len..].strip_prefix('e')
+    {
+        let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+        if starts_with_digit(digits) {
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
+            return text.len() - digits.len() + end;
+        }
+    }
+    len
+}
+
+/// 項から始まる `text` のうち、式とみなせる長さ。「1-y=x」「2y」「(x+1)*a」
+///
+/// `before` は項の前の演算子。`has_comparator` は、ここまでに「=」などがあったか。
+/// `is_long_vowel` は「a-i」(アーイ) のように長音かもしれない並びがあったか
+fn formula_len(
+    text: &str,
+    before: Option<char>,
+    has_comparator: bool,
+    is_long_vowel: bool,
+    is_kana: &dyn Fn(&str) -> bool,
+) -> Option<usize> {
+    // 「f(x)」の「f(」
+    let function = text
+        .strip_prefix(|c: char| c.is_ascii_alphabetic())
+        .filter(|it| it.starts_with('('));
+    let mut term = function.unwrap_or(text);
+    // 「(-2*y)」の符号。「|y|」は絶対値
+    while let Some(it) = term.strip_prefix(['(', '|']) {
+        term = it.strip_prefix(['+', '-']).unwrap_or(it);
+    }
+    let open = text.len() - term.len();
+    let number = number_len(term);
+    let letter = (term[number..].chars().next()).filter(|c| c.is_ascii_alphabetic());
+    let mut ends = vec![];
+    if number > 0 {
+        ends.push((number, None));
+        // 「50kg=x」「5%=x」
+        let unit = (UNITS.iter().chain(&["%"]))
+            .filter(|unit| term[number..].starts_with(**unit))
+            .map(|unit| number + unit.len())
+            .filter(|end| !term[*end..].starts_with(|c: char| c.is_ascii_alphanumeric()))
+            .max();
+        ends.extend(unit.map(|end| (end, None)));
+    }
+    if let Some(letter) = letter {
+        ends.push((number + 1, Some(letter)));
+        // 「x1」
+        let index = term[number + 1..]
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(term.len() - number - 1);
+        if number == 0 && index > 0 {
+            ends.push((1 + index, None));
+        }
+    }
+    let mut longest = None;
+    for (end, variable) in ends {
+        let rest = term[end..].trim_start_matches([')', '|']);
+        let len = text.len() - rest.len();
+        debug_assert!(len >= open + end);
+        let is_closed = term[end..].starts_with([')', '|']);
+        let can_end = match variable {
+            Some(variable) if !is_closed => {
+                let before = before.filter(|_| number == 0);
+                // 先頭の変数だけでは式にならない
+                can_end_with_variable(variable, before, rest, is_kana)
+            }
+            _ => true,
+        };
+        if before.is_some() && can_end && (has_comparator || !is_long_vowel) {
+            longest = longest.max(Some(len));
+        }
+        let comparator = ["<=", ">=", "==", "!=", "=", "<", ">"]
+            .iter()
+            .find(|it| rest.starts_with(**it));
+        let (operator, operator_len) = match (comparator, rest.chars().next()) {
+            (Some(it), _) => ('=', it.len()),
+            (None, Some(c @ ('+' | '-' | '*' | '/' | '^'))) => (c, 1),
+            // 「(x+1)(x-1)」「2(x+1)」
+            (None, Some('(')) if is_closed || variable.is_none() => ('*', 0),
+            _ => continue,
+        };
+        let next = &rest[operator_len..];
+        let next = next.strip_prefix(['+', '-']).unwrap_or(next);
+        let is_long_vowel = is_long_vowel
+            || (matches!(operator, '-' | '/')
+                && before.is_none()
+                && number == 0
+                && variable.is_some_and(is_vowel));
+        if let Some(it) = formula_len(
+            next,
+            Some(operator),
+            has_comparator || comparator.is_some(),
+            is_long_vowel,
+            is_kana,
+        ) {
+            longest = longest.max(Some(text.len() - next.len() + it));
+        }
+    }
+    longest
+}
+
+/// 「x=1-y」「1/y=x」のような式の範囲。「=」の左右どちらかに、演算子や変数があるもの
+fn formulas(src: &str, is_kana: &dyn Fn(&str) -> bool) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = vec![];
+    if !src.contains(['=', '<', '>']) {
+        return ranges;
+    }
+    for (start, c) in src.char_indices() {
+        if ranges.last().is_some_and(|it| start < it.end) {
+            continue;
+        }
+        let head = &src[..start];
+        let is_start = match c {
+            '(' | '|' => true,
+            '.' => !ends_with_digit(head) && starts_with_digit(&src[start + 1..]),
+            // 「-x=3」
+            '-' | '+' => head.is_empty() || head.ends_with(','),
+            '0'..='9' => !head.ends_with(|c: char| c.is_ascii_digit() || c == '.'),
+            // 「ataihax=10」は「値は x=10」
+            _ if c.is_ascii_alphabetic() => {
+                (!head.ends_with(|c: char| c.is_ascii_alphanumeric())
+                    && !is_n_after_long_vowel(head, c))
+                    || (!is_vowel(c)
+                        && c != 'n'
+                        && head.ends_with(|c: char| is_vowel(c) || c == 'n'))
+            }
+            _ => false,
+        };
+        if !is_start {
+            continue;
+        }
+        let sign = matches!(c, '-' | '+') as usize;
+        // 「x=1-a,2-b」の「2-b」も右辺
+        let is_right_side = head.ends_with(['=', '<', '>'])
+            || (head.ends_with(',') && ranges.last().is_some_and(|it| it.end + 1 == start));
+        if let Some(len) = formula_len(&src[start + sign..], None, false, false, is_kana)
+            && (is_right_side || src[start..start + sign + len].contains(['=', '<', '>']))
+        {
+            ranges.push(start..start + sign + len);
+        }
+    }
+    ranges
+}
+
+/// 「x=10」「n-1」のような、式の変数 1 文字かどうか。`head` は変数の前、`tail` はあとのローマ字
+fn is_variable(head: &str, variable: char, tail: &str) -> bool {
+    let Some(operator) = tail.chars().next() else {
+        return false;
+    };
+    // 「x<=10」「x!=3」のような 2 文字の演算子を先に調べる
+    let value = ["<=", ">=", "==", "!="]
+        .iter()
+        .find_map(|it| tail.strip_prefix(it))
+        .unwrap_or(&tail[operator.len_utf8()..]);
+    let value = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let value = match value.strip_prefix('.') {
+        Some(fraction) if starts_with_digit(fraction) => fraction,
+        _ => value,
+    };
+    // 「y=x+1」「x+y=10」「x=y」。「a-i」は「あーい」なので、「-」のあとは数字だけ
+    let is_next_variable = operator != '-'
+        && value.starts_with(|c: char| c.is_ascii_lowercase())
+        && !value[1..].starts_with(|c: char| c.is_ascii_alphanumeric());
+    if !starts_with_digit(value) && !is_next_variable {
+        return false;
+    }
+    let is_word_start = !head.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && !is_n_after_long_vowel(head, variable);
+    match operator {
+        '!' if !tail.starts_with("!=") => false,
+        // 「ataihax=10」でも、子音のあとに「=」は来ない
+        '=' | '<' | '>' | '+' | '*' | '!' => {
+            is_word_start
+                || (!is_vowel(variable)
+                    && variable != 'n'
+                    && head.ends_with(|c: char| is_vowel(c) || c == 'n'))
+        }
+        // 「a-3」は「あー3」
+        '-' => is_word_start && !is_vowel(variable),
+        // 「x/2」。「a/i」は「あ・い」
+        '/' => is_word_start && !is_vowel(variable) && !value.starts_with(is_vowel),
+        _ => false,
+    }
+}
+
+/// 数と単位のあいだに入る位
+const MAGNITUDES: [&str; 7] = ["mann", "man", "senn", "sen", "oku", "tyou", "chou"];
+
+/// 負の値になりやすい、かなで打つ単位
+const SIGNED_COUNTERS: [&str; 12] = [
+    "do",
+    "enn",
+    "en",
+    "%",
+    "pa-sento",
+    "pa-sennto",
+    "pointo",
+    "poinnto",
+    "tenn",
+    "ten",
+    "kenn",
+    "ken",
+];
+
+/// 「ガー」「モー」で終わるカタカナ語の、「-」の前までのローマ字。「-100円」が続いても長音にする
+const KATAKANA_ENDINGS: [&str; 7] = [
+    "buroga", "finga", "finnga", "binega", "debaga", "esukimo", "eskimo",
+];
+/// 語の先頭から打ったときだけ、カタカナ語とみなすもの。「将来が」「期待が」「受信が」と紛らわしい
+const KATAKANA_WORDS: [&str; 16] = [
+    "taiga", "shuga", "syuga", "toriga", "hanga", "hannga", "singa", "sinnga", "shinga", "shinnga",
+    "jaga", "zyaga", "ringa", "rinnga", "reiga", "raiga",
+];
+
+/// 助詞の「が」「も」のあとの「-」を負号とみなせるか。`tail` は「-」のあと。
+///
+/// 「ハンバーガー3個」「タイガー5」と紛らわしいので、負の値になりやすい単位が続くときだけにする
+fn is_minus_after_ga(head: &str, tail: &str) -> bool {
+    let is_particle = ["ga", "mo"].iter().any(|particle| {
+        head.strip_suffix(particle)
+            .is_some_and(|it| it.ends_with(['a', 'i', 'u', 'e', 'o', 'n']))
+    });
+    let is_katakana = KATAKANA_ENDINGS.iter().any(|it| head.ends_with(it))
+        || (KATAKANA_WORDS.iter())
+            .filter_map(|it| head.strip_suffix(it))
+            .any(|it| !it.ends_with(|c: char| c.is_ascii_alphabetic()));
+    if !starts_with_digit(tail.strip_prefix('.').unwrap_or(tail)) {
+        return false;
+    }
+    let unit = tail.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ','));
+    let unit = (MAGNITUDES.iter())
+        .find_map(|it| unit.strip_prefix(it))
+        .unwrap_or(unit);
+    // 「-5m」。「-3mai」(3 枚) の「m」は単位ではない
+    let is_short_unit = (AMBIGUOUS_UNITS.iter())
+        .filter_map(|it| unit.strip_prefix(it))
+        .any(|it| !it.starts_with(|c: char| c.is_ascii_alphabetic()));
+    is_particle
+        && !is_katakana
+        && (is_short_unit
+            || unit.starts_with(|c: char| c.is_ascii_uppercase())
+            || (UNITS.iter().chain(&SIGNED_COUNTERS)).any(|it| unit.starts_with(it)))
+}
+
+/// 数のあとの単位まで含めて終わっているか。「-10mV」「5do」
+fn ends_with_quantity(head: &str) -> bool {
+    // 「-2m/s」「-2km/h」
+    let head = (head.rsplit_once('/'))
+        .filter(|(_, per)| PER_UNITS.contains(per))
+        .map_or(head, |(it, _)| it);
+    // 「-1.5V」のような大文字は、すべて単位とみなす
+    let without_uppercase = head.trim_end_matches(|c: char| c.is_ascii_uppercase());
+    let ends_with_number = |head: &str| {
+        let is_digit = ends_with_digit(head);
+        is_digit
+            || (MAGNITUDES.iter())
+                .filter_map(|it| head.strip_suffix(it))
+                .any(ends_with_digit)
+    };
+    ends_with_number(without_uppercase)
+        || (UNITS.iter().chain(&AMBIGUOUS_UNITS).chain(&SIGNED_COUNTERS))
+            .filter_map(|it| head.strip_suffix(it))
+            .any(ends_with_number)
 }
 
 /// 続く「-」を長音ではなく負号とみなせるところかどうか。
@@ -97,13 +566,7 @@ fn can_precede_minus(head: &str) -> bool {
         })
     });
     // 「-5から-1まで」。「カラー1」と違い、数のあとにある
-    let after_number = head.strip_suffix("kara").is_some_and(|it| {
-        let it = ["do", "enn", "en", "%", "kg", "cm", "km"]
-            .iter()
-            .find_map(|unit| it.strip_suffix(unit))
-            .unwrap_or(it);
-        ends_with_digit(it)
-    });
+    let after_number = head.strip_suffix("kara").is_some_and(ends_with_quantity);
     is_particle || after_number
 }
 
@@ -219,10 +682,24 @@ impl RomKanConverter {
     /// かなにせず、打ったとおりに残す範囲。数字に付いた記号、単位、指数の「e」など
     /// (`docs/adr/0029-keep-letters-and-minus-with-numbers.md`)
     pub(crate) fn literals(&self, src: &str) -> Vec<Range<usize>> {
+        let formulas = if self.is_romaji() {
+            formulas(src, &|text| {
+                self.romkan_map.iter().any(|(key, kana)| {
+                    // 「zj」は「↓」
+                    key.len() > 1
+                        && kana.starts_with(|c| ('ぁ'..='ん').contains(&c))
+                        && key.starts_with(|c: char| c.is_ascii_lowercase())
+                        && text.starts_with(key.as_str())
+                })
+            })
+        } else {
+            vec![]
+        };
         let mut ranges = vec![];
         let mut start = 0;
         while let Some(c) = src[start..].chars().next() {
-            let len = self.literal_len(src, start);
+            let is_in_formula = formulas.iter().any(|it| it.contains(&start));
+            let len = self.literal_len(src, start, is_in_formula);
             if len > 0 {
                 ranges.push(start..start + len);
             }
@@ -231,9 +708,9 @@ impl RomKanConverter {
         ranges
     }
 
-    fn literal_len(&self, src: &str, position: usize) -> usize {
+    fn literal_len(&self, src: &str, position: usize, is_in_formula: bool) -> usize {
         // かな入力では、数字もかなのキー
-        if !src.contains(|c: char| c.is_ascii_digit() && !self.is_mapped(c)) {
+        if !is_in_formula && !src.contains(|c: char| c.is_ascii_digit() && !self.is_mapped(c)) {
             return 0;
         }
         let (head, rest) = src.split_at(position);
@@ -241,25 +718,46 @@ impl RomKanConverter {
             return 0;
         };
         let tail = &rest[c.len_utf8()..];
+        // 「x-1」「x/2」の「x」のあとか
+        let is_after_variable = self.is_romaji()
+            && head.chars().next_back().is_some_and(|c| {
+                c.is_ascii_lowercase() && is_variable(&head[..head.len() - 1], c, rest)
+            });
         let is_literal = match c {
+            'a'..='z' | 'A'..='Z' if is_in_formula => true,
+            '-' if is_in_formula && self.is_symbol("-", "ー") => true,
+            '/' if is_in_formula && self.is_symbol("/", "・") => true,
             '-' if self.is_symbol("-", "ー") => {
                 let is_fraction = tail.strip_prefix('.').is_some_and(starts_with_digit);
-                (ends_with_digit(head) && starts_with_digit(tail))
+                // 「1-」のように、続きがまだないときも、打ったとおりにする
+                (ends_with_digit(head) && (starts_with_digit(tail) || tail.is_empty()))
                     || (can_precede_minus(head) && (starts_with_digit(tail) || is_fraction))
+                    || is_minus_after_ga(head, tail)
+                    || is_after_variable
             }
             '.' if self.is_symbol(".", "。") => {
                 let before_sign = head.strip_suffix(['-', '+']).unwrap_or(head);
                 (starts_with_digit(tail)
-                    && (ends_with_digit(head) || can_precede_minus(before_sign)))
+                    && (is_in_formula
+                        // 「x=1/.5」は式に含まれる
+                        || ends_with_digit(head)
+                        || can_precede_minus(before_sign)
+                        // 「気温が-.5度」
+                        || (head.ends_with('-') && is_minus_after_ga(before_sign, rest))))
                     // 「1.準備」のような、先頭の番号
                     || (!head.is_empty()
                         && head.bytes().all(|it| it.is_ascii_digit())
                         && tail.starts_with(|it: char| it.is_ascii_alphabetic()))
             }
             ',' if self.is_symbol(",", "、") => ends_with_digit(head) && starts_with_digit(tail),
-            '/' if self.is_symbol("/", "・") => ends_with_digit(head) && starts_with_digit(tail),
+            '/' if self.is_symbol("/", "・") => {
+                (ends_with_digit(head) && starts_with_digit(tail)) || is_after_variable
+            }
             // AZIK では「:」で長音を入れる
             ':' if self.is_symbol(":", "ー") => ends_with_digit(head) && starts_with_digit(tail),
+            // 「A4」「PS5」
+            'A'..='Z' if self.is_romaji() && uppercase_code_len(rest) > 0 => true,
+            'a'..='z' if self.is_romaji() && is_variable(head, c, tail) => true,
             'a'..='z' | 'A'..='Z' if self.is_romaji() => return self.literal_letters(head, rest),
             _ => false,
         };
@@ -317,6 +815,7 @@ impl RomKanConverter {
         // 「10km/h」「5m/s」
         if self.is_symbol("/", "・") {
             let numerator = match unit {
+                0 if rest.starts_with("mm/") => 2,
                 0 if rest.starts_with(['g', 'm', 'l']) => 1,
                 _ => unit,
             };
@@ -331,6 +830,17 @@ impl RomKanConverter {
                 return numerator + 1 + len;
             }
         }
+        // 「500gijou」(500g 以上)。「gi」を「ぎ」にしない。「dai1gijou」は「第1議場」
+        let number = head.trim_end_matches(|c: char| c.is_ascii_digit());
+        if unit == 0
+            && !number.ends_with("dai")
+            && let Some(unit) = (AMBIGUOUS_UNITS.iter()).find(|it| {
+                rest.strip_prefix(**it)
+                    .is_some_and(starts_with_word_joined_to_unit)
+            })
+        {
+            return unit.len();
+        }
         unit
     }
 
@@ -342,7 +852,14 @@ impl RomKanConverter {
                 .any(|key| key.starts_with(&unit[..2]))
         };
         // 「3mgurai」は「3m」「ぐらい」で、「3mg」ではない
-        if rest.get(1..).is_some_and(|it| it.starts_with("gurai")) {
+        if (rest.get(1..)).is_some_and(|it| it.starts_with("gurai") || it.starts_with("goto")) {
+            return 0;
+        }
+        // 「1mgatarinai」は「1m」「が足りない」。「1mgaru」「1mgatari」は「1mg」のまま
+        if let Some(next) = rest.strip_prefix("mga")
+            && !starts_with_verb_without_a(next)
+            && !starts_with_word_joined_to_unit(&rest[2..])
+        {
             return 0;
         }
         let unit = (UNITS.iter())
@@ -365,6 +882,23 @@ impl RomKanConverter {
     /// `key` が、標準の表のとおりの記号に割り当てられているかどうか。かな入力では、かなのキー
     fn is_symbol(&self, key: &str, kana: &str) -> bool {
         self.romkan_map.get(key).is_some_and(|it| it == kana)
+    }
+
+    /// 大文字で始まり、全体を英字のまま入力するローマ字かどうか。
+    ///
+    /// 「IME」や「Android」はそのまま入力し、「A4saizu」は「A4」のあとをかなにする。
+    /// 「K8s」「I18n」のように、母音がなければかなではない。
+    /// 「iPhone」のように、2 文字目から大文字のものも、そのまま入力する。
+    pub fn is_latin_input(&self, src: &str) -> bool {
+        let code_len = uppercase_code_len(src);
+        let is_code_with_kana = code_len > 0
+            && self.is_romaji()
+            && src[code_len..]
+                .split(|c: char| !c.is_ascii_lowercase())
+                .next()
+                .is_some_and(|it| it.contains(['a', 'i', 'u', 'e', 'o']));
+        (src.starts_with(|c: char| c.is_ascii_uppercase()) && !is_code_with_kana)
+            || (self.is_romaji() && starts_with_product_name(src))
     }
 
     /// `src` の末尾の文字を、かなにせずに残しているかどうか
@@ -462,6 +996,14 @@ impl RomKanConverter {
     }
 }
 
+/// 「iPhone」「iOS」「eBay」のように、小文字の i か e に大文字の子音が続く名前で始まるか
+fn starts_with_product_name(src: &str) -> bool {
+    src.strip_prefix(['i', 'e']).is_some_and(|rest| {
+        rest.starts_with(|c: char| c.is_ascii_uppercase() && !"AIUEO".contains(c))
+            || rest.starts_with("OS")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use log::LevelFilter;
@@ -556,7 +1098,8 @@ mod tests {
             ("-5do", "-5ど"),
             // 長音
             ("ra-menn", "らーめん"),
-            ("2-", "2ー"),
+            ("2-", "2-"),
+            ("2-ru", "2ーる"),
             ("3ra-menn", "3らーめん"),
             ("1-ru", "1ーる"),
             ("ko-su2", "こーす2"),
@@ -739,6 +1282,10 @@ mod tests {
             ("3kmaruita", "3kmあるいた"),
             ("10kgyaseta", "10kgやせた"),
             ("2000kcalno", "2000kcalの"),
+            ("A4saizu", "A4さいず"),
+            ("kamihaB5de", "かみはB5で"),
+            ("PS5wo", "PS5を"),
+            ("Kyou3ji", "きょう3じ"),
             ("3kai", "3かい"),
             ("3kyaku", "3きゃく"),
             ("3gatsu", "3がつ"),
@@ -759,6 +1306,164 @@ mod tests {
             ("10kmz/h", "10km・h"),
             ("kg", "kg"),
             ("3mgurai", "3mぐらい"),
+            ("10mgoto", "10mごと"),
+            // 「m」のあとの「が」と「mg」
+            ("1mgatarinai", "1mがたりない"),
+            ("100mgahasireru", "100mがはしれる"),
+            ("1mgwo", "1mgを"),
+            ("500mgga", "500mgが"),
+            ("1mgaru", "1mgある"),
+            ("100mgarebajuubunn", "100mgあればじゅうぶん"),
+            ("10mgataeru", "10mgあたえる"),
+            ("5mgawaseru", "5mgあわせる"),
+            ("10mgagemasu", "10mgあげます"),
+            ("10mgagenai", "10mgあげない"),
+            ("10mgagatta", "10mgあがった"),
+            ("10mgamaru", "10mgあまる"),
+            ("1mgagennkai", "1mがげんかい"),
+            ("1mgamarude", "1mがまるで"),
+            ("100mgari-do", "100mがりーど"),
+            ("100mgarekidai", "100mがれきだい"),
+            ("100mgari", "100mgあり"),
+            ("10mgarunndesu", "10mgあるんです"),
+            ("10mgaruiha", "10mgあるいは"),
+            ("100mgaru-to", "100mがるーと"),
+            ("100mgaruikei", "100mがるいけい"),
+            ("100mgarimasu", "100mgあります"),
+            ("1mgatari", "1mgあたり"),
+            // 母音で始まる語の前の単位
+            ("500gijou", "500gいじょう"),
+            ("5mmika", "5mmいか"),
+            ("5mikasa", "5みかさ"),
+            ("500ga", "500が"),
+            ("1miri", "1みり"),
+            ("10giga", "10ぎが"),
+            ("60km/hmimann", "60km/hみまん"),
+            ("5mm/h", "5mm/h"),
+            ("10mman", "10mまん"),
+            // 式の変数
+            ("x=10kg", "x=10kg"),
+            ("y=x+1", "y=x+1"),
+            ("x=-.5", "x=-.5"),
+            ("x<=10", "x<=10"),
+            ("x=1+y", "x=1+y"),
+            ("x=2*y", "x=2*y"),
+            ("x=1-y", "x=1-y"),
+            ("x=1+a", "x=1+a"),
+            ("x=1+ka", "x=1+か"),
+            ("x=1+ynotoki", "x=1+yのとき"),
+            ("x=1+ydesu", "x=1+yです"),
+            ("x=1+anotoki", "x=1+aのとき"),
+            ("x=1/ydesu", "x=1/yです"),
+            ("x=1+yigainotoki", "x=1+yいがいのとき"),
+            ("x=1+ynandesu", "x=1+yなんです"),
+            ("x=1+ytteiu", "x=1+yっていう"),
+            ("x=1-yigai", "x=1-yいがい"),
+            ("x=2yigai", "x=2yいがい"),
+            ("x=1+xigai", "x=1+xいがい"),
+            ("x=1/(-2*y)", "x=1/(-2*y)"),
+            ("x=1/(2)", "x=1/(2)"),
+            ("x=1/.5", "x=1/.5"),
+            ("x=1-.5", "x=1-.5"),
+            ("x=1/-.25", "x=1/-.25"),
+            ("x=1+y.", "x=1+y。"),
+            (".5=x", ".5=x"),
+            ("50kg=x", "50kg=x"),
+            ("5%<x", "5%<x"),
+            ("f(1e3)=1", "f(1e3)=1"),
+            ("x=1,000+y", "x=1,000+y"),
+            ("x=1--5", "x=1--5"),
+            ("x=1+-y", "x=1+-y"),
+            ("x=1/|y|", "x=1/|y|"),
+            ("2(x+1)=y", "2(x+1)=y"),
+            ("f((x+1)(x-1))=1", "f((x+1)(x-1))=1"),
+            ("x=1/(-2)", "x=1/(-2)"),
+            ("x=1-(-2)", "x=1-(-2)"),
+            ("x=-(y-1)", "x=-(y-1)"),
+            ("-x-1=y", "-x-1=y"),
+            ("x=3kg", "x=3kg"),
+            ("x=1+kigai", "x=1+きがい"),
+            ("x=1+zjanai", "x=1+zじゃない"),
+            ("x=2kjanai", "x=2kじゃない"),
+            ("x=2adesu", "x=2aです"),
+            ("a=-b", "a=-b"),
+            ("x=a-b", "x=a-b"),
+            ("f(x,y)=x-y", "f(x、y)=x-y"),
+            ("suki=ai", "すき=あい"),
+            ("namae=a-to", "なまえ=あーと"),
+            ("x=2xijou", "x=2xいじょう"),
+            ("x=3kmmade", "x=3kmまで"),
+            ("x=5cmijou", "x=5cmいじょう"),
+            ("1-y=x", "1-y=x"),
+            ("1/y=x", "1/y=x"),
+            ("2*y=x", "2*y=x"),
+            ("1+y=x", "1+y=x"),
+            ("1-y=xnotoki", "1-y=xのとき"),
+            ("y=(x+1)*a", "y=(x+1)*a"),
+            ("a-3=b", "a-3=b"),
+            ("f(x)=x-1", "f(x)=x-1"),
+            ("y=f(x)+1", "y=f(x)+1"),
+            ("x=2y-1", "x=2y-1"),
+            ("kotae=3-a", "こたえ=3-a"),
+            ("x=3ika", "x=3いか"),
+            ("x=3kai", "x=3かい"),
+            ("x=1+sato-", "x=1+さとー"),
+            ("namae=a-to3", "なまえ=あーと3"),
+            ("namae=a-3", "なまえ=あー3"),
+            ("10mgamarukedo", "10mgあまるけど"),
+            ("10mgamarunndesu", "10mgあまるんです"),
+            ("1mgamarui", "1mがまるい"),
+            ("10mgamarutame", "10mgあまるため"),
+            ("x=1+ika", "x=1+いか"),
+            ("basho=1-a,2-b", "ばしょ=1-a、2-b"),
+            ("heya=3-a-2", "へや=3-a-2"),
+            ("pa-n=100enn", "ぱーん=100えん"),
+            ("x-n=3", "x-n=3"),
+            ("x!=3", "x!=3"),
+            ("y=x-1", "y=x-1"),
+            ("x+y=10", "x+y=10"),
+            ("x=y=1", "x=y=1"),
+            ("a-i", "あーい"),
+            ("a/i", "あ・い"),
+            ("y=x/2", "y=x/2"),
+            ("x/y=2", "x/y=2"),
+            ("dai1gijou", "だい1ぎじょう"),
+            ("ataiha,y=-1", "あたいは、y=-1"),
+            ("x-1", "x-1"),
+            ("a-3", "あー3"),
+            ("x+1", "x+1"),
+            // 「が」のあとの負号
+            ("kionnga-5do", "きおんが-5ど"),
+            ("sagakuga-500enn", "さがくが-500えん"),
+            ("riekiga-3mannenn", "りえきが-3まんえん"),
+            ("hanba-ga-3ko", "はんばーがー3こ"),
+            ("hanba-ga-300enn", "はんばーがー300えん"),
+            ("taiga-5do", "たいがー5ど"),
+            ("kionnga-5", "きおんがー5"),
+            ("hanga-100enn", "はんがー100えん"),
+            ("buroga-500enn", "ぶろがー500えん"),
+            ("esukimo-100enn", "えすきもー100えん"),
+            ("shouraiga-5%", "しょうらいが-5%"),
+            ("iraiga-3kenn", "いらいが-3けん"),
+            ("taihannga-5%", "たいはんが-5%"),
+            ("kouhannga-5%", "こうはんが-5%"),
+            ("sukoaga-3tenn", "すこあが-3てん"),
+            ("kionnga-.5do", "きおんが-.5ど"),
+            ("kionnmo-.5do", "きおんも-.5ど"),
+            ("dennatuga-1.5V", "でんあつが-1.5V"),
+            ("-1.5Vkara-0.5V", "-1.5Vから-0.5V"),
+            ("-2m/skara-1m/s", "-2m/sから-1m/s"),
+            ("-2km/hkara-1km/h", "-2km/hから-1km/h"),
+            ("sokudoga-2m/s", "そくどが-2m/s"),
+            ("-10mannennkara-5mannenn", "-10まんえんから-5まんえん"),
+            ("-10pa-sentokara-5pa-sento", "-10ぱーせんとから-5ぱーせんと"),
+            ("zougennga-3kenn", "ぞうげんが-3けん"),
+            ("hyoukouga-5m", "ひょうこうが-5m"),
+            ("taiga-3mai", "たいがー3まい"),
+            // 範囲の終わりの負号
+            ("-10mVkara-5mV", "-10mVから-5mV"),
+            ("-5mkara-1m", "-5mから-1m"),
+            ("kara-1", "からー1"),
             ("3kgurai", "3kぐらい"),
             ("64bitno", "64bitの"),
             ("64bitto", "64びっと"),
@@ -773,6 +1478,28 @@ mod tests {
         assert_eq!(converter.remove_last_char("3km"), "3k");
         assert_eq!(converter.remove_last_char("1e5"), "1e");
         assert_eq!(converter.split_pending_n("10km/min"), ("10km/min", ""));
+
+        for (src, expected) in [
+            ("IME", true),
+            ("Android", true),
+            ("A4", true),
+            ("H2O", true),
+            ("A4s", true),
+            ("A4sa", false),
+            ("I18n", true),
+            ("K8s", true),
+            ("a4", false),
+            ("iPhone15", true),
+            ("iOS", true),
+            ("eBay", true),
+            ("iE", false),
+            ("kYou", false),
+        ] {
+            assert_eq!(converter.is_latin_input(src), expected, "{src}");
+        }
+
+        // かな入力では、大文字は小さいかなや「っ」
+        assert!(!RomKanConverter::new("../romkan/kana.json")?.is_latin_input("iZ"));
 
         // AZIK の「km」は「かも」、かな入力の数字はかな
         let azik = RomKanConverter::new("../romkan/azik.json")?;

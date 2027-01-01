@@ -8,7 +8,8 @@ use log::{debug, info, trace, warn};
 
 use crate::kana_trie::base::KanaTrie;
 use crate::numeric_counter::{
-    counter_yomi_aliases, parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface,
+    counter_yomi_aliases, is_certain_kana_counter, number_words, parse_approximate_numbers,
+    parse_kana_decimals, parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface,
 };
 
 #[derive(PartialEq, Debug)]
@@ -115,12 +116,18 @@ impl Segmenter {
                 }
             }
 
-            let yomi = &yomi[start_pos..];
+            let (head, yomi) = yomi.split_at(start_pos);
             if yomi.is_empty() {
                 continue;
             }
 
             candidates.clear();
+            for it in parse_approximate_numbers(head, yomi) {
+                candidates.insert(yomi[..it.len].to_string());
+            }
+            for decimal in parse_kana_decimals(head, yomi) {
+                candidates.insert(yomi[..decimal.len].to_string());
+            }
 
             // ASCII/全角数字プレフィックスの検出（明確なので排他的に処理）
             let ascii_numeric_prefix = parse_numeric_prefix_surface(yomi);
@@ -146,16 +153,37 @@ impl Segmenter {
                     for trie in &self.tries {
                         let got = trie.lock().unwrap().common_prefix_search(after_num);
                         for kana_word in got {
+                            // 「1)」を 1 語にすると、閉じ括弧だけが半角になる
+                            if kana_word.starts_with(['(', ')', '[', ']', '{', '}']) {
+                                continue;
+                            }
                             let compound = format!("{}{}", s, kana_word);
                             candidates.insert(compound);
+                        }
+                    }
+                    if ascii_numeric_prefix.is_some() {
+                        for word in number_words(prefix.value) {
+                            if after_num.starts_with(word.yomi) {
+                                candidates.insert(format!("{s}{}", word.yomi));
+                            }
                         }
                     }
                     // 助数詞はコーパス外でも扱いたいので、最小セットを規則で補完する。
                     // かな数詞パスの場合は完全一致のみ（starts_with だと「じょう」→「じ」誤爆）。
                     let require_exact = kana_numeric_prefix.is_some();
                     for counter_yomi in counter_yomi_aliases() {
+                        // 「3か月ごろ」「3か月ごとの」を「3か月後」にしない
+                        if *counter_yomi == "かげつご"
+                            && after_num
+                                .strip_prefix(counter_yomi)
+                                .is_some_and(|it| it.starts_with(['ろ', 'と']))
+                        {
+                            continue;
+                        }
                         if require_exact {
-                            if after_num == *counter_yomi {
+                            if after_num == *counter_yomi
+                                || is_certain_kana_counter(s, after_num, counter_yomi)
+                            {
                                 candidates.insert(format!("{s}{counter_yomi}"));
                             }
                         } else if after_num.starts_with(counter_yomi) {
@@ -250,6 +278,24 @@ mod tests {
                 (9, vec!["わたし".to_string(), "し".to_string()]),
             ]))
         )
+    }
+
+    /// 辞書になくても、数のあとの語をつなげる。括弧はつなげない
+    #[test]
+    fn test_words_after_number() {
+        let kana_trie = CedarwoodKanaTrie::build(vec![")".to_string()]);
+        let segmenter = Segmenter::new(vec![Arc::new(Mutex::new(kana_trie))]);
+        for (yomi, compound, expected) in [
+            ("3かご", "3かご", true),
+            ("11かご", "11かご", false),
+            ("10つめ", "10つめ", true),
+            ("3かげつご", "3かげつご", true),
+            ("3)", "3)", false),
+        ] {
+            let graph = segmenter.build(yomi, None);
+            let words = &graph.base[&yomi.len()];
+            assert_eq!(words.iter().any(|it| it == compound), expected, "{yomi}");
+        }
     }
 
     #[test]
