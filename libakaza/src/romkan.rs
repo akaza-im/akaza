@@ -383,12 +383,16 @@ impl RomKanConverter {
 
     /// 大文字で始まり、全体を英字のまま入力するローマ字かどうか。
     ///
-    /// 「IME」や「Android」はそのまま入力し、「A4saizu」は「A4」のあとをかなにする
+    /// 「IME」や「Android」はそのまま入力し、「A4saizu」は「A4」のあとをかなにする。
+    /// 「K8s」「I18n」のように、母音がなければかなではない
     pub fn is_latin_input(&self, src: &str) -> bool {
         let code_len = uppercase_code_len(src);
         let is_code_with_kana = code_len > 0
             && self.is_romaji()
-            && src[code_len..].starts_with(|c: char| c.is_ascii_lowercase());
+            && src[code_len..]
+                .split(|c: char| !c.is_ascii_lowercase())
+                .next()
+                .is_some_and(|it| it.contains(['a', 'i', 'u', 'e', 'o']));
         src.starts_with(|c: char| c.is_ascii_uppercase()) && !is_code_with_kana
     }
 
@@ -808,7 +812,10 @@ mod tests {
             ("Android", true),
             ("A4", true),
             ("H2O", true),
-            ("A4s", false),
+            ("A4s", true),
+            ("A4sa", false),
+            ("I18n", true),
+            ("K8s", true),
             ("a4", false),
         ] {
             assert_eq!(converter.is_latin_input(src), expected, "{src}");
