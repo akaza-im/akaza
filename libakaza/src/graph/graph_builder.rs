@@ -49,6 +49,10 @@ const KANA_NUMERAL_GENERALIZATION_PENALTY: f32 = 6.0;
 /// v2026.1231.0 の `unigram.model` で、数字だけの語 23,843 個の確率を合計した値。
 const ANY_NUMBER_COST: f32 = 1.77;
 
+/// 「3ぶんの」を「3分の」より「3文の」にするために、`UNKNOWN_BIGRAM_COST` に加えて足すコスト。
+/// これより小さいと、「3文の日本語」が「3分の日本語」になる
+const SENTENCE_COUNT_MARGIN: f32 = 1.0;
+
 /// 数字に続く助詞。
 ///
 /// 「54321」「と」の並びは言語モデルにないので、`UNKNOWN_BIGRAM_COST` がかかる。1 語の「54321都」には
@@ -491,6 +495,15 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                                     day_penalty + 3.0 * UNKNOWN_BIGRAM_COST
                                 }
                                 "日" if number_word.is_some() => day_penalty,
+                                // 「3文の英文」。時間の「3分」は「さんぷん」と読むので、「3ぶんの」は分数か
+                                // 文の数のことが多い。10 以上は文の数にしては多いので、変えない
+                                "分の"
+                                    if !is_kana_numeral
+                                        && numeric.value < 10
+                                        && !is_followed_by_numerator(rest) =>
+                                {
+                                    UNKNOWN_BIGRAM_COST + SENTENCE_COUNT_MARGIN
+                                }
                                 // 「50%」があるので、「５０％」は選びたいときだけ使う
                                 "％" => 3.0 * UNKNOWN_BIGRAM_COST,
                                 _ if by_context.is_some() && borrowed.is_none() => {
@@ -781,6 +794,31 @@ fn is_part_of_large_number(rest: &str) -> bool {
 fn is_after_counter(head: &str, counter: &str) -> bool {
     head.strip_suffix(counter)
         .is_some_and(|it| it.ends_with(is_ascii_digit))
+}
+
+/// 「3ぶんの」のあとに、分数の分子が続くか。「3ぶんのいちぶ」(3 文の一部) の「いち」は分子ではない
+fn is_followed_by_numerator(rest: &str) -> bool {
+    let particles = [
+        "を", "は", "が", "に", "の", "で", "と", "も", "い", "く", "ず", "だ", "ま", "か", "、",
+        "。",
+    ];
+    rest.is_empty()
+        || rest.starts_with(|c: char| is_ascii_digit(c) || is_numeral(c))
+        || [
+            "いち",
+            "に",
+            "さん",
+            "よん",
+            "ご",
+            "ろく",
+            "なな",
+            "はち",
+            "きゅう",
+            "じゅう",
+        ]
+        .iter()
+        .filter_map(|it| rest.strip_prefix(it))
+        .any(|it| it.is_empty() || particles.iter().any(|next| it.starts_with(next)))
 }
 
 /// 「3がい」を「3階」と読んでよい場所か。「0.003がいい」「3がいく」の「が」は助詞
@@ -1547,6 +1585,8 @@ mod tests {
             ("こたえは3かとおもった", "3か", "3課"),
             ("ばんごうは3かわすれた", "3か", "3課"),
             ("2はく3かとおか", "3か", "3日"),
+            ("3ぶんの1", "3ぶんの", "3分の"),
+            ("3ぶんのいち", "3ぶんの", "3分の"),
             ("3かみめいに", "3か", "3日"),
             ("せいふは3か", "3か", "3日"),
             ("3がいに", "3がい", "3階"),

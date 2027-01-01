@@ -224,10 +224,10 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
             && node.yomi() != self.yomi
     }
 
-    /// 「12/3」の「3」のように、記号でほかの数字とつながっている数字かどうか
+    /// 「12/3」や「1e-3」「3x4」「3mg」の「3」のように、ほかの数字や英字とつながっている数字かどうか
     fn is_next_to_number_symbol(&self, node: &WordNode) -> bool {
-        let is_symbol = |c: char| matches!(c, '-' | '.' | ',' | '/' | ':');
-        let is_digit = |c: char| c.is_ascii_digit();
+        let is_symbol = |c: char| matches!(c, '-' | '+' | '.' | ',' | '/' | ':');
+        let is_part = |c: char| c.is_ascii_alphanumeric();
         let start = node.start_pos as usize;
         let (Some(head), Some(tail)) = (
             self.yomi.get(..start),
@@ -236,10 +236,12 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
             return false;
         };
         head.strip_suffix(is_symbol)
-            .is_some_and(|it| it.ends_with(is_digit))
+            .unwrap_or(head)
+            .ends_with(is_part)
             || tail
                 .strip_prefix(is_symbol)
-                .is_some_and(|it| it.starts_with(is_digit))
+                .unwrap_or(tail)
+                .starts_with(is_part)
     }
 
     fn get_system_node_cost(&self, node: &WordNode) -> f32 {
@@ -444,7 +446,9 @@ mod tests {
         learn("3", "三");
         assert!(is_learned("3", "3", "三"));
         assert!(is_learned("3つ", "3", "三"));
-        for sentence in ["12/3", "03-3", "10:3", "1,3", "1.3"] {
+        for sentence in [
+            "12/3", "03-3", "10:3", "1,3", "1.3", "1e-3", "1e+3", "3e-5", "3x4", "3mg",
+        ] {
             assert!(!is_learned(sentence, "3", "三"), "{sentence}");
         }
 

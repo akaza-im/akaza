@@ -42,3 +42,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0028](0028-slash-between-digits.md) | 数字にはさまれた「/」を「・」にしない | Accepted |
 | [0029](0029-keep-letters-and-minus-with-numbers.md) | 数字に付いた単位、符号、指数を、打ったとおりに読みに入れる | Accepted |
 | [0030](0030-learn-number-style.md) | 数の表記 (半角・全角・漢数字) の選択を、ほかの数にも使う | Accepted |
+| [0031](0031-minus-after-ga.md) | 助詞の「が」「も」のあとの「-」は、単位が続けば負号にする | Accepted |

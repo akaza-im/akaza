@@ -193,8 +193,11 @@ const PARTICLES: [&str; 11] = [
 
 /// 「500gください」のように、単位に続けて打つ助詞以外の語。残りがかなになるかどうかで決めると、
 /// 「10gruai」(10 ぐらい) や「3mnanenn」(3 万円) が直らなくなる
-const WORDS_AFTER_UNIT: [&str; 9] = [
+const WORDS_AFTER_UNIT: [&str; 23] = [
     "kudasai", "gurai", "kurai", "hodo", "ijou", "ika", "miman", "da", "iri",
+    // 「500g食べる」のように、助詞を省いて続ける動詞
+    "tabe", "tsuka", "tuka", "kau", "katta", "kaima", "kaita", "kaou", "kawa", "nomu", "nonn",
+    "yase", "kuwae", "goto",
 ];
 
 /// `position` にある、かなにならない英字が、「10kg」「2x3」「mp3」のように数字に付いたものかどうか。
@@ -218,10 +221,19 @@ fn is_next_to_number(romaji: &str, position: usize) -> bool {
     }
     let is_ambiguous_unit = |unit: &&str| {
         word.strip_prefix(unit).is_some_and(|it| {
-            (PARTICLES.iter().chain(&WORDS_AFTER_UNIT)).any(|next| it.starts_with(next))
+            // 「12gtukau」は「12 月買う」の打ち間違いかもしれない
+            let is_month = *unit == "g" && it.starts_with("tu") && is_month(head);
+            !is_month
+                && (PARTICLES.iter().chain(&WORDS_AFTER_UNIT)).any(|next| it.starts_with(next))
         })
     };
     is_symbol || AMBIGUOUS_UNITS.iter().any(is_ambiguous_unit)
+}
+
+/// 1〜12 で終わるかどうか
+fn is_month(head: &str) -> bool {
+    let digits = &head[head.trim_end_matches(|c: char| c.is_ascii_digit()).len()..];
+    digits.parse::<u32>().is_ok_and(|it| (1..=12).contains(&it))
 }
 
 /// 「500g」「100w」のように、数字に続く子音で終わるとき、その子音の位置
@@ -269,7 +281,11 @@ fn candidates(
         let (typed, rest) = tail.split_at(1);
         // 「03-1234」「-5度」の「-」は長音ではないので変えない
         let is_hyphen = typed == "-" && !head.ends_with(|c: char| c.is_ascii_lowercase());
-        if !is_target(typed) || is_hyphen {
+        // 「気温が-5」の「-」を消して、正の数にしない
+        let may_be_minus = typed == "-"
+            && ["ga", "mo"].iter().any(|it| head.ends_with(it))
+            && rest.starts_with(|c: char| c.is_ascii_digit());
+        if !is_target(typed) || is_hyphen || may_be_minus {
             continue;
         }
         if let Some(next) = rest.get(..1)

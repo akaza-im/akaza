@@ -63,10 +63,12 @@ const PER_UNITS: [&str; 17] = [
     "h", "s", "m", "g", "l", "L", "d", "kg", "km", "cm", "mm", "mg", "ml", "mL", "dL", "min", "sec",
 ];
 /// 単位に続けて打つ語。「10km/hayai」の「h」は単位ではない
-const WORDS_AFTER_UNIT: [&str; 19] = [
+const WORDS_AFTER_UNIT: [&str; 20] = [
     "no", "wo", "ha", "ga", "ni", "de", "to", "mo", "ka", "kara", "made", "yori", "da", "ijou",
-    "ika", "gurai", "kurai", "hodo", "nara",
+    "ika", "miman", "gurai", "kurai", "hodo", "nara",
 ];
+/// 助詞や「以上」などが続くときだけ単位とみなすもの。ローマ字の一部や打ち間違いと紛らわしい
+const AMBIGUOUS_UNITS: [&str; 6] = ["mm", "g", "m", "l", "w", "v"];
 
 /// 「A4」「PS5」のような、大文字と数字の並びの長さ。なければ 0
 fn uppercase_code_len(src: &str) -> usize {
@@ -93,6 +95,85 @@ fn can_follow_unit(rest: &str) -> bool {
         || WORDS_AFTER_UNIT.iter().any(|it| rest.starts_with(it))
 }
 
+/// 「500gijou」の「ijou」のように、母音で始まり、前の単位と続けるとかなになってしまう語が続くか
+fn starts_with_word_joined_to_unit(rest: &str) -> bool {
+    let is_phrase = |rest: &str| {
+        !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+            || ["no", "ni", "de", "ha", "wo", "to", "mo", "ga", "da", "nara"]
+                .iter()
+                .any(|it| rest.starts_with(it))
+    };
+    rest.starts_with("ijou")
+        || ["ika", "inai"]
+            .iter()
+            .any(|it| rest.strip_prefix(it).is_some_and(is_phrase))
+        // 「100gatari」(100g あたり)。「100gatarinai」は「100 が足りない」
+        || rest
+            .strip_prefix("atari")
+            .is_some_and(|it| !it.starts_with("na") && !it.starts_with("ma"))
+}
+
+/// 「x=10」「n-1」のような、式の変数 1 文字かどうか。`head` は変数の前、`tail` はあとのローマ字
+fn is_variable(head: &str, variable: char, tail: &str) -> bool {
+    let Some(operator) = tail.chars().next() else {
+        return false;
+    };
+    let value = &tail[operator.len_utf8()..];
+    if !starts_with_digit(value.strip_prefix(['+', '-', '.']).unwrap_or(value)) {
+        return false;
+    }
+    let is_vowel = |c: char| matches!(c, 'a' | 'i' | 'u' | 'e' | 'o');
+    let is_word_start = !head.ends_with(|c: char| c.is_ascii_alphanumeric());
+    match operator {
+        // 「ataihax=10」でも、子音のあとに「=」は来ない
+        '=' | '<' | '>' | '+' | '*' => {
+            is_word_start
+                || (!is_vowel(variable)
+                    && variable != 'n'
+                    && head.ends_with(|c: char| is_vowel(c) || c == 'n'))
+        }
+        // 「a-3」は「あー3」
+        '-' => is_word_start && !is_vowel(variable),
+        _ => false,
+    }
+}
+
+/// 助詞の「が」「も」のあとの「-」を負号とみなせるか。`tail` は「-」のあと。
+///
+/// 「ハンバーガー3個」「タイガー5」と紛らわしいので、負の値になりやすい単位が続くときだけにする
+fn is_minus_after_ga(head: &str, tail: &str) -> bool {
+    let is_particle = ["ga", "mo"].iter().any(|particle| {
+        head.strip_suffix(particle)
+            .is_some_and(|it| it.ends_with(['a', 'i', 'u', 'e', 'o', 'n']))
+    });
+    // 「シュガー」「タイガー」「トリガー」
+    let is_katakana = ["taiga", "shuga", "syuga", "toriga", "sinnga", "shinnga"]
+        .iter()
+        .any(|it| head.ends_with(it));
+    let unit = tail.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ','));
+    let unit = ["mann", "man", "senn", "sen", "oku", "tyou", "chou"]
+        .iter()
+        .find_map(|it| unit.strip_prefix(it))
+        .unwrap_or(unit);
+    is_particle
+        && !is_katakana
+        && unit.len() < tail.len()
+        && ["do", "en", "%", "pa-se", "pointo", "poinnto", "dB", "mV"]
+            .iter()
+            .any(|it| unit.starts_with(it))
+}
+
+/// 数のあとの単位まで含めて終わっているか。「-10mV」「5do」
+fn ends_with_quantity(head: &str) -> bool {
+    let number = head.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
+    let unit = &head[number.len()..];
+    ends_with_digit(number)
+        && (unit.is_empty()
+            || ["do", "enn", "en", "%"].contains(&unit)
+            || UNITS.contains(&unit)
+            || AMBIGUOUS_UNITS.contains(&unit))
+}
+
 /// 続く「-」を長音ではなく負号とみなせるところかどうか。
 ///
 /// 「コーヒー3杯」「スーパー3階」と違い、助詞の「は」「を」のあとに長音は来ない
@@ -109,13 +190,7 @@ fn can_precede_minus(head: &str) -> bool {
         })
     });
     // 「-5から-1まで」。「カラー1」と違い、数のあとにある
-    let after_number = head.strip_suffix("kara").is_some_and(|it| {
-        let it = ["do", "enn", "en", "%", "kg", "cm", "km"]
-            .iter()
-            .find_map(|unit| it.strip_suffix(unit))
-            .unwrap_or(it);
-        ends_with_digit(it)
-    });
+    let after_number = head.strip_suffix("kara").is_some_and(ends_with_quantity);
     is_particle || after_number
 }
 
@@ -259,6 +334,13 @@ impl RomKanConverter {
                 // 「1-」のように、続きがまだないときも、打ったとおりにする
                 (ends_with_digit(head) && (starts_with_digit(tail) || tail.is_empty()))
                     || (can_precede_minus(head) && (starts_with_digit(tail) || is_fraction))
+                    || is_minus_after_ga(head, tail)
+                    // 「x-1」
+                    || (self.is_romaji()
+                        && head.chars().next_back().is_some_and(|c| {
+                            c.is_ascii_lowercase()
+                                && is_variable(&head[..head.len() - 1], c, rest)
+                        }))
             }
             '.' if self.is_symbol(".", "。") => {
                 let before_sign = head.strip_suffix(['-', '+']).unwrap_or(head);
@@ -275,6 +357,7 @@ impl RomKanConverter {
             ':' if self.is_symbol(":", "ー") => ends_with_digit(head) && starts_with_digit(tail),
             // 「A4」「PS5」
             'A'..='Z' if self.is_romaji() && uppercase_code_len(rest) > 0 => true,
+            'a'..='z' if self.is_romaji() && is_variable(head, c, tail) => true,
             'a'..='z' | 'A'..='Z' if self.is_romaji() => return self.literal_letters(head, rest),
             _ => false,
         };
@@ -332,6 +415,7 @@ impl RomKanConverter {
         // 「10km/h」「5m/s」
         if self.is_symbol("/", "・") {
             let numerator = match unit {
+                0 if rest.starts_with("mm/") => 2,
                 0 if rest.starts_with(['g', 'm', 'l']) => 1,
                 _ => unit,
             };
@@ -346,6 +430,15 @@ impl RomKanConverter {
                 return numerator + 1 + len;
             }
         }
+        // 「500gijou」(500g 以上)。「gi」を「ぎ」にしない
+        if unit == 0
+            && let Some(unit) = (AMBIGUOUS_UNITS.iter()).find(|it| {
+                rest.strip_prefix(**it)
+                    .is_some_and(starts_with_word_joined_to_unit)
+            })
+        {
+            return unit.len();
+        }
         unit
     }
 
@@ -357,7 +450,16 @@ impl RomKanConverter {
                 .any(|key| key.starts_with(&unit[..2]))
         };
         // 「3mgurai」は「3m」「ぐらい」で、「3mg」ではない
-        if rest.get(1..).is_some_and(|it| it.starts_with("gurai")) {
+        if (rest.get(1..)).is_some_and(|it| it.starts_with("gurai") || it.starts_with("goto")) {
+            return 0;
+        }
+        // 「1mgatarinai」は「1m」「が足りない」。「1mgaru」「1mgatari」は「1mg」のまま
+        if let Some(next) = rest.strip_prefix("mga")
+            && !["ru", "ri", "tta", "tte", "geru", "mari"]
+                .iter()
+                .any(|it| next.starts_with(it))
+            && !starts_with_word_joined_to_unit(&rest[2..])
+        {
             return 0;
         }
         let unit = (UNITS.iter())
@@ -804,6 +906,42 @@ mod tests {
             ("10kmz/h", "10km・h"),
             ("kg", "kg"),
             ("3mgurai", "3mぐらい"),
+            ("10mgoto", "10mごと"),
+            // 「m」のあとの「が」と「mg」
+            ("1mgatarinai", "1mがたりない"),
+            ("100mgahasireru", "100mがはしれる"),
+            ("1mgwo", "1mgを"),
+            ("500mgga", "500mgが"),
+            ("1mgaru", "1mgある"),
+            ("1mgatari", "1mgあたり"),
+            // 母音で始まる語の前の単位
+            ("500gijou", "500gいじょう"),
+            ("5mmika", "5mmいか"),
+            ("5mikasa", "5みかさ"),
+            ("500ga", "500が"),
+            ("1miri", "1みり"),
+            ("10giga", "10ぎが"),
+            ("60km/hmimann", "60km/hみまん"),
+            ("5mm/h", "5mm/h"),
+            ("10mman", "10mまん"),
+            // 式の変数
+            ("x=10kg", "x=10kg"),
+            ("ataiha,y=-1", "あたいは、y=-1"),
+            ("x-1", "x-1"),
+            ("a-3", "あー3"),
+            ("x+1", "x+1"),
+            // 「が」のあとの負号
+            ("kionnga-5do", "きおんが-5ど"),
+            ("sagakuga-500enn", "さがくが-500えん"),
+            ("riekiga-3mannenn", "りえきが-3まんえん"),
+            ("hanba-ga-3ko", "はんばーがー3こ"),
+            ("hanba-ga-300enn", "はんばーがー300えん"),
+            ("taiga-5do", "たいがー5ど"),
+            ("kionnga-5", "きおんがー5"),
+            // 範囲の終わりの負号
+            ("-10mVkara-5mV", "-10mVから-5mV"),
+            ("-5mkara-1m", "-5mから-1m"),
+            ("kara-1", "からー1"),
             ("3kgurai", "3kぐらい"),
             ("64bitno", "64bitの"),
             ("64bitto", "64びっと"),
