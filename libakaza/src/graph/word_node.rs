@@ -13,6 +13,8 @@ pub struct WordNode {
     /// ノードコストに上乗せする値。言語モデルのコストそのものとは分けて持ち、
     /// bigram のコストの計算には含めない。
     pub(crate) penalty: f32,
+    /// 言語モデルにないときのコスト。`None` なら、ほかの未知語と同じにする
+    pub(crate) unknown_cost: Option<f32>,
     /// `表層/読み` の形の文字列。言語モデルを引くキーにもなる。
     /// ノードは 1 回の変換で 1,000 個ほど作るので、表層と読みを別の `String` にはせず、
     /// この文字列の一部として持つ。
@@ -72,6 +74,7 @@ impl WordNode {
             word_id_and_score: None,
             auto_generated: true,
             penalty: 0.0,
+            unknown_cost: None,
             key: BOS_TOKEN_KEY.to_string(),
             surface_len: "__BOS__".len(),
         }
@@ -83,6 +86,7 @@ impl WordNode {
             word_id_and_score: None,
             auto_generated: true,
             penalty: 0.0,
+            unknown_cost: None,
             key: EOS_TOKEN_KEY.to_string(),
             surface_len: "__EOS__".len(),
         }
@@ -105,6 +109,7 @@ impl WordNode {
             word_id_and_score,
             auto_generated,
             penalty: 0.0,
+            unknown_cost: None,
             key: Self::build_key(surface, yomi),
             surface_len: surface.len(),
         }
