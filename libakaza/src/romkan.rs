@@ -1019,7 +1019,7 @@ impl RomKanConverter {
         }
         // 末尾だけを見て探すと、AZIK の「bka」(びんあ) の「ka」のように、前のかなの一部まで消してしまう
         let start = self.literals(src).last().map_or(0, |it| it.end);
-        let lower = src[start..].to_ascii_lowercase().replace("nn", "n'");
+        let lower = self.normalize(&src[start..]);
         let last = self.romkan_pattern.find_iter(&lower).last();
         let end = last.map_or(src.len(), |it| start + it.start());
         src[..end].to_string()
@@ -1654,6 +1654,10 @@ mod tests {
         // 「bk」は「びん」。「ka」を消して「b」を残してはいけない
         assert_eq!(azik.to_hiragana("bka"), "びんあ");
         assert_eq!(azik.remove_last_char("bka"), "bk");
+
+        // 「nn」は「ん」なので、2 文字まとめて消す
+        assert_eq!(azik.to_hiragana("kann"), "かん");
+        assert_eq!(azik.remove_last_char("kann"), "ka");
 
         // 「nn」は「ん」なので、「na」を消して「n」を残してはいけない
         let default = RomKanConverter::default_mapping()?;
