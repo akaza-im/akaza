@@ -125,6 +125,15 @@ impl Session {
         if just_converted && !is_release && !is_modifier_key(keyval) {
             self.just_converted = false;
         }
+        if !handled
+            && !is_release
+            && is_editing_key(keyval)
+            && modifiers & (key::CONTROL_MASK | key::MOD1_MASK | key::SUPER_MASK) == 0
+            && !self.state.get_raw_input().is_empty()
+        {
+            // 割り当てた操作がなくても、確定していない文字があるうちは、カーソルや入力欄を動かさない
+            return true;
+        }
         if !handled && !is_release && !is_modifier_key(keyval) {
             // 改行やカーソル移動、文字の削除など、アプリケーションが処理するキーのあとは、
             // 直前に確定した語の続きとは限らない
@@ -787,6 +796,19 @@ fn is_modifier_key(keyval: u32) -> bool {
         | 0xfe01..=0xfe13
         // Mode_switch と Num_Lock
         | 0xff7e | 0xff7f
+    )
+}
+
+/// カーソルや入力欄を移動したり、カーソルの後ろの文字を消したりするキーかどうか
+fn is_editing_key(keyval: u32) -> bool {
+    matches!(
+        keyval,
+        // Tab と Shift+Tab
+        0xff09 | 0xff89 | 0xfe20
+        // Home から End までと、テンキーの同じキー
+        | 0xff50..=0xff57 | 0xff95..=0xff9c
+        // Delete
+        | 0xff9f | 0xffff
     )
 }
 
