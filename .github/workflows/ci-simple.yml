@@ -63,6 +63,37 @@ jobs:
         rust-version: "1.100.1"
         command: check
 
+  # 壊れたモデルや辞書を読ませて、落ちないことを確かめる (fuzz/README.md)
+  fuzz:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/bin/cargo-fuzz
+          fuzz/target
+        key: ${{ runner.os }}-cargo-fuzz-${{ hashFiles('fuzz/Cargo.lock') }}
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+          toolchain: nightly
+    - name: Install cargo-fuzz
+      run: command -v cargo-fuzz || cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+    - name: Make valid data to start from
+      run: RUSTFLAGS="--cfg fuzzing" cargo +nightly run --manifest-path fuzz/Cargo.toml --bin make_corpus
+    - name: Fuzz each target for a short time
+      run: |
+        # 一覧を取れないときや空のときに、何も動かさずに成功しないように、先に代入する
+        list=$(cargo +nightly fuzz list)
+        targets=$(grep -v make_corpus <<< "$list")
+        test -n "$targets"
+        for target in $targets; do
+          cargo +nightly fuzz run "$target" -- -max_total_time=30 -max_len=4096 -timeout=5
+        done
+      timeout-minutes: 15
+
   test:
     runs-on: ubuntu-latest
     env:
