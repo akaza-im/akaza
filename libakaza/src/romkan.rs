@@ -266,6 +266,35 @@ fn is_n_after_long_vowel(head: &str, c: char) -> bool {
         && before.next().is_some_and(|c| c.is_ascii_alphabetic())
 }
 
+/// 「1.5」「1,000」「1e-3」の長さ
+fn number_len(text: &str) -> usize {
+    let mut len = 0;
+    for (index, c) in text.char_indices() {
+        let next = &text.as_bytes()[index + 1..];
+        let is_separator =
+            c == ',' && len > 0 && next.len() >= 3 && next[..3].iter().all(u8::is_ascii_digit);
+        if !(c.is_ascii_digit()
+            || is_separator
+            || (c == '.' && starts_with_digit(&text[index + 1..])))
+        {
+            break;
+        }
+        len = index + 1;
+    }
+    if len > 0
+        && let Some(exponent) = text[len..].strip_prefix('e')
+    {
+        let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+        if starts_with_digit(digits) {
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
+            return text.len() - digits.len() + end;
+        }
+    }
+    len
+}
+
 /// 項から始まる `text` のうち、式とみなせる長さ。「1-y=x」「2y」「(x+1)*a」
 ///
 /// `before` は項の前の演算子。`has_comparator` は、ここまでに「=」などがあったか。
@@ -282,18 +311,23 @@ fn formula_len(
         .strip_prefix(|c: char| c.is_ascii_alphabetic())
         .filter(|it| it.starts_with('('));
     let mut term = function.unwrap_or(text);
-    // 「(-2*y)」の符号
-    while let Some(it) = term.strip_prefix('(') {
+    // 「(-2*y)」の符号。「|y|」は絶対値
+    while let Some(it) = term.strip_prefix(['(', '|']) {
         term = it.strip_prefix(['+', '-']).unwrap_or(it);
     }
     let open = text.len() - term.len();
-    let number = term
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(term.len());
+    let number = number_len(term);
     let letter = (term[number..].chars().next()).filter(|c| c.is_ascii_alphabetic());
     let mut ends = vec![];
     if number > 0 {
         ends.push((number, None));
+        // 「50kg=x」「5%=x」
+        let unit = (UNITS.iter().chain(&["%"]))
+            .filter(|unit| term[number..].starts_with(**unit))
+            .map(|unit| number + unit.len())
+            .filter(|end| !term[*end..].starts_with(|c: char| c.is_ascii_alphanumeric()))
+            .max();
+        ends.extend(unit.map(|end| (end, None)));
     }
     if let Some(letter) = letter {
         ends.push((number + 1, Some(letter)));
@@ -307,10 +341,10 @@ fn formula_len(
     }
     let mut longest = None;
     for (end, variable) in ends {
-        let rest = term[end..].trim_start_matches(')');
+        let rest = term[end..].trim_start_matches([')', '|']);
         let len = text.len() - rest.len();
         debug_assert!(len >= open + end);
-        let is_closed = term[end..].starts_with(')');
+        let is_closed = term[end..].starts_with([')', '|']);
         let can_end = match variable {
             Some(variable) if !is_closed => {
                 let before = before.filter(|_| number == 0);
@@ -328,12 +362,12 @@ fn formula_len(
         let (operator, operator_len) = match (comparator, rest.chars().next()) {
             (Some(it), _) => ('=', it.len()),
             (None, Some(c @ ('+' | '-' | '*' | '/' | '^'))) => (c, 1),
+            // 「(x+1)(x-1)」「2(x+1)」
+            (None, Some('(')) if is_closed || variable.is_none() => ('*', 0),
             _ => continue,
         };
-        let mut next = &rest[operator_len..];
-        if matches!(operator, '=' | '*' | '/' | '^') {
-            next = next.strip_prefix(['+', '-']).unwrap_or(next);
-        }
+        let next = &rest[operator_len..];
+        let next = next.strip_prefix(['+', '-']).unwrap_or(next);
         let is_long_vowel = is_long_vowel
             || (matches!(operator, '-' | '/')
                 && before.is_none()
@@ -364,7 +398,8 @@ fn formulas(src: &str, is_kana: &dyn Fn(&str) -> bool) -> Vec<Range<usize>> {
         }
         let head = &src[..start];
         let is_start = match c {
-            '(' => true,
+            '(' | '|' => true,
+            '.' => !ends_with_digit(head) && starts_with_digit(&src[start + 1..]),
             // 「-x=3」
             '-' | '+' => head.is_empty() || head.ends_with(','),
             '0'..='9' => !head.ends_with(|c: char| c.is_ascii_digit() || c == '.'),
@@ -703,7 +738,9 @@ impl RomKanConverter {
             '.' if self.is_symbol(".", "。") => {
                 let before_sign = head.strip_suffix(['-', '+']).unwrap_or(head);
                 (starts_with_digit(tail)
-                    && (ends_with_digit(head)
+                    && (is_in_formula
+                        // 「x=1/.5」は式に含まれる
+                        || ends_with_digit(head)
                         || can_precede_minus(before_sign)
                         // 「気温が-.5度」
                         || (head.ends_with('-') && is_minus_after_ga(before_sign, rest))))
@@ -1326,6 +1363,20 @@ mod tests {
             ("x=1+xigai", "x=1+xいがい"),
             ("x=1/(-2*y)", "x=1/(-2*y)"),
             ("x=1/(2)", "x=1/(2)"),
+            ("x=1/.5", "x=1/.5"),
+            ("x=1-.5", "x=1-.5"),
+            ("x=1/-.25", "x=1/-.25"),
+            ("x=1+y.", "x=1+y。"),
+            (".5=x", ".5=x"),
+            ("50kg=x", "50kg=x"),
+            ("5%<x", "5%<x"),
+            ("f(1e3)=1", "f(1e3)=1"),
+            ("x=1,000+y", "x=1,000+y"),
+            ("x=1--5", "x=1--5"),
+            ("x=1+-y", "x=1+-y"),
+            ("x=1/|y|", "x=1/|y|"),
+            ("2(x+1)=y", "2(x+1)=y"),
+            ("f((x+1)(x-1))=1", "f((x+1)(x-1))=1"),
             ("x=1/(-2)", "x=1/(-2)"),
             ("x=1-(-2)", "x=1-(-2)"),
             ("x=-(y-1)", "x=-(y-1)"),
