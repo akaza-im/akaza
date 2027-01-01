@@ -810,14 +810,32 @@ fn is_day_reading(head: &str, digits: &str, rest: &str) -> bool {
     if rest.starts_with(is_ascii_digit) {
         return is_followed_by_time(digits, rest);
     }
-    // 「答えが3かは」「3かを」は、前に語があれば「か」が助詞のこともある
-    let is_clause_start = head.is_empty() || head.ends_with(['、', '。']);
-    let after_day: &[&str] = if is_clause_start {
-        &["は", "が", "を"]
-    } else {
-        &[]
-    };
-    // 日や日数のあとに続く語。「14日未明」「4日午後」「7日ほど」
+    // 「3かわからない」「3かと思った」「答えが3かは不明」の「か」は助詞
+    let words_after_question = [
+        "わから",
+        "わかり",
+        "しら",
+        "しり",
+        "ふめい",
+        "おも",
+        "かんが",
+        "きい",
+        "きかれ",
+        "いわれ",
+        "うたが",
+        "かくにん",
+        "きになる",
+        "いう",
+    ];
+    if let Some(next) = rest.strip_prefix(['は', 'が', 'を', 'と']) {
+        return !words_after_question.iter().any(|it| next.starts_with(it));
+    }
+    // 「3かも」「3かもしれない」「3かもな」
+    if let Some(next) = rest.strip_prefix('も') {
+        return !["", "ね", "よ"].contains(&next)
+            && !["し", "な"].iter().any(|it| next.starts_with(it));
+    }
+    // 日や日数のあとに続く語。「14日未明」「4日午後」「7日ほど」「3日連続」
     let words_after_day = [
         "に",
         "の",
@@ -826,6 +844,8 @@ fn is_day_reading(head: &str, digits: &str, rest: &str) -> bool {
         "まで",
         "、",
         "。",
+        "・",
+        "だ",
         "あさ",
         "ひる",
         "よる",
@@ -837,13 +857,42 @@ fn is_day_reading(head: &str, digits: &str, rest: &str) -> bool {
         "しんや",
         "ひけ",
         "ほど",
+        "くらい",
+        "ぐらい",
+        "ていど",
+        "だけ",
+        "しか",
+        "ごろ",
+        "ころ",
+        "ごと",
+        "おき",
         "ぶり",
+        "ぶん",
         "いない",
         "いこう",
         "いぜん",
         "いじょう",
+        "あまり",
+        "あと",
+        "すぎ",
+        "はん",
+        "ちゅう",
+        "れんぞく",
+        "つづ",
+        "かか",
+        "かけ",
+        "たっ",
+        "たつ",
+        "たて",
+        "やす",
+        "おくれ",
+        "あれば",
+        "よてい",
+        "はっぴょう",
+        "けってい",
+        "きゅうけい",
     ];
-    rest.is_empty() || (words_after_day.iter().chain(after_day)).any(|it| rest.starts_with(it))
+    rest.is_empty() || words_after_day.iter().any(|it| rest.starts_with(it))
 }
 
 /// 「3.5」の「5」や「A4」の「4」は日にならない
@@ -1548,6 +1597,10 @@ mod tests {
             ("ばんごうは3かわすれた", "3か", "3課"),
             ("2はく3かとおか", "3か", "3日"),
             ("3かみめいに", "3か", "3日"),
+            ("3かれんぞく", "3か", "3日"),
+            ("らいしゅうの3かは", "3か", "3日"),
+            ("こたえが3かはわからない", "3か", "3課"),
+            ("3かもつづく", "3か", "3日"),
             ("せいふは3か", "3か", "3日"),
             ("3がいに", "3がい", "3階"),
             ("3がいから", "3がい", "3階"),
