@@ -224,7 +224,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
             && node.yomi() != self.yomi
     }
 
-    /// 「12/3」や「1e-3」「3x4」「3mg」の「3」のように、ほかの数字や英字とつながっている数字かどうか
+    /// 「12/3」や「1e-3」「3x4」「3mg」の「3」のように、ほかの数字や英字とつながっている数字か、
+    /// 「-3」「x=3」「3%」のように符号や演算子の付いた数字かどうか
     fn is_next_to_number_symbol(&self, node: &WordNode) -> bool {
         let is_symbol = |c: char| matches!(c, '-' | '+' | '.' | ',' | '/' | ':');
         let is_part = |c: char| c.is_ascii_alphanumeric();
@@ -235,6 +236,12 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         ) else {
             return false;
         };
+        let is_sign = |c: char| matches!(c, '-' | '+' | '.' | '=' | '<' | '>' | '*' | '/');
+        if head.ends_with(|c| is_sign(c) || matches!(c, '$' | '¥' | '#'))
+            || tail.starts_with(|c| is_sign(c) || c == '%')
+        {
+            return true;
+        }
         head.strip_suffix(is_symbol)
             .unwrap_or(head)
             .ends_with(is_part)
@@ -447,7 +454,8 @@ mod tests {
         assert!(is_learned("3", "3", "三"));
         assert!(is_learned("3つ", "3", "三"));
         for sentence in [
-            "12/3", "03-3", "10:3", "1,3", "1.3", "1e-3", "1e+3", "3e-5", "3x4", "3mg",
+            "12/3", "03-3", "10:3", "1,3", "1.3", "1e-3", "1e+3", "3e-5", "3x4", "3mg", "-3", "+3",
+            "x=3", "3%",
         ] {
             assert!(!is_learned(sentence, "3", "三"), "{sentence}");
         }
