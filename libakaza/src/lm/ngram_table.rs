@@ -263,7 +263,9 @@ impl NgramTable {
         if start == row_end(index) {
             return None;
         }
-        Row::parse(group.get(row_ends_len(width) + start..)?)
+        let row = Row::parse(group.get(row_ends_len(width) + start..)?)?;
+        // 後続語は重複しないので、単語の数より多ければ壊れている。そのまま列挙すると大量のメモリを使う
+        (row.len <= self.num_words).then_some(row)
     }
 }
 

@@ -307,7 +307,10 @@ pub struct State {
 }
 
 impl<D: AsRef<[u8]>> CharNgram<D> {
-    /// 表を開く。壊れたファイルを渡すと、ここか採点中に止まることがある
+    /// 表を開く。
+    ///
+    /// 途中で切れたファイルはエラーになる。中身だけが壊れたファイルは開けることがあり、そのときは
+    /// 採点の値がおかしくなる。落ちたり止まらなくなったりはしない
     pub fn open(data: D) -> anyhow::Result<Self> {
         let d = data.as_ref();
         ensure!(
@@ -320,6 +323,13 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
         ensure!(
             (2..=MAX_ORDER).contains(&order),
             "長さ {order} は読めません"
+        );
+        let (prob_bits, backoff_bits) = (header(6), header(7));
+        ensure!(
+            [prob_bits, backoff_bits]
+                .iter()
+                .all(|bits| (1..=8).contains(bits)),
+            "代表値の番号のビット数が正しくありません"
         );
         let probs_at = (HEADER + 6 * chars_len).next_multiple_of(8);
         let backoffs_at = probs_at + 4 * vocab;
@@ -354,8 +364,8 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
             bos: header(2),
             eos: header(3),
             unk: header(4),
-            prob_bits: header(6),
-            backoff_bits: header(7),
+            prob_bits,
+            backoff_bits,
             data,
         })
     }
@@ -454,7 +464,8 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
         } else {
             self.select(level, p)
         };
-        (start - p, end - p)
+        // 壊れた表では、p 番目の 1 が p より前にあることになる場合がある
+        (start.saturating_sub(p), end.saturating_sub(p))
     }
 
     /// 形のビット列で、`n` 番目 (0 始まり) の 1 の場所
@@ -466,9 +477,9 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
         let group = lower_bound(from + 1, to + 1, |i| {
             read_u32(d, ranks + 4 * i) as usize <= n
         }) - 1;
-        let mut rest = n - read_u32(d, ranks + 4 * group) as usize;
+        let mut rest = n.saturating_sub(read_u32(d, ranks + 4 * group) as usize);
         let mut word = group * RANK_WORDS;
-        loop {
+        while level.sections[3] + 8 * word < d.len() {
             let mut w = read_u64(d, level.sections[3] + 8 * word);
             let ones = w.count_ones() as usize;
             if rest < ones {
@@ -480,11 +491,13 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
             rest -= ones;
             word += 1;
         }
+        // 壊れた表で、1 が足りないとき
+        word * 64
     }
 
     /// `from..to` の子から、番号が `rank` のものを探す
     fn find(&self, level: &LevelView, from: usize, to: usize, rank: u32) -> Option<usize> {
-        if from == to {
+        if from >= to {
             return None;
         }
         let d = self.data.as_ref();
@@ -518,7 +531,7 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
             if i == end {
                 return None;
             }
-            value += next_gap() + 1;
+            value = value.wrapping_add(next_gap()).wrapping_add(1);
         }
     }
 
@@ -532,9 +545,9 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
         let group = word / RANK_WORDS;
         let mut n = read_u32(d, level.sections[6] + 4 * group);
         for w in group * RANK_WORDS..word {
-            n += flags(w).count_ones();
+            n = n.wrapping_add(flags(w).count_ones());
         }
-        n += (flags(word) & ((1 << bit) - 1)).count_ones();
+        n = n.wrapping_add((flags(word) & ((1 << bit) - 1)).count_ones());
         let code = read_bits(
             d,
             level.sections[9],
