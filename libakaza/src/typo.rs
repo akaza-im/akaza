@@ -186,7 +186,7 @@ fn select(
 
 /// 「12gtsu」(12 月) や「10mman」(10 万) のような打ち間違いと紛らわしいので、助詞が続くときだけ
 /// 単位とみなすもの
-const AMBIGUOUS_UNITS: [&str; 4] = ["g", "m", "l", "mm"];
+const AMBIGUOUS_UNITS: [&str; 7] = ["g", "m", "l", "mm", "w", "v", "p"];
 const PARTICLES: [&str; 11] = [
     "no", "wo", "ha", "ga", "ni", "de", "to", "mo", "kara", "made", "yori",
 ];
@@ -478,6 +478,7 @@ mod tests {
             ("3ninnhaarigtaou", false),
             ("500gno", true),
             ("500gkudasai", true),
+            ("100wno", true),
             ("10gruai", false),
             ("3mnanenn", false),
             ("3kmkara", true),

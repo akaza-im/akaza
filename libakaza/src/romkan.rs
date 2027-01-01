@@ -63,9 +63,9 @@ const PER_UNITS: [&str; 17] = [
     "h", "s", "m", "g", "l", "L", "d", "kg", "km", "cm", "mm", "mg", "ml", "mL", "dL", "min", "sec",
 ];
 /// 単位に続けて打つ語。「10km/hayai」の「h」は単位ではない
-const WORDS_AFTER_UNIT: [&str; 15] = [
+const WORDS_AFTER_UNIT: [&str; 19] = [
     "no", "wo", "ha", "ga", "ni", "de", "to", "mo", "ka", "kara", "made", "yori", "da", "ijou",
-    "ika",
+    "ika", "gurai", "kurai", "hodo", "nara",
 ];
 
 fn starts_with_digit(s: &str) -> bool {
@@ -300,12 +300,15 @@ impl RomKanConverter {
         };
         if (rest.strip_prefix(suffix))
             .is_some_and(|it| !it.starts_with(|c: char| c.is_ascii_alphabetic()))
+            // AZIK の「nd」は「ねん」
+            && !self.romkan_map.contains_key(suffix)
         {
             return suffix.len();
         }
         // 「64bit」。「64bitto」は「64 ビット」
         if let Some(next) = rest.strip_prefix("bit")
             && !next.starts_with('t')
+            && !self.romkan_map.contains_key("bt")
             && can_follow_unit(next)
         {
             return 3;
@@ -750,6 +753,7 @@ mod tests {
             ("10km/hdesu", "10km/hです"),
             ("5m/s", "5m/s"),
             ("10mg/kg", "10mg/kg"),
+            ("10km/hgurai", "10km/hぐらい"),
             ("10km/hayai", "10km・はやい"),
             ("10kai/hi", "10かい・ひ"),
             ("10kmz/h", "10km・h"),
@@ -772,7 +776,14 @@ mod tests {
 
         // AZIK の「km」は「かも」、かな入力の数字はかな
         let azik = RomKanConverter::new("../romkan/azik.json")?;
-        assert_eq!(azik.to_hiragana("3km"), "3かも");
+        for (src, expected) in [
+            ("3km", "3かも"),
+            ("2022nd", "2022ねん"),
+            ("10th", "10つう"),
+            ("3bit", "3びt"),
+        ] {
+            assert_eq!(azik.to_hiragana(src), expected, "{src}");
+        }
         assert_eq!(azik.to_hiragana("10:30"), "10:30");
         let kana = RomKanConverter::new("../romkan/kana.json")?;
         assert_eq!(kana.to_hiragana("3e-3"), "あいほあ");
