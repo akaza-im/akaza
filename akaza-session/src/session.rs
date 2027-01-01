@@ -35,6 +35,8 @@ pub struct Session {
     state: InputState,
     /// 学習してほしくない入力欄にいるか
     private: bool,
+    /// 変換した直後で、まだ候補を選ぶ操作をしていないか
+    just_converted: bool,
 }
 
 impl Session {
@@ -68,6 +70,7 @@ impl Session {
             use_prediction: config.use_prediction && !config.live_conversion,
             keymap: KeyvalMap::new(keymap, keyval_from_name),
             private: false,
+            just_converted: false,
         })
     }
 
@@ -80,7 +83,12 @@ impl Session {
     pub(crate) fn process_num_key(&mut self, nn: usize, ui: &mut dyn Frontend) -> bool {
         let idx = if nn == 0 { 9 } else { nn - 1 };
 
-        if self.state.candidates_visible {
+        if self.just_converted {
+            // 「会議は」を変換して「3時」と続けて打てるように、確定してから数字を入力する。
+            // テンキーの数字は、未入力のときと同じくアプリケーションが入力する
+            self.commit_candidate(ui);
+            false
+        } else if self.state.candidates_visible {
             self.select_candidate_in_current_page(ui, idx)
         } else {
             info!("ignore process_num_key. candidates are not visible.");
@@ -111,8 +119,12 @@ impl Session {
         keycode: u32,
         modifiers: u32,
     ) -> bool {
+        let just_converted = self.just_converted;
         let handled = self.handle_key_event(ui, keyval, keycode, modifiers);
         let is_release = modifiers & key::RELEASE_MASK != 0;
+        if just_converted && !is_release && !is_modifier_key(keyval) {
+            self.just_converted = false;
+        }
         if !handled && !is_release && !is_modifier_key(keyval) {
             // 改行やカーソル移動、文字の削除など、アプリケーションが処理するキーのあとは、
             // 直前に確定した語の続きとは限らない
@@ -458,6 +470,7 @@ impl Session {
 
         // 明示的に変換しているので、候補の一覧 を表示する。
         self.state.update_candidates(ui, true);
+        self.just_converted = true;
 
         true
     }
@@ -502,6 +515,8 @@ impl Session {
     }
 
     pub fn page_up(&mut self, ui: &mut dyn Frontend) -> bool {
+        // 画面のボタンから呼ばれたときも、候補を選ぶ操作をしたことにする
+        self.just_converted = false;
         if self.state.candidates.page_up() {
             self.state
                 .select_candidate(ui, self.state.candidates.cursor_pos());
@@ -514,6 +529,7 @@ impl Session {
     }
 
     pub fn page_down(&mut self, ui: &mut dyn Frontend) -> bool {
+        self.just_converted = false;
         if self.state.candidates.page_down() {
             self.state
                 .select_candidate(ui, self.state.candidates.cursor_pos());
