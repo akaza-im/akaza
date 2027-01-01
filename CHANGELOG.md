@@ -1,5 +1,28 @@
 # Changelog
 
+## [v2027.101.1](https://github.com/akaza-im/akaza/compare/v2027.101.0...v2027.101.1) - 2027-01-01
+
+### 不具合の修正
+- AZIK で「nn」が「ん」にならない不具合を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/756
+- 中身が壊れたモデルを読んでも変換中に落ちないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/757
+- 確定していない文字があるうちは、矢印キーや Tab をアプリケーションに渡さない by @tokuhirom in https://github.com/akaza-im/akaza/pull/766
+- 変換中の操作で、表示、候補の一覧、確定する文字が食い違うのを直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/760
+- BackSpace で、前のかなの一部まで消えるのを直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/761
+- 空白や「/」を含む語を、学習データとユーザー辞書に正しく保存する by @tokuhirom in https://github.com/akaza-im/akaza/pull/762
+- 辞書キャッシュと unigram モデルの中身が壊れていても落ちないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/759
+- learn-corpus の学習中と保存時で同じ total_words / unique_words を使う（#595 の引き継ぎ） by @tokuhirom in https://github.com/akaza-im/akaza/pull/770
+- fix: learn-corpus保存時にtotal_words/unique_wordsを再計算する by @kanalia7355 in https://github.com/akaza-im/akaza/pull/595
+### ドキュメント・調査記録
+- ランダムテストとファジングの結果をレポートにまとめる by @tokuhirom in https://github.com/akaza-im/akaza/pull/765
+- 数字の入力の方針に、mac 版の対応を反映する by @tokuhirom in https://github.com/akaza-im/akaza/pull/767
+- ランダムテストのレポートに、文字 n-gram の表の遅さを足す by @tokuhirom in https://github.com/akaza-im/akaza/pull/768
+### 開発・内部の変更
+- 壊れたモデルや辞書を読ませるファジングを足す by @tokuhirom in https://github.com/akaza-im/akaza/pull/758
+- ランダムな入力で、どんなときも成り立つ性質を確かめるテストを足す by @tokuhirom in https://github.com/akaza-im/akaza/pull/764
+- リリース時に fuzz/Cargo.lock の版もそろえる by @tokuhirom in https://github.com/akaza-im/akaza/pull/769
+### 依存関係の更新
+- Bump the cargo-minor-patch group with 2 updates by @dependabot[bot] in https://github.com/akaza-im/akaza/pull/771
+
 ## [v2027.101.0](https://github.com/akaza-im/akaza/compare/v2026.1231.0...v2027.101.0) - 2027-01-01
 
 ### 新機能・改善
