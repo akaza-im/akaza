@@ -16,6 +16,7 @@
 - [内部構造の概要](internals/README.md)
   - [データフロー](internals/data-flow.md)
   - [変換エンジンの仕組み](internals/conversion-engine.md)
+  - [数字の入力と変換の方針](internals/numeric-input.md)
   - [コーパス学習](internals/learn-corpus.md)
   - [評価方法](internals/evaluation.md)
   - [文節伸縮の仕様](internals/clause-extension-behavior.md)
