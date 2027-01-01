@@ -12,6 +12,12 @@ struct CounterDef {
 }
 
 const COUNTER_DEFS: &[CounterDef] = &[
+    // 「3分の1」のような分数。「分」だけでは「3文」に負けるので、「の」まで含める
+    CounterDef {
+        canonical: "ぶんの",
+        aliases: &["ぶんの"],
+        surfaces: &["分の"],
+    },
     CounterDef {
         canonical: "ひき",
         aliases: &["ひき", "びき", "ぴき"],
@@ -921,6 +927,16 @@ mod tests {
 
     /// 促音便を含むかな数詞+助数詞が正しくパースされることを検証する。
     /// 例: さんびゃっぴき (300匹), ろっぴゃっぽん (600本)
+    /// 「3分の1」の「分の」は、言語モデルの `<NUM>分の/<NUM>ぶんの` を引く
+    #[test]
+    fn test_fraction() {
+        assert_eq!(counter_surfaces_for("ぶんの"), Some(["分の"].as_slice()));
+        assert_eq!(
+            normalize_counter_key_for_lm("3分の/3ぶんの"),
+            Some("<NUM>分の/<NUM>ぶんの".to_string())
+        );
+    }
+
     #[test]
     fn test_kana_numeric_sokuonbin_hundreds() {
         // さんびゃっぴき = 300匹
