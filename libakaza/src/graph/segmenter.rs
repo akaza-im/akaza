@@ -172,6 +172,14 @@ impl Segmenter {
                     // かな数詞パスの場合は完全一致のみ（starts_with だと「じょう」→「じ」誤爆）。
                     let require_exact = kana_numeric_prefix.is_some();
                     for counter_yomi in counter_yomi_aliases() {
+                        // 「3か月ごろ」「3か月ごとの」を「3か月後」にしない
+                        if *counter_yomi == "かげつご"
+                            && after_num
+                                .strip_prefix(counter_yomi)
+                                .is_some_and(|it| it.starts_with(['ろ', 'と']))
+                        {
+                            continue;
+                        }
                         if require_exact {
                             if after_num == *counter_yomi {
                                 candidates.insert(format!("{s}{counter_yomi}"));

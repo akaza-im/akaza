@@ -73,6 +73,10 @@ const PARTICLES_AFTER_NUMBER: [&str; 17] = [
     "だね",
 ];
 
+/// 数に続く語がこの文字数以上なら、数の確率の分のコストを足さない。「438回答中」のような長い語は、
+/// 読みだけでほぼ決まる
+const LONG_WORD_LEN: usize = 4;
+
 pub struct GraphBuilder<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> {
     system_kana_kanji_dict: KD,
     system_single_term_dict: KD,
@@ -129,6 +133,17 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         let cost = find_word(&*self.system_unigram_lm, digits, digits)
             .map_or(UNKNOWN_NUMBER_COST, |(_, cost)| cost);
         (cost - ANY_NUMBER_COST).max(0.0)
+    }
+
+    /// 「4321めーる」を 1 語の「4321メール」にするときに足すコスト。言語モデルにない「数+語」なので、
+    /// 辞書の候補と同じように、その数である確率の分を足す
+    fn number_word_penalty(&self, yomi: &str) -> f32 {
+        let kana = yomi.trim_start_matches(is_ascii_digit);
+        let digits = &yomi[..yomi.len() - kana.len()];
+        if digits.is_empty() || !(1..LONG_WORD_LEN).contains(&kana.chars().count()) {
+            return 0.0;
+        }
+        self.number_cost(digits)
     }
 
     pub fn construct(&self, yomi: &str, words_ends_at: &SegmentationResult) -> LatticeGraph<U, B> {
@@ -279,6 +294,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         // 「99999は」が「99999派」にならないように、未知語ほど高くしない
                         node.unknown_cost = Some(UNKNOWN_NUMBER_COST);
                     }
+                    if i > 0 {
+                        node.penalty = self.number_word_penalty(segmented_yomi);
+                    }
                     vec.push(node);
                 }
 
@@ -393,9 +411,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             // 言語モデルは「3行」を「3こう」と読んでいる
                             "ぎょう" => Some(("行", "行/ぎょう")),
                             // 「3兆円」「554兆2000億」
-                            "ちょう"
-                                if rest.starts_with(is_ascii_digit) || rest.starts_with("えん") =>
-                            {
+                            "ちょう" if is_part_of_large_number(rest) => {
                                 Some(("兆", "<NUM>丁/<NUM>ちょう"))
                             }
                             _ => None,
@@ -455,7 +471,13 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             };
                             // 「24課に」が「24」「蟹」にならないように、「か」と読む助数詞には足さない
                             let normalized_penalty = match kanji.as_str() {
-                                "課" | "科" if !is_kana_numeral && !is_between_numbers => 0.0,
+                                "課" | "科"
+                                    if !is_kana_numeral
+                                        && !is_between_numbers
+                                        && !head.ends_with('.') =>
+                                {
+                                    0.0
+                                }
                                 "日" if number_word.is_some() => day_penalty,
                                 _ if by_context.is_some() && borrowed.is_none() => {
                                     UNKNOWN_BIGRAM_COST
@@ -470,7 +492,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                                 (_, Some(n)) => (Some(n), normalized_penalty),
                                 (None, None)
                                     if is_kana_numeral
-                                        || kana_part.chars().count() >= 4
+                                        || kana_part.chars().count() >= LONG_WORD_LEN
                                         || kanji.starts_with(['万', '億', '兆']) =>
                                 {
                                     (None, 0.0)
@@ -734,6 +756,13 @@ fn is_ascii_digit(c: char) -> bool {
     c.is_ascii_digit()
 }
 
+/// 「554兆2000億」「3兆円」のように、`rest` が「兆」の続きかどうか。「2丁4番5号」は違う
+fn is_part_of_large_number(rest: &str) -> bool {
+    let unit = rest.trim_start_matches(is_ascii_digit);
+    unit.starts_with("えん")
+        || (unit.len() < rest.len() && ["おく", "まん"].iter().any(|it| unit.starts_with(it)))
+}
+
 /// 「3わり」のように、数と助数詞で終わる読みかどうか
 fn is_after_counter(head: &str, counter: &str) -> bool {
     head.strip_suffix(counter)
@@ -744,7 +773,9 @@ fn is_after_counter(head: &str, counter: &str) -> bool {
 ///
 /// 「1か2」「3かもしれない」の「か」は助詞で、「第3課」の「か」は「課」
 fn is_day_reading(head: &str, rest: &str) -> bool {
-    if head.ends_with("だい") {
+    // 「第3課」「3.5か」「1か2か」
+    let is_choice = (head.strip_suffix('か')).is_some_and(|it| it.ends_with(is_ascii_digit));
+    if is_choice || head.ends_with("だい") || head.ends_with('.') {
         return false;
     }
     if rest.starts_with(is_ascii_digit) {
@@ -1405,6 +1436,10 @@ mod tests {
             ("3わり5ぶ", "5ぶ", "5分"),
             ("5ぶを", "5ぶ", "5部"),
             ("3ちょうえん", "3ちょう", "3兆"),
+            ("554ちょう2000おく", "554ちょう", "554兆"),
+            ("2ちょう4ばん", "2ちょう", "2丁"),
+            ("1か2か", "2か", "2課"),
+            ("3.5か", "5か", "5か"),
             ("3ちょうめ", "3ちょう", "3丁"),
             ("1がつついたち", "ついたち", "1日"),
             ("にさんにち", "にさんにち", "二、三日"),
