@@ -8,7 +8,7 @@ use log::{debug, info, trace, warn};
 
 use crate::kana_trie::base::KanaTrie;
 use crate::numeric_counter::{
-    counter_yomi_aliases, number_words, parse_approximate_numbers, parse_kana_decimal,
+    counter_yomi_aliases, number_words, parse_approximate_numbers, parse_kana_decimals,
     parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface,
 };
 
@@ -125,8 +125,8 @@ impl Segmenter {
             for it in parse_approximate_numbers(head, yomi) {
                 candidates.insert(yomi[..it.len].to_string());
             }
-            if let Some((len, _)) = parse_kana_decimal(head, yomi) {
-                candidates.insert(yomi[..len].to_string());
+            for decimal in parse_kana_decimals(head, yomi) {
+                candidates.insert(yomi[..decimal.len].to_string());
             }
 
             // ASCII/全角数字プレフィックスの検出（明確なので排他的に処理）

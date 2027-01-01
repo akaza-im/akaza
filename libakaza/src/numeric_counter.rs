@@ -841,11 +841,56 @@ const WORDS_AFTER_DECIMAL: [&str; 28] = [
     "です",
 ];
 
+/// かなで打った小数
+pub struct KanaDecimal {
+    /// 読みの長さ
+    pub len: usize,
+    /// 算用数字の表記
+    pub surface: String,
+    /// 最後の桁が「に」「し」「く」で、助詞かもしれないかどうか。「れいてんごに」の「0.52」
+    pub may_end_with_particle: bool,
+}
+
 /// 「れいてんご」(0.5) や「さんてんいちよん」(3.14) のような、かなで打った小数を `yomi` の先頭から探す。
 ///
-/// 読みの長さと、算用数字の表記を返す。`head` は `yomi` の前の読み。「3点になった」の「さんてんに」
-/// のように、助詞と区別できないものは小数にしない。
-pub fn parse_kana_decimal(head: &str, yomi: &str) -> Option<(usize, String)> {
+/// `head` は `yomi` の前の読み。「3点になった」の「さんてんに」のように、助詞と区別できないものは
+/// 小数にしない。「れいてんごに」は、「0.5」と「0.52」の両方を返す。
+pub fn parse_kana_decimals(head: &str, yomi: &str) -> Vec<KanaDecimal> {
+    let Some((value, digits)) = find_kana_decimal(head, yomi) else {
+        return vec![];
+    };
+    let to_decimal = |digits: &[(&str, char)]| {
+        let kana_len: usize = digits.iter().map(|(kana, _)| kana.len()).sum();
+        let digits: String = digits.iter().map(|(_, digit)| digit).collect();
+        KanaDecimal {
+            len: yomi.find("てん").unwrap_or(0) + "てん".len() + kana_len,
+            surface: format!("{value}.{digits}"),
+            may_end_with_particle: false,
+        }
+    };
+    let is_end =
+        |rest: &str| rest.is_empty() || WORDS_AFTER_DECIMAL.iter().any(|it| rest.starts_with(it));
+    let mut whole = to_decimal(&digits);
+    let is_whole = is_end(&yomi[whole.len..]);
+    let mut result = vec![];
+    if let [shorter @ .., ("に" | "し" | "く", _)] = digits.as_slice()
+        && !shorter.is_empty()
+    {
+        whole.may_end_with_particle = true;
+        let shorter = to_decimal(shorter);
+        // 「1.5になる」「1.5くらい」
+        if is_whole || is_end(&yomi[shorter.len..]) {
+            result.push(shorter);
+        }
+    }
+    if is_whole {
+        result.push(whole);
+    }
+    result
+}
+
+/// 小数の整数部と、小数部の桁
+fn find_kana_decimal(head: &str, yomi: &str) -> Option<(i64, Vec<(&'static str, char)>)> {
     let is_start = head.is_empty()
         || head.ends_with([
             'は', 'が', 'を', 'の', 'に', 'で', 'と', 'や', 'も', '、', '。', '(',
@@ -857,24 +902,26 @@ pub fn parse_kana_decimal(head: &str, yomi: &str) -> Option<(usize, String)> {
     let (integer, tail) = yomi.split_once("てん")?;
     let value = match integer {
         "れい" | "ぜろ" => 0,
-        // 「視点後」「句点後」「発展後」
-        "し" | "く" | "はっ" => return None,
+        // 「視点後」「句点後」「発展後」「満点後」「千点後」
+        "し" | "く" | "はっ" | "せん" | "まん" | "おく" | "ちょう" => return None,
         "いっ" => 1,
         _ => parse_kana_number_exact(integer)?,
     };
 
-    let mut digits = String::new();
+    let mut digits = vec![];
     let mut rest = tail;
-    while let Some((kana, digit)) = KANA_DIGITS.iter().find(|(kana, _)| rest.starts_with(kana)) {
-        digits.push(*digit);
+    while let Some(&(kana, digit)) = KANA_DIGITS.iter().find(|(kana, _)| rest.starts_with(kana)) {
+        digits.push((kana, digit));
         rest = &rest[kana.len()..];
     }
-    let is_ambiguous = value != 0
-        && matches!(digits.as_str(), "2" | "4" | "9")
-        && tail.chars().count() - rest.chars().count() == 1;
-    let is_end = rest.is_empty() || WORDS_AFTER_DECIMAL.iter().any(|it| rest.starts_with(it));
-    (!digits.is_empty() && !is_ambiguous && is_end)
-        .then(|| (yomi.len() - rest.len(), format!("{value}.{digits}")))
+    let is_word = match digits.as_slice() {
+        [] => true,
+        [("に" | "し" | "く", _)] => value != 0,
+        // 「10点ごと」
+        [.., ("ご", _)] => rest.starts_with('と'),
+        _ => false,
+    };
+    (!is_word).then_some((value, digits))
 }
 
 pub fn parse_numeric_prefix_surface(s: &str) -> Option<NumericPrefix> {
@@ -1044,7 +1091,7 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_kana_decimal() {
+    fn test_parse_kana_decimals() {
         for (head, yomi, expected) in [
             ("", "れいてんご", Some("0.5")),
             ("", "ぜろてんれいご", Some("0.05")),
@@ -1064,10 +1111,24 @@ mod tests {
             ("", "れいてんごう", None),
             ("", "してんご", None),
             ("てい", "れいてんご", None),
+            ("", "れいてんごに", Some("0.5")),
+            ("", "さんてんいちよんに", Some("3.14")),
+            ("", "いってんごになる", Some("1.5")),
+            ("", "いってんごくらい", Some("1.5")),
+            ("", "じゅってんごとの", None),
+            ("", "まんてんごは", None),
+            ("", "せんてんご", None),
         ] {
-            let got = parse_kana_decimal(head, yomi).map(|(_, surface)| surface);
-            assert_eq!(got.as_deref(), expected, "{head} {yomi}");
+            let got = parse_kana_decimals(head, yomi);
+            let surface = got.first().map(|it| it.surface.as_str());
+            assert_eq!(surface, expected, "{head} {yomi}");
+            for it in got {
+                assert!(yomi.is_char_boundary(it.len), "{yomi}");
+            }
         }
+        let got = parse_kana_decimals("", "れいてんごに");
+        assert_eq!(got[1].surface, "0.52");
+        assert!(got[1].may_end_with_particle);
     }
 
     #[test]
