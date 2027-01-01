@@ -438,10 +438,14 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 
                 // 「-3.14」や「(123)」の記号は、数字と同じく打ったとおりの半角を先頭にする
                 let start = end_pos - segmented_yomi.len();
-                let is_symbol = segmented_yomi.len() == 1
-                    && segmented_yomi.contains(['+', '-', '.', ',', '(', ')'])
-                    && (yomi[..start].ends_with(|c: char| c.is_ascii_digit())
-                        || yomi[*end_pos..].starts_with(|c: char| c.is_ascii_digit()));
+                let is_symbol = match segmented_yomi.as_str() {
+                    "(" | ")" => is_numeric_parenthesis(yomi, start),
+                    "+" | "-" | "." | "," => {
+                        yomi[..start].ends_with(|c: char| c.is_ascii_digit())
+                            || yomi[*end_pos..].starts_with(|c: char| c.is_ascii_digit())
+                    }
+                    _ => false,
+                };
                 if is_symbol {
                     let cost = |node: &WordNode| {
                         node.word_id_and_score
@@ -539,6 +543,23 @@ fn with_halfwidth_digits(
         }
     }
     result
+}
+
+/// 「(123)」のように、対になる括弧の中が数字と記号だけかどうか。
+///
+/// 「(3人)」や「(うち3)」まで半角にすると、左右の幅がそろわないことがある
+fn is_numeric_parenthesis(yomi: &str, position: usize) -> bool {
+    let inner = if yomi[position..].starts_with('(') {
+        (yomi[position + 1..].split_once(')')).map(|(inner, _)| inner)
+    } else {
+        (yomi[..position].rsplit_once('(')).map(|(_, inner)| inner)
+    };
+    inner.is_some_and(|it| {
+        it.contains(|c: char| c.is_ascii_digit())
+            && it
+                .chars()
+                .all(|c| c.is_ascii_digit() || "+-.,/:%".contains(c))
+    })
 }
 
 /// 半角の数字だけでできた読みかどうか。
@@ -665,6 +686,7 @@ mod tests {
         let graph_builder = GraphBuilder::new(
             HashmapVecKanaKanjiDict::new(HashMap::from([
                 ("(".to_string(), vec!["（".to_string()]),
+                (")".to_string(), vec!["）".to_string()]),
                 (".".to_string(), vec!["．".to_string(), ".".to_string()]),
             ])),
             HashmapVecKanaKanjiDict::new(HashMap::new()),
@@ -678,7 +700,10 @@ mod tests {
         );
         // (読み, 記号, 打ったとおりが先頭か)
         for (yomi, symbol, is_typed) in [
-            ("(1", "(", true),
+            ("(1)", "(", true),
+            ("(+1)", "(", true),
+            ("(1)", ")", true),
+            ("(1にん)", "(", false),
             ("3.1", ".", true),
             ("(あ", "(", false),
             ("あ.", ".", false),
