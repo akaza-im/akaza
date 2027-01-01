@@ -173,6 +173,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
                 Some(cost) if is_number(node.yomi()) => {
                     self.get_learned_number_cost(node, cost, user_data)
                 }
+                // 「第三」を 1 回確定しただけで、「田中さん」が「田中三」になるのを防ぐ。
+                // 「第」のあとの「三」は、並びの学習で選ばれる
+                Some(_) if self.is_numeral_in_sentence(node) => system_cost,
                 Some(cost) => cost.min(system_cost),
                 None => system_cost,
             },
@@ -198,6 +201,10 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         if node.surface() == digits {
             return typed_cost;
         }
+        // 「三」を選んだあとも、「12/3」や「03-3」の一部は打ったとおりにする
+        if self.is_next_to_number_symbol(node) {
+            return self.get_system_node_cost(node);
+        }
         let typed = WordNode::new(node.start_pos, digits, digits, None, false);
         let is_preferred =
             (user_data.get_unigram_cost(&typed)).is_none_or(|typed_cost| user_cost < typed_cost);
@@ -207,6 +214,32 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         } else {
             self.get_system_node_cost(node)
         }
+    }
+
+    /// 「田中さん」の「三」や「今日に」の「2」のように、入力の一部のかなを 1 文字の数にした語かどうか
+    fn is_numeral_in_sentence(&self, node: &WordNode) -> bool {
+        let mut chars = node.surface().chars();
+        matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_digit() || is_numeral(c))
+            && !is_number(node.yomi())
+            && node.yomi() != self.yomi
+    }
+
+    /// 「12/3」の「3」のように、記号でほかの数字とつながっている数字かどうか
+    fn is_next_to_number_symbol(&self, node: &WordNode) -> bool {
+        let is_symbol = |c: char| matches!(c, '-' | '.' | ',' | '/' | ':');
+        let is_digit = |c: char| c.is_ascii_digit();
+        let start = node.start_pos as usize;
+        let (Some(head), Some(tail)) = (
+            self.yomi.get(..start),
+            self.yomi.get(start + node.yomi().len()..),
+        ) else {
+            return false;
+        };
+        head.strip_suffix(is_symbol)
+            .is_some_and(|it| it.ends_with(is_digit))
+            || tail
+                .strip_prefix(is_symbol)
+                .is_some_and(|it| it.starts_with(is_digit))
     }
 
     fn get_system_node_cost(&self, node: &WordNode) -> f32 {
@@ -389,6 +422,39 @@ mod tests {
         assert!(graph.get_node_cost(&fullwidth) >= graph.get_node_cost(&typed));
         learn("３");
         assert!(graph.get_node_cost(&fullwidth) < graph.get_node_cost(&typed));
+        Ok(())
+    }
+
+    /// 「三」を選んでも、記号でつながった数字と、文の中のかなには使わない
+    #[test]
+    fn test_learned_numeral_scope() -> anyhow::Result<()> {
+        let mut graph = setup_test_graph()?;
+        let user_data = graph.user_data.clone();
+        let learn = |yomi: &str, surface: &str| {
+            let word = Candidate::new(yomi, surface, 0.0);
+            user_data.lock().unwrap().record_entries(&[word]);
+        };
+        let mut is_learned = |sentence: &str, yomi: &str, surface: &str| {
+            graph.yomi = sentence.to_string();
+            let start = sentence.rfind(yomi).unwrap() as i32;
+            let node = WordNode::new(start, surface, yomi, None, true);
+            graph.get_node_cost(&node) < graph.get_system_node_cost(&node)
+        };
+
+        learn("3", "三");
+        assert!(is_learned("3", "3", "三"));
+        assert!(is_learned("3つ", "3", "三"));
+        for sentence in ["12/3", "03-3", "10:3", "1,3", "1.3"] {
+            assert!(!is_learned(sentence, "3", "三"), "{sentence}");
+        }
+
+        for (yomi, surface) in [("さん", "三"), ("に", "2"), ("さん", "さん")] {
+            learn(yomi, surface);
+        }
+        assert!(is_learned("さん", "さん", "三"));
+        assert!(!is_learned("たなかさん", "さん", "三"));
+        assert!(!is_learned("きょうに", "に", "2"));
+        assert!(is_learned("たなかさん", "さん", "さん"));
         Ok(())
     }
 
