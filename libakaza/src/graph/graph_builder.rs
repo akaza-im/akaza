@@ -925,9 +925,15 @@ fn is_in_compound_condition(head: &str, tail: &str) -> bool {
                 || (!text[i..].starts_with("<-") && is_inequality(text, i, end))
         })
     };
+    // 「a>3かつb<2のときx<-y」の「<-」は、並べた条件の外にある
+    let is_formula = |text: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphanumeric() || is_operator(c) || "().|%".contains(c))
+    };
     CONNECTIVES.iter().any(|it| {
-        (tail.split_once(it)).is_some_and(|(_, rest)| has_comparison(rest))
-            || (head.rsplit_once(it)).is_some_and(|(rest, _)| has_comparison(rest))
+        (tail.split_once(it)).is_some_and(|(inner, rest)| is_formula(inner) && has_comparison(rest))
+            || (head.rsplit_once(it))
+                .is_some_and(|(rest, inner)| is_formula(inner) && has_comparison(rest))
     })
 }
 
@@ -1301,6 +1307,9 @@ mod tests {
             ("x<-yまたはz<-y", false),
             ("x<-yまたはy->x", false),
             ("x<-yとしてz>3", false),
+            ("x<-yとしてz>3かつw<2", false),
+            ("a>3かつb<2のときx<-y", false),
+            ("a>3またはb<2ならx<-y", false),
             ("<-1", false),
         ] {
             let (head, tail) = yomi.split_once("<-").unwrap();

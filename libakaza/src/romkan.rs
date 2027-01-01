@@ -186,7 +186,7 @@ fn is_vowel(c: char) -> bool {
 }
 
 /// 「x=a」「x=2a」のように、母音の変数が語の一部と紛らわしいときに、変数のあとの語とみなすもの
-const WORDS_AFTER_SHORT_FORMULA: [&str; 23] = [
+const WORDS_AFTER_SHORT_FORMULA: [&str; 19] = [
     "notoki",
     "desu",
     "dearu",
@@ -206,11 +206,6 @@ const WORDS_AFTER_SHORT_FORMULA: [&str; 23] = [
     "oyobi",
     "mosiku",
     "moshiku",
-    // 「akatu」だけでは変数の「a」とわからないので、次の変数まで見る
-    "katux",
-    "katsux",
-    "katuy",
-    "katsuy",
 ];
 
 /// 式の変数 1 文字のあとで、式を終えられるか。`before` は変数の前の演算子で、「2y」のような係数の
@@ -235,9 +230,16 @@ fn can_end_with_variable(
     }
     if is_vowel(variable) && matches!(before, None | Some('=')) {
         // 「x=3ika」は「3 以下」、「x=ano」は「あの」
-        return WORDS_AFTER_SHORT_FORMULA
-            .iter()
-            .any(|it| rest.starts_with(it));
+        // 「akatu」だけでは変数の「a」とわからないので、「akatux<」のように次の式まで見る
+        let is_before_formula = ["katu", "katsu"].iter().any(|it| {
+            rest.strip_prefix(it)
+                .and_then(|it| it.strip_prefix(|c: char| c.is_ascii_lowercase()))
+                .is_some_and(|it| it.starts_with(['=', '<', '>']))
+        });
+        return is_before_formula
+            || WORDS_AFTER_SHORT_FORMULA
+                .iter()
+                .any(|it| rest.starts_with(it));
     }
     // 「1+yigai」「1+ynandesu」のように、かなにならない英字。「3kmade」の「k」は単位の一部
     let can_be_variable = before.is_some()

@@ -352,3 +352,7 @@
 #754	x>akatsux<b	x＞aかつx＜b
 #754	x<-y	x←y
 #754	x<-ytositez>3	x←yとしてz＞3
+#754	a>3katub<2notokix<-y	a＞3かつb＜2の時x←y
+#754	a>3matahab<2narax<-y	a＞3またはb＜2ならx←y
+#754	x<-ytositez>3katuw<2	x←yとしてz＞3かつw＜2
+#754	x=akatuyaki	x＝赤津焼
