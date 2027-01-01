@@ -315,7 +315,11 @@ impl LearningService {
         }
 
         builder.set_default_skip_cost(skip_bigram_lm.get_default_skip_cost());
-        info!("Save skip-bigram to {}", dst_skip_bigram);
+        let (total_words, unique_words) = skip_bigram_lm.word_stats();
+        info!(
+            "Save skip-bigram to {} (total_words={}, unique_words={})",
+            dst_skip_bigram, total_words, unique_words
+        );
         builder.save(dst_skip_bigram)?;
         Ok(())
     }
@@ -361,7 +365,11 @@ impl LearningService {
             bigram_builder.add(new_word_id1, new_word_id2, cost);
         }
         bigram_builder.set_default_edge_cost(self.system_bigram_lm.get_default_edge_cost());
-        info!("Save bigram to {}", dst_bigram);
+        let (total_words, unique_words) = self.system_bigram_lm.word_stats();
+        info!(
+            "Save bigram to {} (total_words={}, unique_words={})",
+            dst_bigram, total_words, unique_words
+        );
         bigram_builder.save(dst_bigram)?;
 
         Ok(())

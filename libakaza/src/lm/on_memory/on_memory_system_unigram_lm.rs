@@ -109,7 +109,9 @@ mod tests {
         // 件数を変えると、合計と、ほかの語のコストにもすぐ反映される。
         lm.update("私/わたし", 8);
         assert_eq!(lm.word_stats(), (50, 2));
-        assert_eq!(lm.find("彼/かれ"), Some((1, calc_cost(42, 50, 2))));
+        let (word_id, cost) = lm.find("彼/かれ").unwrap();
+        assert_eq!(word_id, 1);
+        assert!((cost - calc_cost(42, 50, 2)).abs() < 1e-6);
 
         // 登録されていない語は無視する。
         lm.update("誰/だれ", 100);

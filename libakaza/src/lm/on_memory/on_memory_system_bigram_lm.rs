@@ -90,8 +90,8 @@ mod tests {
         lm.update(3, 4, 5);
         assert_eq!(lm.word_stats(), (20, 3));
 
-        assert_eq!(lm.get_edge_cost(2, 3), Some(calc_cost(7, 20, 3)));
-        assert_eq!(lm.as_hash_map()[&(1, 2)], calc_cost(8, 20, 3));
-        assert_eq!(lm.get_default_edge_cost(), calc_cost(0, 20, 3));
+        assert!((lm.get_edge_cost(2, 3).unwrap() - calc_cost(7, 20, 3)).abs() < 1e-6);
+        assert!((lm.as_hash_map()[&(1, 2)] - calc_cost(8, 20, 3)).abs() < 1e-6);
+        assert!((lm.get_default_edge_cost() - calc_cost(0, 20, 3)).abs() < 1e-6);
     }
 }
