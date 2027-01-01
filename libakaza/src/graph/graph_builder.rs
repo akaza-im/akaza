@@ -139,6 +139,38 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         (cost - ANY_NUMBER_COST).max(0.0)
     }
 
+    /// SKK 辞書に `yomi` の見出しがあっても 1 語にせず、記号で分けて変換するか
+    fn is_split_at_symbol(&self, head: &str, yomi: &str, tail: &str) -> bool {
+        // 「x=-.5」の「-.」を「…」に、「=|」を「〒」にしない
+        if is_split_in_formula(head, yomi, tail) {
+            return true;
+        }
+        // 「x<-1」の「<-」を「←」にしない
+        if yomi == "<-" && head.ends_with(is_operand_end) && starts_with_numeric_term(tail) {
+            return true;
+        }
+        // 「x>0かつz<1」の「0かつ」を、助数詞のように 1 語 (「0活」) にしない
+        if let Some(digits) = yomi.strip_suffix("かつ")
+            && !digits.is_empty()
+            && is_number(digits)
+            && is_between_formulas(&format!("{head}{digits}"), tail)
+        {
+            return true;
+        }
+        // SKK-JISYO.L の「だん> /団/」「>すずき /鈴木/」は、接頭辞と接尾辞の見出し。
+        // 打った「>」を消さない
+        let has_kana = yomi.contains(|c: char| ('ぁ'..='ん').contains(&c));
+        if has_kana && (yomi.starts_with('>') || yomi.ends_with('>')) {
+            return true;
+        }
+        // 「#ばん」は「#」と「ばん」に分ける
+        yomi.len() > 1
+            && yomi.contains('#')
+            && (self.system_kana_kanji_dict.get(yomi)).is_some_and(|surfaces| {
+                !surfaces.is_empty() && surfaces.iter().all(|it| is_number_template(yomi, it))
+            })
+    }
+
     /// 「4321めーる」を 1 語の「4321メール」にするときに足すコスト。言語モデルにない「数+語」なので、
     /// 辞書の候補と同じように、その数である確率の分を足す
     fn number_word_penalty(&self, yomi: &str) -> f32 {
@@ -213,6 +245,10 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 
                 seen.clear();
 
+                let start = end_pos - segmented_yomi.len();
+                let is_split =
+                    self.is_split_at_symbol(&yomi[..start], segmented_yomi, &yomi[*end_pos..]);
+
                 // TODO このへんコピペすぎるので整理必要。
                 // システム辞書にある候補を元に候補をリストアップする
                 for ScoredSurface {
@@ -224,6 +260,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         .get_scored(segmented_yomi, &*self.system_unigram_lm),
                     self.system_unigram_lm.get_cost(1),
                 ) {
+                    if is_number_template(segmented_yomi, &surface) {
+                        continue;
+                    }
                     let mut node = WordNode::new(
                         (end_pos - segmented_yomi.len()) as i32,
                         &surface,
@@ -593,6 +632,28 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     }
                 }
 
+                // 「x<-yまたはx>3」の「<-」は、矢印と同じコストで「＜-」を先頭にする。コストを変えると、
+                // 打ち間違いの補正が「または」を別の語に直して、矢印のままにすることがある
+                if segmented_yomi == "<-"
+                    && !is_split
+                    && is_in_compound_condition(&yomi[..start], &yomi[*end_pos..])
+                    && let Some(arrow) = vec[first_node..].iter().find(|it| it.surface() == "←")
+                {
+                    let mut node = WordNode::new(
+                        start as i32,
+                        "＜-",
+                        segmented_yomi,
+                        arrow.word_id_and_score,
+                        false,
+                    );
+                    node.unknown_cost = arrow.unknown_cost;
+                    node.penalty = arrow.penalty;
+                    vec.insert(first_node, node);
+                    for other in &mut vec[first_node + 1..] {
+                        other.penalty += OTHER_SYMBOL_PENALTY;
+                    }
+                }
+
                 // 変換範囲が全体になっていれば single term 辞書を利用する。
                 if segmented_yomi == yomi {
                     for ScoredSurface {
@@ -628,7 +689,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 // 「-3.14」や「(123)」の記号は、数字と同じく打ったとおりの半角を先頭にする
                 let start = end_pos - segmented_yomi.len();
                 let is_symbol = match segmented_yomi.as_str() {
-                    "(" | ")" | "[" | "]" => is_numeric_parenthesis(yomi, start),
+                    "(" | ")" | "[" | "]" if is_numeric_parenthesis(yomi, start) => true,
+                    // 「x<=(y)」の「(」は、辞書の「［」などにしない
+                    "(" if yomi[..start].ends_with(is_operator) => true,
                     "+" | "-" | "." | "," => {
                         // 「-.5」の「-」も数字に付いたものとみなす
                         let next = &yomi[*end_pos..];
@@ -637,13 +700,31 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             || next
                                 .strip_prefix('.')
                                 .is_some_and(|it| it.starts_with(|c: char| c.is_ascii_digit()))
+                            // 「x=1+-y」。読みに「-」が残るのは、式の中だけ
+                            || (segmented_yomi != "."
+                                && segmented_yomi != ","
+                                && yomi[..start].contains(['=', '<', '>'])
+                                && next.starts_with(|c: char| {
+                                    c.is_ascii_alphabetic() || matches!(c, '(' | '|')
+                                }))
                     }
                     // 「12/31」「10km/h」
                     "/" => {
                         yomi[..start].ends_with(|c: char| c.is_ascii_alphanumeric())
                             && yomi[*end_pos..].starts_with(|c: char| c.is_ascii_alphanumeric())
                     }
+                    // 「x>3」「値段>100」。辞書の「→」「accent」を先にしない
+                    "<" | ">" => is_inequality(yomi, start, *end_pos),
+                    // 「x>0かつz<1」を「活」にしない
+                    "かつ" => is_between_formulas(&yomi[..start], &yomi[*end_pos..]),
                     _ => false,
+                };
+                // 不等号は、辞書の「＞」を先頭にする
+                let typed_symbol = match segmented_yomi.as_str() {
+                    "<" => "＜",
+                    ">" => "＞",
+                    "(" if !is_numeric_parenthesis(yomi, start) => "（",
+                    it => it,
                 };
                 if is_symbol {
                     let cost = |node: &WordNode| {
@@ -655,12 +736,21 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         .map(cost)
                         .fold(f32::INFINITY, f32::min);
                     if let Some(typed) =
-                        (vec[first_node..].iter()).position(|node| node.surface() == segmented_yomi)
+                        (vec[first_node..].iter()).position(|node| node.surface() == typed_symbol)
                     {
                         let typed = first_node + typed;
                         vec[typed].word_id_and_score = None;
                         vec[typed].unknown_cost = Some(lowest);
                         vec[first_node..=typed].rotate_right(1);
+                        // 「x<=-3」の「<=」のあとには、言語モデルで「～」や「…」が続きやすい
+                        // 閉じ括弧は、開き括弧とそろえる
+                        if matches!(segmented_yomi.as_str(), ")" | "かつ")
+                            || yomi[..start].ends_with(|c| is_operator(c) || c == '(')
+                        {
+                            for node in &mut vec[first_node + 1..] {
+                                node.penalty += OTHER_SYMBOL_PENALTY;
+                            }
+                        }
                         // 「10-20人」の「～」を、2 番目の候補にする
                         let is_range = segmented_yomi == "-"
                             && yomi[..start].ends_with(is_ascii_digit)
@@ -675,6 +765,25 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             vec[first_node + 1..=tilde].rotate_right(1);
                         }
                     }
+                }
+
+                // 文節の長さを変えて選べるように、かなの候補は残す
+                if is_split {
+                    let user_data = self.user_data.lock().unwrap();
+                    let registered = user_data.dict.get(segmented_yomi);
+                    let is_registered = |surface: &str| {
+                        registered.is_some_and(|it| it.iter().any(|it| it == surface))
+                    };
+                    let katakana = to_katakana(segmented_yomi);
+                    let mut index = 0;
+                    vec.retain_mut(|node| {
+                        index += 1;
+                        if index <= first_node || is_registered(node.surface()) {
+                            return true;
+                        }
+                        node.penalty += SPLIT_PENALTY;
+                        node.surface() == segmented_yomi || node.surface() == katakana
+                    });
                 }
 
                 // SKK-JISYO.L には「14 /十四/フォーティーン/」のような見出しがある。コストが同じ候補は
@@ -704,6 +813,12 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 ///
 /// 珍しい数でも数字であることに変わりはないので、未知語ほど高くしない。
 pub(crate) const UNKNOWN_NUMBER_COST: f32 = 8.2;
+
+/// 記号で分けて変換する区切りを、1 語にした候補に足すコスト
+const SPLIT_PENALTY: f32 = 30.0;
+
+/// 式の演算子のあとで、打った記号と違う候補に足すコスト。並びのコストの差より大きければよい
+const OTHER_SYMBOL_PENALTY: f32 = 10.0;
 
 /// 全角の数字の候補に足すコスト。
 ///
@@ -755,6 +870,146 @@ fn with_halfwidth_digits(
         }
     }
     result
+}
+
+/// SKK-JISYO.L の「#がつ /#1月/」のような、「#」と「#1」を数に置き換えて使う候補かどうか
+fn is_number_template(yomi: &str, surface: &str) -> bool {
+    yomi.contains('#')
+        && (surface.split('#').skip(1)).any(|it| it.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+fn is_operator(c: char) -> bool {
+    matches!(c, '=' | '<' | '>' | '+' | '-' | '*' | '/' | '^')
+}
+
+/// 式の中で、記号 `symbols` をまとめて 1 語にせず、1 文字ずつに分けるかどうか
+fn is_split_in_formula(head: &str, symbols: &str, tail: &str) -> bool {
+    let is_symbol = |c: char| is_operator(c) || matches!(c, '.' | '(' | ')' | '|' | '!');
+    symbols.len() > 1
+        && symbols.chars().all(is_symbol)
+        && !matches!(
+            symbols,
+            "<=" | ">=" | "!=" | "==" | "<>" | "->" | "=>" | "<-" | "<->" | "<=>" | "<<" | ">>"
+        )
+        && (head.contains(['=', '<', '>']) || symbols.contains('='))
+        && head.contains(|c: char| c.is_ascii_alphanumeric())
+        && tail.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '('))
+}
+
+/// 比較や等式の直後で、続きも式で始まるか
+fn is_between_formulas(head: &str, tail: &str) -> bool {
+    let formula_start = head
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || is_operator(c) || "().,|%!".contains(c)))
+        .map_or(0, |i| {
+            i + head[i..].chars().next().map_or(0, char::len_utf8)
+        });
+    head[formula_start..].contains(['=', '<', '>'])
+        && tail.starts_with(|c: char| c.is_ascii_alphanumeric() || "(|-.".contains(c))
+}
+
+/// 「3」か「.5」で始まるか
+fn starts_with_number(text: &str) -> bool {
+    text.strip_prefix('.')
+        .unwrap_or(text)
+        .starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// `text` の `index` 文字目 (バイト位置) のカンマが、「1,000」の桁区切りか
+fn is_digit_separator(text: &str, index: usize) -> bool {
+    let next = &text.as_bytes()[index + 1..];
+    text[..index].ends_with(is_ascii_digit)
+        && next.len() >= 3
+        && next[..3].iter().all(u8::is_ascii_digit)
+}
+
+/// 「(1+2)」「(1,000)」「(1e-3)」のように、数と演算子だけの括弧で始まるか
+fn starts_with_numeric_group(text: &str) -> bool {
+    let mut depth = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if is_digit_separator(text, i) => {}
+            'e' if text[..i].ends_with(is_ascii_digit)
+                && text[i + 1..].starts_with(|c: char| is_ascii_digit(c) || "+-".contains(c)) => {}
+            _ if is_ascii_digit(c) || is_operator(c) || matches!(c, '.' | '%') => {}
+            _ => return false,
+        }
+        if depth == 0 {
+            return text[..i].contains(is_ascii_digit);
+        }
+    }
+    false
+}
+
+/// 数か、数だけの括弧で始まるか。「<-」のあとなら、「-」は負号とみなせる
+fn starts_with_numeric_term(text: &str) -> bool {
+    starts_with_number(text) || starts_with_numeric_group(text)
+}
+
+/// 「x<-yまたはx>3」のように、`head` と `tail` にはさまれた「<-」が、別の比較と並べた条件の中にあるか。
+///
+/// 「x<-y」だけでは矢印や代入とも読めるが、並べた条件の中なら「<」と負号とみなせる
+fn is_in_compound_condition(head: &str, tail: &str) -> bool {
+    if !head.ends_with(is_operand_end) {
+        return false;
+    }
+    const CONNECTIVES: [&str; 5] = ["または", "もしくは", "あるいは", "かつ", "および"];
+    let is_formula = |text: &str| {
+        text.char_indices().all(|(i, c)| {
+            c.is_ascii_alphanumeric()
+                || is_operator(c)
+                || "().|%!".contains(c)
+                || (c == ',' && is_digit_separator(text, i))
+        })
+    };
+    // 「値段>3」の「値段」
+    let is_word = |text: &str| !text.contains(|c: char| c.is_ascii() || "、。".contains(c));
+    let is_comparison = |text: &str, i: usize| {
+        let next = &text[i + 1..];
+        next.starts_with('=')
+            || (is_inequality(text, i, i + 1)
+                && (!text[i..].starts_with("<-") || starts_with_numeric_term(&next[1..])))
+    };
+    let is_equation = |text: &str, i: usize| {
+        text[..i].ends_with(|c| is_operand_end(c) || "=!".contains(c))
+            && text[i + 1..].starts_with(|c| is_operand_end(c) || "=+-.".contains(c))
+    };
+    CONNECTIVES.iter().any(|it| {
+        let has_condition = |text: &str, is_adjacent: &dyn Fn(usize) -> bool| {
+            text.match_indices(['<', '>', '=']).any(|(i, symbol)| {
+                is_adjacent(i)
+                    && if symbol == "=" {
+                        // 「x<-yおよびz=3」は、代入を並べたものとも読める
+                        *it != "および" && is_equation(text, i)
+                    } else {
+                        is_comparison(text, i)
+                    }
+            })
+        };
+        // 「a>3かつb<2のときx<-y」のように離れた「<-」や、「a=3なら、x<-yまたはz<-w」の「a=3」の
+        // ように離れた式は、並べた条件とみなさない
+        (tail.split_once(it)).is_some_and(|(inner, rest)| {
+            is_formula(inner)
+                && has_condition(rest, &|i| is_formula(&rest[..i]) || is_word(&rest[..i]))
+        }) || (head.rsplit_once(it)).is_some_and(|(rest, inner)| {
+            is_formula(inner) && has_condition(rest, &|i| is_formula(&rest[i..]))
+        })
+    })
+}
+
+/// 不等号の左に来る文字か。「x」「値段」「50%」「好き!」
+fn is_operand_end(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, 'ー' | '(' | ')' | '|' | '%' | '!' | '?')
+}
+
+/// 「x>3」「x<-.5」の「>」「<」のように、語や数にはさまれた不等号かどうか。「->」「<div>」は含まない
+fn is_inequality(yomi: &str, start: usize, end: usize) -> bool {
+    let next = &yomi[end..];
+    let next = next.strip_prefix(['-', '+']).unwrap_or(next);
+    yomi[..start].ends_with(is_operand_end)
+        && (next.starts_with(|c: char| is_operand_end(c) && !matches!(c, '%' | '!' | '?'))
+            || starts_with_number(next))
 }
 
 /// 「(123)」「1)」のように、括弧の中が数字と記号だけかどうか。
@@ -1036,6 +1291,133 @@ mod tests {
     use crate::lm::system_unigram_lm::MarisaSystemUnigramLMBuilder;
 
     use super::*;
+
+    #[test]
+    fn test_is_split_in_formula() {
+        for (yomi, symbols, expected) in [
+            ("x=-.5", "-.", true),
+            ("x<=-.5", "-.", true),
+            ("x=|y|", "=|", true),
+            ("x<=3", "<=", false),
+            ("えー...3", "...", false),
+            ("x=1...", "...", false),
+        ] {
+            let start = yomi.find(symbols).unwrap();
+            let (head, tail) = (&yomi[..start], &yomi[start + symbols.len()..]);
+            assert_eq!(is_split_in_formula(head, symbols, tail), expected, "{yomi}");
+        }
+    }
+
+    #[test]
+    fn test_is_number_template() {
+        assert!(is_number_template("#", "#1"));
+        assert!(is_number_template("#がつ#にち", "#1月#1日"));
+        assert!(!is_number_template("#", "＃"));
+        assert!(!is_number_template("C#", "C#"));
+        assert!(!is_number_template("いちばん", "#1"));
+    }
+
+    #[test]
+    fn test_is_inequality() {
+        for (yomi, expected) in [
+            ("x>3", true),
+            ("x<-1", true),
+            ("ねだん>100", true),
+            (">3", false),
+            ("x>", false),
+            ("x->y", false),
+            ("50%>30%", true),
+            ("<div>", false),
+            ("x<.5", true),
+            ("x<-.5", true),
+            ("x<-1またはx>1", true),
+        ] {
+            let start = yomi.find(['<', '>']).unwrap();
+            assert_eq!(is_inequality(yomi, start, start + 1), expected, "{yomi}");
+        }
+    }
+
+    /// 離れた式は、並べた条件に数えない
+    #[test]
+    fn test_is_not_in_compound_condition_with_distant_formula() {
+        assert!(!is_in_compound_condition("a=3なら、x<-yまたはz", "w"));
+        assert!(!is_in_compound_condition("a>3なら、x<-yまたはz", "w"));
+        assert!(is_in_compound_condition("a=3なら、ねだん>3またはz", "w"));
+    }
+
+    #[test]
+    fn test_is_between_formulas() {
+        for (head, tail, expected) in [
+            ("x>0", "z<1", true),
+            ("もしx<-(1,000)", "-1<z", true),
+            ("z=1のときに", "x", false),
+            ("x=1", "やく", false),
+            ("3", "x", false),
+            ("", "x<1", false),
+        ] {
+            assert_eq!(
+                is_between_formulas(head, tail),
+                expected,
+                "{head}かつ{tail}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_starts_with_numeric_group() {
+        for (text, expected) in [
+            ("(1+2)", true),
+            ("((1+2)*3)のとき", true),
+            ("(-.5)", true),
+            ("(1,000)", true),
+            ("(1,234,567+1)", true),
+            ("(1e-3)", true),
+            ("(5%)", true),
+            ("(1,2)", false),
+            ("(1e)", false),
+            ("(y+1)", false),
+            ("(3にん)", false),
+            ("()", false),
+            ("(1+2", false),
+            ("1+2", false),
+            ("", false),
+        ] {
+            assert_eq!(starts_with_numeric_group(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn test_is_in_compound_condition() {
+        for (yomi, expected) in [
+            ("x<-(1+2)またはx>3", true),
+            ("x<-(y+1)またはx>3", true),
+            ("x<-yまたはx>y", true),
+            ("x<-yかつx>=3", true),
+            ("x>3またはx<-y", true),
+            ("x<-yまたはz<-1", true),
+            ("x<-yまたはz<-(1,000)", true),
+            ("x<-y*1,000またはx>3", true),
+            ("x<-yまたはx=0", true),
+            ("x<-yまたはx!=-1", true),
+            ("x<-yまたはねだん>3", true),
+            // 矢印や代入とも読めるもの
+            ("x<-yまたはz<-wのときa>3", false),
+            ("x<-y,zまたはx>3", false),
+            ("x<-yおよびz=3", false),
+            ("x<-y", false),
+            ("x<-(y+1)", false),
+            ("x<-yまたはz<-y", false),
+            ("x<-yまたはy->x", false),
+            ("x<-yとしてz>3", false),
+            ("x<-yとしてz>3かつw<2", false),
+            ("a>3かつb<2のときx<-y", false),
+            ("a>3またはb<2ならx<-y", false),
+            ("<-1", false),
+        ] {
+            let (head, tail) = yomi.split_once("<-").unwrap();
+            assert_eq!(is_in_compound_condition(head, tail), expected, "{yomi}");
+        }
+    }
 
     /// 「3ぶんの」のあとが、分数の分子か
     #[test]

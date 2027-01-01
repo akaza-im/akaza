@@ -310,7 +310,7 @@
 #753	x=1/(2)	x＝1/(2)
 #753	x=1/(-2)	x＝1/(-2)
 #753	x=1-(-2)	x＝1-(-2)
-#753	a=-b	a＝－b
+#753	a=-b	a＝-b
 
 # #753 のレビュー: 式の中の小数と単位
 #753	x=1/.5	x＝1/.5
@@ -319,3 +319,53 @@
 #753	.5=x	.5=x
 #753	50kg=x	50kg＝x
 #753	x=1/|y|	x＝1/｜y｜
+
+# 不等号 (#753 のレビュー)
+#753	x>3notoki	x＞3のとき
+#753	x<-1	x＜-1
+#753	b>a	b＞a
+#753	nedann>100	値段＞100
+#753	sato>suzuki	里＞鈴木
+
+# 「#」(数を置き換えて使う見出し)
+「#」の報告	##	＃＃
+「#」の報告	#3ninn	＃3人
+「#」の報告	#1	＃1
+
+# #754 のレビュー: 複合条件と小数
+#754	x<-1matahax>1	x＜-1またはx＞1
+#754	x<-1,y>2	x＜-1、y＞2
+#754	x<.5	x＜.5
+#754	x<-.5	x＜-.5
+#754	x<=-.5	x<=-.5
+#754	50%>30%	50%＞30%
+#754	inu>neko	犬＞猫
+#754	x<-(1+2)matahax>3	x＜-(1+2)またはx＞3
+#754	x>3matahax<-(1+2)	x＞3またはx＜-(1+2)
+#754	x<-(1+2)	x＜-(1+2)
+#754	x<-(y+1)matahax>3	x＜-（y+1）またはx＞3
+#754	x<-ymatahax>=y	x＜-yまたはx>=y
+#754	x>3matahax<-y	x＞3またはx＜-y
+#754	x<-aoyobix>b	x＜-a及びx＞b
+#754	x<-yaruihax>y	x＜-yあるいはx＞y
+#754	x<-amosikuhax>b	x＜-aもしくはx＞b
+#754	x>akatsux<b	x＞aかつx＜b
+#754	x<-y	x←y
+#754	x<-ytositez>3	x←yとしてz＞3
+#754	a>3katub<2notokix<-y	a＞3かつb＜2の時x←y
+#754	a>3matahab<2narax<-y	a＞3またはb＜2ならx←y
+#754	x<-ytositez>3katuw<2	x←yとしてz＞3かつw＜2
+#754	x=akatuyaki	x＝赤津焼
+#754	x<-(1000)matahax>3	x＜-(1000)またはx＞3
+#754	x<-(1,000)matahax>3	x＜-(1,000)またはx＞3
+#754	x<-(1,000)	x＜-(1,000)
+#754	x<-ymatahaz<1	x＜-yまたはz＜1
+#754	x<-ymatahaz<-1	x＜-yまたはz＜-1
+#754	x<-1matahaz<-y	x＜-1またはz＜-y
+#754	x<-ymatahaz<-(1,000)	x＜-yまたはz＜-(1,000)
+#754	x<-ymatahaz<-y	x←yまたはz←y
+#754	x<-ymatahax=0	x＜-yまたはx＝0
+#754	x>0katuz<1	x＞0かつz＜1
+#754	x<-1,000katsuz>=1,000	x＜-1,000かつz>=1,000
+#754	x<-(-1)matahaz=-1	x＜-(-1)またはz＝-1
+#754	a=3nara,x<-ymatahaz<-w	a＝3なら、x←yまたはz←w
