@@ -362,8 +362,8 @@ impl UserData {
         let mut yomis = unigram_user_stats
             .word_count
             .keys()
-            .filter_map(|it| it.rsplit_once('/'))
-            .map(|(_, yomi)| yomi.to_string())
+            .flat_map(|it| possible_yomis(it))
+            .map(str::to_string)
             .collect::<Vec<_>>();
         // ユーザー辞書の内容も追加
         dict.keys().for_each(|yomi| yomis.push(yomi.to_string()));
@@ -543,7 +543,7 @@ impl UserData {
                 .unigram_user_stats
                 .word_count
                 .keys()
-                .any(|key| key.rsplit_once('/').is_some_and(|(_, it)| it == yomi));
+                .any(|key| possible_yomis(key).any(|it| it == yomi));
         if !is_used {
             self.kana_trie.lock().unwrap().remove(yomi);
         }
@@ -647,6 +647,18 @@ impl UserData {
         self.skip_bigram_user_stats
             .get_cost(words1.skip_bigram, words2.skip_bigram)
     }
+}
+
+/// 学習データのキー「表記/読み」の、読みかもしれない部分をすべて返す。
+///
+/// 「TCP/IP/てぃーしーぴー」と「大晦日/12/31」のように、「/」は表記にも読みにも入るので、キーだけでは
+/// 区切りが決まらない。読みは文節を区切る手がかりに使うだけで、余分にあっても変換の候補は増えないので、
+/// 1 つに決めない。
+fn possible_yomis(key: &str) -> impl Iterator<Item = &str> {
+    (key.match_indices('/'))
+        .filter(|(i, _)| *i > 0)
+        .map(|(i, _)| &key[i + 1..])
+        .filter(|it| !it.is_empty())
 }
 
 #[cfg(test)]
@@ -1354,6 +1366,10 @@ mod tests {
                 Candidate::new("にゅーよーく", "New York", 0.0),
                 Candidate::new("てぃーしーぴー", "TCP/IP", 0.0),
                 Candidate::new("くうはく", "\u{3000}", 0.0),
+                // 読みだけ、または表記と読みの両方に「/」がある
+                Candidate::new("12/31", "大晦日", 0.0),
+                Candidate::new("1/2", "1/2", 0.0),
+                Candidate::new("/", "/", 0.0),
             ];
             let mut user_data = load();
             user_data.record_entries(&words);
@@ -1367,6 +1383,14 @@ mod tests {
                 assert!(loaded.kana_trie.lock().unwrap().contains(&word.yomi));
             }
             assert_eq!(loaded.dict["あんどおあ"], ["and/or"]);
+
+            // 登録を消しても、学習した語の読みは残る。どちらもなくなれば消える
+            let mut loaded = loaded;
+            loaded.add_word("12/31", "年末");
+            loaded.remove_word("12/31", "年末");
+            assert!(loaded.kana_trie.lock().unwrap().contains("12/31"));
+            loaded.forget(&words[3]);
+            assert!(!loaded.kana_trie.lock().unwrap().contains("12/31"));
         }
     }
 }
