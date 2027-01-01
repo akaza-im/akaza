@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex};
 
 use log::{error, trace};
 
-use crate::graph::graph_builder::is_numeral;
+use crate::graph::graph_builder::{UNKNOWN_NUMBER_COST, is_number, is_numeral};
 use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY, WordNode};
 use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
+use crate::lm::word_lookup::find_word;
 use crate::user_side_data::user_data::UserData;
 
 /// ノードコスト。
@@ -168,8 +169,43 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         NodeCost {
             // 学習データの確率は、学習した語の総数が増えるほど小さくなる。
             // 一度確定しただけの語が、学習する前より出にくくならないようにする。
-            cost: user_cost.map_or(system_cost, |cost| cost.min(system_cost)),
+            cost: match user_cost {
+                Some(cost) if is_number(node.yomi()) => {
+                    self.get_learned_number_cost(node, cost, user_data)
+                }
+                Some(cost) => cost.min(system_cost),
+                None => system_cost,
+            },
             user_cost,
+        }
+    }
+
+    /// 学習した数字のコスト。
+    ///
+    /// 数字を 1 回確定しただけで「3」がとても安くなると、「3い」が「3位」ではなく「3」「イ」に
+    /// 分かれる。学習は「3」「３」「三」のどれにするかにだけ使い、打ったとおりの「3」は安くしない。
+    fn get_learned_number_cost(
+        &self,
+        node: &WordNode,
+        user_cost: f32,
+        user_data: &UserData,
+    ) -> f32 {
+        let digits = node.yomi();
+        let typed_cost = find_word(&*self.system_unigram_lm, digits, digits).map_or_else(
+            || UNKNOWN_NUMBER_COST.min(self.system_unigram_lm.get_cost(0)),
+            |(_, cost)| cost,
+        );
+        if node.surface() == digits {
+            return typed_cost;
+        }
+        let typed = WordNode::new(node.start_pos, digits, digits, None, false);
+        let is_preferred =
+            (user_data.get_unigram_cost(&typed)).is_none_or(|typed_cost| user_cost < typed_cost);
+        if is_preferred {
+            // 「3」「は」と違い、「３」「は」の並びは言語モデルにないので、その分も安くする
+            typed_cost - self.unknown_bigram_cost - user_cost_order(user_cost)
+        } else {
+            self.get_system_node_cost(node)
         }
     }
 
@@ -223,7 +259,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         user_bigram_cost: Option<f32>,
     ) -> (f32, bool) {
         let system_cost = self.get_system_edge_cost(prev, node);
-        if let Some(cost) = user_bigram_cost {
+        // 「3は」を 1 回確定しただけで、文頭の「3」がとても安くなるのを防ぐ
+        if let Some(cost) = user_bigram_cost.filter(|_| !is_number(node.yomi())) {
             // 前の語の確率も学習データのものを使い、同じ母数どうしで割る
             let prev_cost = prev_cost.user_cost.unwrap_or(prev_cost.cost);
             let cost = cost - prev_cost - node_cost.cost;
@@ -256,6 +293,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
     pub(crate) fn lock_user_data(&self) -> std::sync::MutexGuard<'_, UserData> {
         self.user_data.lock().unwrap()
     }
+}
+
+/// 「３」と「三」の両方を選んだことがあるときに、多く選んだほうを先にするための小さな値
+fn user_cost_order(user_cost: f32) -> f32 {
+    0.1 / (1.0 + user_cost.max(0.0))
 }
 
 #[cfg(test)]
@@ -319,6 +361,35 @@ mod tests {
             node_before_start: None,
             bos_for_context: None,
         })
+    }
+
+    /// 数字の学習は、表記を選ぶのにだけ使い、打ったとおりの数字は安くしない
+    #[test]
+    fn test_learned_number_cost() -> anyhow::Result<()> {
+        let graph = setup_test_graph()?;
+        let typed = WordNode::new(0, "3", "3", None, true);
+        let fullwidth = WordNode::new(0, "３", "3", None, true);
+        let learn = |surface: &str| {
+            let word = Candidate::new("3", surface, 0.0);
+            graph.user_data.lock().unwrap().record_entries(&[word]);
+        };
+        let typed_cost = graph.system_unigram_lm.get_cost(0).min(UNKNOWN_NUMBER_COST);
+
+        learn("3");
+        assert_eq!(graph.get_node_cost(&typed), typed_cost);
+        // 文頭に「3」が来たことも、「3」を安くするのには使わない
+        let bos = WordNode::create_bos();
+        assert_eq!(
+            graph.get_edge_cost(&bos, &typed),
+            graph.get_default_edge_cost()
+        );
+
+        // 1 回ずつなら、打ったとおりにする。「３」を多く選んだら「３」を優先する
+        learn("３");
+        assert!(graph.get_node_cost(&fullwidth) >= graph.get_node_cost(&typed));
+        learn("３");
+        assert!(graph.get_node_cost(&fullwidth) < graph.get_node_cost(&typed));
+        Ok(())
     }
 
     #[test]

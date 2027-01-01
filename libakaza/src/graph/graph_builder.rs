@@ -462,7 +462,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 /// 言語モデルにない数のコスト。言語モデルにある数のうち、最も珍しいものと同じくらいにする。
 ///
 /// 珍しい数でも数字であることに変わりはないので、未知語ほど高くしない。
-const UNKNOWN_NUMBER_COST: f32 = 8.2;
+pub(crate) const UNKNOWN_NUMBER_COST: f32 = 8.2;
 
 /// 全角の数字の候補に足すコスト。
 ///
