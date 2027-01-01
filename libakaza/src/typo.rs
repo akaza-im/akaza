@@ -54,6 +54,9 @@ pub fn correct_unconverted(
         return None;
     }
     let position = romkan.find_unconverted(romaji)?;
+    if is_next_to_number(romaji, position) {
+        return None;
+    }
     let range = position.saturating_sub(2)..position + 3;
     let candidates = candidates(romkan, romaji, range, INSERTED);
     let threshold = |edit| Threshold {
@@ -130,6 +133,45 @@ fn select(
         }
     }
     best.map(|(_, romaji)| romaji)
+}
+
+/// 数字のあとに続けて打つ、2 文字以上の単位
+const UNITS: [&str; 15] = [
+    "kg", "mg", "km", "cm", "ml", "kb", "mb", "gb", "tb", "hz", "px", "pt", "fps", "dpi", "bps",
+];
+/// 「12gtsu」(12 月) や「10mman」(10 万) のような打ち間違いと紛らわしいので、助詞が続くときだけ
+/// 単位とみなすもの
+const AMBIGUOUS_UNITS: [&str; 4] = ["g", "m", "l", "mm"];
+const PARTICLES: [&str; 11] = [
+    "no", "wo", "ha", "ga", "ni", "de", "to", "mo", "kara", "made", "yori",
+];
+
+/// `position` にある、かなにならない英字が、「10kg」「2x3」「mp3」のように数字に付いたものかどうか。
+///
+/// 母音のない並びか、単位で始まる並びだけを対象にする。「12gtsu」「3cou」のような打ち間違いは、
+/// 数字のあとでも直せるようにしておく。
+fn is_next_to_number(romaji: &str, position: usize) -> bool {
+    let is_letter = |c: char| c.is_ascii_lowercase();
+    let is_digit = |c: char| c.is_ascii_digit();
+    let start = romaji[..position]
+        .rfind(|c| !is_letter(c))
+        .map_or(0, |it| it + 1);
+    let (head, tail) = romaji.split_at(start);
+    let end = tail.find(|c| !is_letter(c)).unwrap_or(tail.len());
+    let (word, rest) = tail.split_at(end);
+
+    // 「30pnn」(30 分) の「nn」は「ん」
+    let is_symbol = !word.contains(['a', 'i', 'u', 'e', 'o']) && !word.contains("nn");
+    if !head.ends_with(is_digit) {
+        return is_symbol && rest.starts_with(is_digit);
+    }
+    let is_ambiguous_unit = |unit: &&str| {
+        word.strip_prefix(unit)
+            .is_some_and(|it| PARTICLES.iter().any(|particle| it.starts_with(particle)))
+    };
+    is_symbol
+        || UNITS.iter().any(|unit| word.starts_with(unit))
+        || AMBIGUOUS_UNITS.iter().any(is_ambiguous_unit)
 }
 
 /// ローマ字の打ち間違いとして扱える入力かどうか
@@ -339,6 +381,36 @@ mod tests {
         );
         // 長音の「-」は直す
         assert!(has(&edited("de-ta-a"), "でーたあ", Edit::Other));
+    }
+
+    /// 数字に付いた英字は、打ち間違いとして消さない
+    #[test]
+    fn test_letters_next_to_number() {
+        let path = "../romkan/default.json";
+        let romkan = RomKanConverter::new(path).unwrap();
+        for (romaji, expected) in [
+            ("10kg", true),
+            ("5cmno", true),
+            ("0.5mm", true),
+            ("2x3", true),
+            ("1920x1080", true),
+            ("mp3", true),
+            ("h264", true),
+            ("v2", true),
+            ("sinnkimp3", false),
+            ("kaigis3ji", false),
+            ("arigtaou", false),
+            ("3ninnhaarigtaou", false),
+            ("500gno", true),
+            ("3kmkara", true),
+            ("12gtsu", false),
+            ("3cou", false),
+            ("3ji30pnn", false),
+            ("10mman", false),
+        ] {
+            let position = romkan.find_unconverted(romaji).unwrap();
+            assert_eq!(is_next_to_number(romaji, position), expected, "{romaji}");
+        }
     }
 
     #[test]
