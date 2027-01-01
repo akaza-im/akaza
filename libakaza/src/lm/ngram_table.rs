@@ -891,4 +891,37 @@ mod tests {
             }
         }
     }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// 入れたペアだけが見つかり、コストは量子化の幅 (最大と最小の差の 1/255) より大きくずれない
+        #[test]
+        fn random_pairs_are_found(
+            // 後続語が 1 行に集まるものと、ばらけるものを作る
+            entries in prop::collection::btree_map(
+                (0..12i32, prop_oneof![10 => 0..40i32, 10 => 0..3000i32, 1 => 0..50_000i32]),
+                -3.0..15.0f32,
+                0..400,
+            ),
+            others in prop::collection::vec((0..14i32, 0..3001i32), 0..50),
+        ) {
+            let list: Vec<_> = entries.iter().map(|(&(a, b), &cost)| (a, b, cost)).collect();
+            let table = NgramTable::from_bytes(build(&list)).unwrap();
+            prop_assert_eq!(table.len(), list.len());
+            for &(a, b, cost) in &list {
+                let got = table.get(a, b);
+                prop_assert!(got.is_some_and(|it| (it - cost).abs() < 18.0 / 255.0),
+                    "{} {}: {:?} {}", a, b, got, cost);
+            }
+            for (a, b) in others {
+                prop_assert_eq!(table.get(a, b).is_some(), entries.contains_key(&(a, b)));
+            }
+            let mut found: Vec<_> = table.iter().map(|(a, b, _)| (a, b)).collect();
+            found.sort();
+            prop_assert!(found.iter().eq(entries.keys()));
+        }
+    }
 }

@@ -161,6 +161,12 @@ cargo clippy --all-targets --all-features
    - モデルと SKK-JISYO.L が要るので、`make -C default-model evaluate` のあとに動かす。CI では model.yml が、作ったモデルで実行する
    - `cargo test --release -p akaza-session --test conversion -- --ignored` で実行
 
+5. **ランダムな入力のテスト**: どんな入力でも成り立つはずの性質を、proptest で検証
+   - 名前が `random_` で始まるテスト。キー操作、ローマ字からかなへの変換、学習データと辞書の保存にある
+   - `cargo test` でも動く。たくさん試すときは `PROPTEST_CASES=40000 cargo test --release -p akaza-session --test integration random_` のように回数を増やす
+   - 失敗すると、短く縮めた入力が表示される。原因を直したら、その入力をふつうのテストとして足す
+   - 設計は `docs/adr/0032-proptest.md` を参照
+
 #### テストが書きにくいコードについて
 
 テストが書きにくいコードを発見した場合:

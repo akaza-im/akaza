@@ -122,3 +122,32 @@ mod escape_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod random_tests {
+    use encoding_rs::UTF_8;
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::dict::skk::read::read_skkdict;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// どんな表記を登録しても、書き出した辞書を読み直すと元に戻る
+        #[test]
+        fn random_user_dict_survives_save_and_load(
+            dict in prop::collection::hash_map(
+                "[ぁ-んー0-9]{1,4}",
+                prop::collection::hash_set("[a-z漢字かな/;\\\\\"() #0-9\u{3000}]{1,6}|\\(concat|\\PC{1,4}", 1..4),
+                0..5,
+            )
+        ) {
+            let dict: HashMap<String, Vec<String>> =
+                dict.into_iter().map(|(yomi, it)| (yomi, it.into_iter().collect())).collect();
+            let file = tempfile::NamedTempFile::new().unwrap();
+            write_skk_dict(file.path().to_str().unwrap(), vec![dict.clone()]).unwrap();
+            prop_assert_eq!(read_skkdict(file.path(), UTF_8).unwrap(), dict);
+        }
+    }
+}

@@ -146,7 +146,7 @@ impl HenkanEngine for FakeEngine {
     }
 }
 
-fn path(segments: Vec<Vec<Candidate>>) -> KBestPath {
+pub fn path(segments: Vec<Vec<Candidate>>) -> KBestPath {
     KBestPath {
         segments,
         cost: 0.0,
@@ -163,7 +163,7 @@ fn path(segments: Vec<Vec<Candidate>>) -> KBestPath {
 }
 
 /// 画面に出ているはずの内容
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Screen {
     pub committed: String,
     pub preedit: String,
@@ -221,6 +221,21 @@ impl Harness {
     }
 
     pub fn with_config(edit: impl FnOnce(&mut Config)) -> Self {
+        let learned = Rc::default();
+        let engine = FakeEngine {
+            forgotten: vec![],
+            user_data: UserData::default(),
+            learned: Rc::clone(&learned),
+        };
+        Self::with_engine(Box::new(engine), learned, edit)
+    }
+
+    /// `learned` には、`engine` が学習した内容が入る
+    pub fn with_engine(
+        engine: Box<dyn HenkanEngine>,
+        learned: Rc<RefCell<Vec<String>>>,
+        edit: impl FnOnce(&mut Config),
+    ) -> Self {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let resource = |path: &str| repo.join(path).to_string_lossy().into_owned();
         let mut config = Config {
@@ -232,14 +247,8 @@ impl Harness {
             ..Default::default()
         };
         edit(&mut config);
-        let learned = Rc::default();
-        let engine = FakeEngine {
-            forgotten: vec![],
-            user_data: UserData::default(),
-            learned: Rc::clone(&learned),
-        };
         Self {
-            session: Session::new(Box::new(engine), &config, keyval_from_name).unwrap(),
+            session: Session::new(engine, &config, keyval_from_name).unwrap(),
             screen: Screen::default(),
             learned,
         }
@@ -293,11 +302,15 @@ fn keyval_from_name(name: &str) -> Option<u32> {
         "Down" => 0xff54,
         "Page_Up" => 0xff55,
         "Page_Down" => 0xff56,
+        "End" => 0xff57,
         "KP_2" => 0xffb2,
         "KP_3" => 0xffb3,
+        "KP_Subtract" => 0xffad,
         "KP_Decimal" => 0xffae,
         "F6" => 0xffc3,
         "F7" => 0xffc4,
+        "F8" => 0xffc5,
+        "F9" => 0xffc6,
         "F10" => 0xffc7,
         "Muhenkan" => 0xff22,
         "Henkan" => 0xff23,
