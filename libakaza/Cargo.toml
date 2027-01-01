@@ -39,6 +39,10 @@ tempfile = "3"
 
 [build-dependencies]
 
+# cargo-fuzz でビルドするときに付く
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
 # 子プロセスとして自分自身を起動し直すので、標準のテストハーネスは使わない
 [[test]]
 name = "dict_cache_process"

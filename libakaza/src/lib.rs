@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
 mod atomic_file;
-#[cfg(test)]
-mod broken_data;
+#[cfg(any(test, fuzzing))]
+pub mod broken_data;
 pub mod config;
 pub mod corpus;
 pub mod cost;
