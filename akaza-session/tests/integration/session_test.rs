@@ -40,6 +40,30 @@ fn test_backspace() {
     assert!(!t.send_key("BackSpace"), "空ならアプリケーションに渡す");
 }
 
+/// 確定していない文字があるうちは、カーソルや入力欄を動かすキーをアプリケーションに渡さない
+#[test]
+fn test_navigation_keys_during_input() {
+    for key in [
+        "Left", "Right", "Up", "Down", "Tab", "S-Left", "S-Right", "S-Tab", "Page_Up", "Delete",
+    ] {
+        let mut t = Harness::new();
+        assert!(!t.send_key(key), "{key}");
+        for text in ["k", "kisya"] {
+            let mut t = Harness::with_config(|config| config.use_prediction = false);
+            t.type_text(text);
+            assert!(t.send_key(key), "{text} {key}");
+            assert_eq!(t.screen.committed, "", "{text} {key}");
+        }
+    }
+
+    // ショートカットと、確定してから渡す Home は、これまでどおり渡す
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    assert!(!t.send_key("C-Left"));
+    assert!(!t.send_key("Home"));
+    assert_eq!(t.screen.committed, "きしゃ");
+}
+
 /// 入力を消したら、消す前の分節パターンは Tab で選べない
 #[test]
 fn test_tab_after_backspace_ignores_old_suggestion() {
@@ -51,10 +75,7 @@ fn test_tab_after_backspace_ignores_old_suggestion() {
             t.press("Escape");
         }
         t.press("BackSpace");
-        assert!(
-            !t.send_key("Tab"),
-            "選べるものがなければアプリケーションに渡す"
-        );
+        t.press("Tab");
         assert_eq!(t.screen.preedit, "き");
         t.press("Return");
         assert_eq!(t.screen.committed, "き");
@@ -733,7 +754,12 @@ fn test_ignoring_prediction() {
     t.press("space");
     assert_eq!(t.screen.candidates, ["わた"]);
     assert_eq!(t.screen.preedit, "わた");
-    assert!(!t.send_key("Tab"), "変換中の分節パターンに予測は混ざらない");
+    let preedit = t.screen.preedit.clone();
+    t.press("Tab");
+    assert_eq!(
+        t.screen.preedit, preedit,
+        "変換中の分節パターンに予測は混ざらない"
+    );
     t.press("Return");
     assert_eq!(t.screen.committed, "わた");
 
@@ -747,7 +773,8 @@ fn test_ignoring_prediction() {
             t.press(key);
             let expected = if key == "F7" { "ワタ" } else { "わた" };
             assert_eq!(t.screen.preedit, expected);
-            assert!(!t.send_key("Tab"));
+            t.press("Tab");
+            assert_eq!(t.screen.preedit, expected);
             t.press("Return");
             assert_eq!(t.screen.committed, expected);
         }
