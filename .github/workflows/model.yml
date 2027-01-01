@@ -19,6 +19,7 @@ on:
       - 'libakaza/src/**'
       - 'akaza-session/**'
       - 'romkan/**'
+      - 'keymap/**'
       # ここから下は .deb の作成に関わるもの。壊れるとリリースが止まるので PR で確かめる
       - 'debian/**'
       - 'scripts/build-deb.sh'
