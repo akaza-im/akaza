@@ -143,25 +143,30 @@ fn unescape_surfaces(surfaces: &str) -> Vec<String> {
         .collect()
 }
 
-/// `(concat "TCP\057IP")` を `TCP/IP` に戻す。この形でなければ `None` を返す
+/// `(concat "TCP\057IP")` を `TCP/IP` に戻す。1 つの文字列だけの、この形でなければ `None` を返す
 fn unescape(surface: &str) -> Option<String> {
     let body = surface.strip_prefix(ESCAPED_PREFIX)?.strip_suffix("\")")?;
     let mut result = String::new();
-    let mut rest = body;
-    while let Some((head, tail)) = rest.split_once('\\') {
-        result += head;
-        // 8 進数 3 桁の文字コードか、記号そのもの
-        let code = tail.get(..3).and_then(|it| u8::from_str_radix(it, 8).ok());
-        if let Some(code) = code.filter(u8::is_ascii) {
-            result.push(code.into());
-            rest = &tail[3..];
-        } else {
-            let c = tail.chars().next()?;
-            result.push(c);
-            rest = &tail[c.len_utf8()..];
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            // `(concat "a" "b")` のように、文字列が 2 つ以上ある
+            '"' => return None,
+            '\\' => {
+                let rest = chars.as_str();
+                if rest.starts_with(|c: char| c.is_ascii_digit()) {
+                    // 8 進数 3 桁の文字コード。ASCII 以外は、辞書の文字コードによって意味が変わるので扱わない
+                    let code = u8::from_str_radix(rest.get(..3)?, 8).ok()?;
+                    result.push(Some(code).filter(u8::is_ascii)?.into());
+                    chars = rest[3..].chars();
+                } else {
+                    result.push(chars.next()?);
+                }
+            }
+            _ => result.push(c),
         }
     }
-    Some(result + rest)
+    Some(result)
 }
 
 // example:

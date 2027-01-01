@@ -119,6 +119,15 @@ mod escape_tests {
             let src = format!(";; okuri-nasi entries.\nよみ /候補/{expected};注釈/\n");
             assert_eq!(parse_skkdict(&src)?["よみ"], ["候補", surface]);
         }
+        // 書き出すことのない形は、そのまま残す
+        for surface in [
+            r#"(concat "\343\201\202")"#,
+            r#"(concat "a" "b")"#,
+            r#"(concat "a\9")"#,
+        ] {
+            let src = format!(";; okuri-nasi entries.\nよみ /{surface}/\n");
+            assert_eq!(parse_skkdict(&src)?["よみ"], [surface]);
+        }
         Ok(())
     }
 }
