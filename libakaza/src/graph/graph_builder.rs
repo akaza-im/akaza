@@ -436,6 +436,45 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     });
                 }
 
+                // 「-3.14」や「(123)」の記号は、数字と同じく打ったとおりの半角を先頭にする
+                let start = end_pos - segmented_yomi.len();
+                let is_symbol = match segmented_yomi.as_str() {
+                    "(" | ")" => is_numeric_parenthesis(yomi, start),
+                    "+" | "-" | "." | "," => {
+                        // 「-.5」の「-」も数字に付いたものとみなす
+                        let next = &yomi[*end_pos..];
+                        yomi[..start].ends_with(|c: char| c.is_ascii_digit())
+                            || next.starts_with(|c: char| c.is_ascii_digit())
+                            || next
+                                .strip_prefix('.')
+                                .is_some_and(|it| it.starts_with(|c: char| c.is_ascii_digit()))
+                    }
+                    // 「12/31」「10km/h」
+                    "/" => {
+                        yomi[..start].ends_with(|c: char| c.is_ascii_alphanumeric())
+                            && yomi[*end_pos..].starts_with(|c: char| c.is_ascii_alphanumeric())
+                    }
+                    _ => false,
+                };
+                if is_symbol {
+                    let cost = |node: &WordNode| {
+                        node.word_id_and_score
+                            .map_or(self.system_unigram_lm.get_cost(0), |(_, cost)| cost)
+                    };
+                    let lowest = vec[first_node..]
+                        .iter()
+                        .map(cost)
+                        .fold(f32::INFINITY, f32::min);
+                    if let Some(typed) =
+                        (vec[first_node..].iter()).position(|node| node.surface() == segmented_yomi)
+                    {
+                        let typed = first_node + typed;
+                        vec[typed].word_id_and_score = None;
+                        vec[typed].unknown_cost = Some(lowest);
+                        vec[first_node..=typed].rotate_right(1);
+                    }
+                }
+
                 // SKK-JISYO.L には「14 /十四/フォーティーン/」のような見出しがある。コストが同じ候補は
                 // 先に並べたものが選ばれるので、数字は打ったとおりの表記を先頭にする
                 if is_plain_number
@@ -462,7 +501,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 /// 言語モデルにない数のコスト。言語モデルにある数のうち、最も珍しいものと同じくらいにする。
 ///
 /// 珍しい数でも数字であることに変わりはないので、未知語ほど高くしない。
-const UNKNOWN_NUMBER_COST: f32 = 8.2;
+pub(crate) const UNKNOWN_NUMBER_COST: f32 = 8.2;
 
 /// 全角の数字の候補に足すコスト。
 ///
@@ -514,6 +553,23 @@ fn with_halfwidth_digits(
         }
     }
     result
+}
+
+/// 「(123)」のように、対になる括弧の中が数字と記号だけかどうか。
+///
+/// 「(3人)」や「(うち3)」まで半角にすると、左右の幅がそろわないことがある
+fn is_numeric_parenthesis(yomi: &str, position: usize) -> bool {
+    let inner = if yomi[position..].starts_with('(') {
+        (yomi[position + 1..].split_once(')')).map(|(inner, _)| inner)
+    } else {
+        (yomi[..position].rsplit_once('(')).map(|(_, inner)| inner)
+    };
+    inner.is_some_and(|it| {
+        it.contains(|c: char| c.is_ascii_digit())
+            && it
+                .chars()
+                .all(|c| c.is_ascii_digit() || "+-.,/:%".contains(c))
+    })
 }
 
 /// 半角の数字だけでできた読みかどうか。
@@ -627,6 +683,53 @@ mod tests {
             assert_eq!(surfaces, expected);
             let costs: Vec<_> = nodes.iter().map(|it| got.get_node_cost(it)).collect();
             assert!(costs.iter().all(|it| *it == costs[0]), "{yomi} {costs:?}");
+        }
+        Ok(())
+    }
+
+    /// 辞書に「（」しかなくても、数字に隣り合う「(」は打ったとおりを先頭にする
+    #[test]
+    fn test_symbol_next_to_number() -> anyhow::Result<()> {
+        let mut unigram = MarisaSystemUnigramLMBuilder::default();
+        unigram.set_unique_words(20).set_total_words(19);
+        unigram.add("（/(", 0.5);
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(HashMap::from([
+                ("(".to_string(), vec!["（".to_string()]),
+                ("/".to_string(), vec!["・".to_string()]),
+                (")".to_string(), vec!["）".to_string()]),
+                (".".to_string(), vec!["．".to_string(), ".".to_string()]),
+            ])),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(UserData::default())),
+            Rc::new(unigram.build()?),
+            Rc::new(
+                MarisaSystemBigramLMBuilder::default()
+                    .set_default_edge_cost(20_f32)
+                    .build()?,
+            ),
+        );
+        // (読み, 記号, 打ったとおりが先頭か)
+        for (yomi, symbol, is_typed) in [
+            ("(1)", "(", true),
+            ("(+1)", "(", true),
+            ("(1)", ")", true),
+            ("(1にん)", "(", false),
+            ("km/h", "/", true),
+            ("あ/い", "/", false),
+            ("3.1", ".", true),
+            ("(あ", "(", false),
+            ("あ.", ".", false),
+        ] {
+            let end = yomi.find(symbol).unwrap() + 1;
+            let segments = BTreeMap::from([(end, vec![symbol.to_string()])]);
+            let got = graph_builder.construct(yomi, &SegmentationResult::new(segments));
+            let nodes = got.node_list(end as i32).unwrap();
+            assert_eq!(nodes[0].surface() == symbol, is_typed, "{yomi}");
+            let cost = |node: &WordNode| got.get_node_cost(node);
+            if is_typed {
+                assert!(nodes.iter().all(|it| cost(&nodes[0]) <= cost(it)), "{yomi}");
+            }
         }
         Ok(())
     }

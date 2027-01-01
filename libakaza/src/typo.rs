@@ -38,6 +38,8 @@ const MIN_YOMI_CHARS: usize = 4;
 /// 不自然な文を直すとき、変え方を試すローマ字の長さの上限。長いほど、待たせる時間が延びる
 const MAX_SWAP_LEN: usize = 40;
 const MAX_OTHER_LEN: usize = 20;
+/// 数のあとの助詞は、そこだけを比べたコストが、これより下がらなければ直さない
+const MIN_PARTICLE_GAIN: f32 = 3.0;
 
 /// かなにならない文字が残るローマ字を、1 か所だけ直して、最も自然に変換できるローマ字を返す。
 ///
@@ -63,7 +65,15 @@ pub fn correct_unconverted(
         min_gain: 5.0,
         penalty: if edit == Edit::Swap { 0.0 } else { 1.0 },
     };
-    select(engine, romkan, candidates, threshold, cost, context)
+    select(
+        engine,
+        romkan,
+        candidates,
+        threshold,
+        |_| true,
+        cost,
+        context,
+    )
 }
 
 /// すべてかなになっても、変換結果が文として不自然なローマ字を、1 か所だけ直して返す。
@@ -87,6 +97,26 @@ pub fn correct_unnatural(
     if romaji.len() > MAX_SWAP_LEN {
         return None;
     }
+    // 「2027もある」より 1 語の「2027貰う」のほうが安い、というように、数のあとのコストは
+    // 当てにならない。数のあとの助詞は、そこだけを変換して比べても、直したほうが自然なときだけ直す
+    let is_natural = |corrected: &str| {
+        let Some((typed, corrected)) = edited_after_number(romaji, corrected) else {
+            return true;
+        };
+        // 「7gaatsu」(7 月) や「2nicchi」(2 日) は、助詞ではなく単位の打ち間違い
+        let is_date = ["nichi", "gatsu"]
+            .iter()
+            .any(|it| corrected.starts_with(it));
+        if is_date || !PARTICLES.iter().any(|it| typed.starts_with(it)) {
+            return true;
+        }
+        let cost =
+            |romaji: &str| engine.lowest_cost(&romkan.to_hiragana(romaji), &LeftContext::default());
+        match (cost(typed), cost(corrected)) {
+            (Ok(typed), Ok(corrected)) => corrected + MIN_PARTICLE_GAIN < typed,
+            _ => false,
+        }
+    };
     // 抜けた文字を補っても、正しく直ることは少ないので試さない
     let (swaps, mut others): (Vec<_>, Vec<_>) = candidates(romkan, romaji, 0..romaji.len(), "")
         .into_iter()
@@ -105,18 +135,34 @@ pub fn correct_unnatural(
         },
     };
     // 入れ替えは候補が少ないので先に試し、直らなかったときだけ、ほかの変え方も試す
-    select(engine, romkan, swaps, threshold, cost, context)
-        .or_else(|| select(engine, romkan, others, threshold, cost, context))
+    select(engine, romkan, swaps, threshold, is_natural, cost, context)
+        .or_else(|| select(engine, romkan, others, threshold, is_natural, cost, context))
+}
+
+/// 数字に続く部分を直したときに、その部分の直す前と直した後を返す。ほかの場所なら `None`
+fn edited_after_number<'a>(typed: &'a str, corrected: &'a str) -> Option<(&'a str, &'a str)> {
+    let is_digit = |c: char| c.is_ascii_digit();
+    let position = (typed.bytes().zip(corrected.bytes()))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let start = typed[..position].rfind(is_digit)? + 1;
+    let until_number = |s: &'a str| &s[..s.find(is_digit).unwrap_or(s.len())];
+    Some((
+        until_number(&typed[start..]),
+        until_number(&corrected[start..]),
+    ))
 }
 
 /// 直した候補をそれぞれ変換し、最も自然なものを選ぶ。
 ///
+/// `accept` が `false` を返すローマ字は選ばない。
 /// 速くするため 1 つの経路だけで比べる。表示する変換結果は、呼び出し側で変換し直して作る。
 fn select(
     engine: &dyn HenkanEngine,
     romkan: &RomKanConverter,
     candidates: Vec<(String, Edit)>,
     threshold: impl Fn(Edit) -> Threshold,
+    accept: impl Fn(&str) -> bool,
     cost: f32,
     context: &LeftContext,
 ) -> Option<String> {
@@ -128,22 +174,27 @@ fn select(
             continue;
         };
         let new_cost = new_cost + penalty;
-        if new_cost + min_gain < cost && best.as_ref().is_none_or(|(it, _)| new_cost < *it) {
+        if new_cost + min_gain < cost
+            && best.as_ref().is_none_or(|(it, _)| new_cost < *it)
+            && accept(&romaji)
+        {
             best = Some((new_cost, romaji));
         }
     }
     best.map(|(_, romaji)| romaji)
 }
 
-/// 数字のあとに続けて打つ、2 文字以上の単位
-const UNITS: [&str; 15] = [
-    "kg", "mg", "km", "cm", "ml", "kb", "mb", "gb", "tb", "hz", "px", "pt", "fps", "dpi", "bps",
-];
 /// 「12gtsu」(12 月) や「10mman」(10 万) のような打ち間違いと紛らわしいので、助詞が続くときだけ
 /// 単位とみなすもの
-const AMBIGUOUS_UNITS: [&str; 4] = ["g", "m", "l", "mm"];
+const AMBIGUOUS_UNITS: [&str; 7] = ["g", "m", "l", "mm", "w", "v", "p"];
 const PARTICLES: [&str; 11] = [
     "no", "wo", "ha", "ga", "ni", "de", "to", "mo", "kara", "made", "yori",
+];
+
+/// 「500gください」のように、単位に続けて打つ助詞以外の語。残りがかなになるかどうかで決めると、
+/// 「10gruai」(10 ぐらい) や「3mnanenn」(3 万円) が直らなくなる
+const WORDS_AFTER_UNIT: [&str; 9] = [
+    "kudasai", "gurai", "kurai", "hodo", "ijou", "ika", "miman", "da", "iri",
 ];
 
 /// `position` にある、かなにならない英字が、「10kg」「2x3」「mp3」のように数字に付いたものかどうか。
@@ -166,12 +217,20 @@ fn is_next_to_number(romaji: &str, position: usize) -> bool {
         return is_symbol && rest.starts_with(is_digit);
     }
     let is_ambiguous_unit = |unit: &&str| {
-        word.strip_prefix(unit)
-            .is_some_and(|it| PARTICLES.iter().any(|particle| it.starts_with(particle)))
+        word.strip_prefix(unit).is_some_and(|it| {
+            (PARTICLES.iter().chain(&WORDS_AFTER_UNIT)).any(|next| it.starts_with(next))
+        })
     };
-    is_symbol
-        || UNITS.iter().any(|unit| word.starts_with(unit))
-        || AMBIGUOUS_UNITS.iter().any(is_ambiguous_unit)
+    is_symbol || AMBIGUOUS_UNITS.iter().any(is_ambiguous_unit)
+}
+
+/// 「500g」「100w」のように、数字に続く子音で終わるとき、その子音の位置
+fn trailing_unit(romaji: &str) -> Option<usize> {
+    let head = (romaji.strip_suffix("mm")).or_else(|| {
+        romaji.strip_suffix(|c: char| c.is_ascii_lowercase() && !"aiueon".contains(c))
+    })?;
+    head.ends_with(|c: char| c.is_ascii_digit())
+        .then_some(head.len())
 }
 
 /// ローマ字の打ち間違いとして扱える入力かどうか
@@ -195,8 +254,17 @@ fn candidates(
     // 数字や句読点は変えない
     let is_target = |key: &str| key.starts_with(|c: char| c.is_ascii_lowercase() || c == '-');
 
+    // 単位や負号は、打ったとおりに残す
+    let literals = |romaji: &str| -> Vec<String> {
+        (romkan.literals(romaji).into_iter())
+            .map(|range| romaji[range].to_string())
+            .collect()
+    };
+    let typed_literals = literals(romaji);
+    let end = trailing_unit(romaji).unwrap_or(romaji.len());
+
     let mut edited: Vec<(String, Edit)> = vec![];
-    for i in range.start..range.end.min(romaji.len()) {
+    for i in range.start..range.end.min(end) {
         let (head, tail) = romaji.split_at(i);
         let (typed, rest) = tail.split_at(1);
         // 「03-1234」「-5度」の「-」は長音ではないので変えない
@@ -237,6 +305,7 @@ fn candidates(
             && symbols(&yomi) <= symbols(&typed_yomi)
             && letters(&yomi) <= letters(&typed_yomi)
             && romkan.find_unconverted(romaji).is_none()
+            && literals(romaji) == typed_literals
             && seen.insert(yomi)
     });
     edited
@@ -278,8 +347,14 @@ fn neighbors(key: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
+    use anyhow::Result;
+
     use super::*;
     use crate::config::{PunctuationStyle, SymbolStyle};
+    use crate::graph::candidate::Candidate;
+    use crate::graph::graph_resolver::KBestPath;
 
     fn corrected(romaji: &str) -> Vec<String> {
         let romkan = RomKanConverter::default_mapping().unwrap();
@@ -402,15 +477,96 @@ mod tests {
             ("arigtaou", false),
             ("3ninnhaarigtaou", false),
             ("500gno", true),
+            ("500gkudasai", true),
+            ("100wno", true),
+            ("10gruai", false),
+            ("3mnanenn", false),
             ("3kmkara", true),
             ("12gtsu", false),
             ("3cou", false),
             ("3ji30pnn", false),
             ("10mman", false),
         ] {
-            let position = romkan.find_unconverted(romaji).unwrap();
-            assert_eq!(is_next_to_number(romaji, position), expected, "{romaji}");
+            // 単位だけを英字のまま残せば、かなにならない文字は残らない
+            let is_kept = (romkan.find_unconverted(romaji))
+                .is_none_or(|position| is_next_to_number(romaji, position));
+            assert_eq!(is_kept, expected, "{romaji}");
         }
+    }
+
+    /// 数字に続く部分を直したときは、次の数字までの範囲を取り出す
+    #[test]
+    fn test_edited_after_number() {
+        for (typed, corrected, expected) in [
+            ("2027moaru", "2027morau", Some(("moaru", "morau"))),
+            ("1,980nisuru", "1,980innsuru", Some(("nisuru", "innsuru"))),
+            ("3jini5kai", "3jiin5kai", Some(("jini", "jiin"))),
+            ("arigtaou3", "arigatou3", None),
+        ] {
+            assert_eq!(edited_after_number(typed, corrected), expected, "{typed}");
+        }
+    }
+
+    /// 読みごとのコストだけを返すエンジン
+    struct FakeEngine(Vec<(&'static str, f32)>);
+
+    impl HenkanEngine for FakeEngine {
+        fn learn(&mut self, _: &[Candidate]) {}
+        fn learn_with_context(&mut self, _: &[Candidate], _: &LeftContext) {}
+        fn forget(&mut self, _: &Candidate) -> bool {
+            false
+        }
+        fn learn_phrase(&mut self, _: &[Candidate]) {}
+        fn predict(&self, _: &[String], _: usize) -> Vec<Vec<Candidate>> {
+            vec![]
+        }
+        fn forget_phrase(&mut self, _: &[Candidate]) -> bool {
+            false
+        }
+        fn convert(&self, _: &str, _: Option<&[Range<usize>]>) -> Result<Vec<Vec<Candidate>>> {
+            unimplemented!()
+        }
+        fn convert_k_best(
+            &self,
+            _: &str,
+            _: Option<&[Range<usize>]>,
+            _: usize,
+        ) -> Result<Vec<KBestPath>> {
+            unimplemented!()
+        }
+        fn convert_k_best_with_context(
+            &self,
+            _: &str,
+            _: Option<&[Range<usize>]>,
+            _: usize,
+            _: &LeftContext,
+        ) -> Result<Vec<KBestPath>> {
+            unimplemented!()
+        }
+        fn lowest_cost(&self, yomi: &str, _: &LeftContext) -> Result<f32> {
+            let cost = self.0.iter().find(|(it, _)| *it == yomi);
+            Ok(cost.map_or(100.0, |(_, cost)| *cost))
+        }
+    }
+
+    /// 数のあとの助詞は、そこだけを見ても直したほうが自然なときだけ直す
+    #[test]
+    fn test_correct_after_number() {
+        let romkan = RomKanConverter::default_mapping().unwrap();
+        let correct = |romaji, costs| {
+            let context = LeftContext::default();
+            correct_unnatural(&FakeEngine(costs), &romkan, romaji, 50.0, &context)
+        };
+        // 全体のコストは「2027もらう」のほうが低くても、「もある」は自然
+        let costs = vec![("2027もらう", 20.0), ("もある", 8.0), ("もらう", 7.0)];
+        assert_eq!(correct("2027moaru", costs), None);
+        let costs = vec![("3にんまえ", 20.0), ("にんあめ", 20.0), ("にんまえ", 9.0)];
+        assert_eq!(correct("3ninname", costs).as_deref(), Some("3ninnmae"));
+        // 助詞で始まらないときと、「日」「月」に直すときは、全体のコストだけで決める
+        let costs = vec![("7がつ", 20.0), ("があつ", 9.0), ("がつ", 9.0)];
+        assert_eq!(correct("7gaatsu", costs).as_deref(), Some("7gatsu"));
+        let costs = vec![("10じまで", 20.0), ("じゅまで", 9.0), ("じまで", 9.0)];
+        assert_eq!(correct("10jumade", costs).as_deref(), Some("10jimade"));
     }
 
     #[test]
