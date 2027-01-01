@@ -693,9 +693,10 @@ fn is_after_counter(head: &str, counter: &str) -> bool {
 ///
 /// 「1か2」「3かもしれない」の「か」は助詞で、「第3課」の「か」は「課」
 fn is_day_reading(head: &str, rest: &str) -> bool {
-    // 「第3課」「3.5か」「1か2か」
+    // 「第3課」「3.5か」「1か2か」「A4か」
     let is_choice = (head.strip_suffix('か')).is_some_and(|it| it.ends_with(is_ascii_digit));
-    if is_choice || head.ends_with("だい") || head.ends_with('.') {
+    let is_code = head.ends_with(|c: char| c == '.' || c.is_ascii_alphabetic());
+    if is_choice || is_code || head.ends_with("だい") {
         return false;
     }
     if rest.starts_with(is_ascii_digit) {
@@ -1342,6 +1343,7 @@ mod tests {
             ("2ちょう4ばん", "2ちょう", "2丁"),
             ("1か2か", "2か", "2課"),
             ("3.5か", "5か", "5か"),
+            ("A4か", "4か", "4課"),
             ("3ちょうめ", "3ちょう", "3丁"),
             ("1がつついたち", "ついたち", "1日"),
             ("らいげつついたち", "ついたち", "朔"),
