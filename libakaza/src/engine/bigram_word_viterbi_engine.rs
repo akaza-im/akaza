@@ -642,15 +642,22 @@ mod tests {
     fn test_rescore_after_learning_number() -> Result<()> {
         let mut engine = engine_for_context()?;
         engine.rescorer = Some(rescorer("")?);
-        let surface = |engine: &BigramWordViterbiEngine<_, _, _>| -> Result<String> {
-            let paths = engine.convert_k_best("1まい", None, 5)?;
+        let surface = |engine: &BigramWordViterbiEngine<_, _, _>, yomi: &str| -> Result<String> {
+            let paths = engine.convert_k_best(yomi, None, 5)?;
             Ok((paths[0].segments.iter())
                 .map(|it| it[0].surface.as_str())
                 .collect())
         };
-        assert_eq!(surface(&engine)?, "1枚");
+        assert_eq!(surface(&engine, "1まい")?, "1枚");
         engine.learn(&[Candidate::new("1", "1", 0.0)]);
-        assert_eq!(surface(&engine)?, "1枚");
+        assert_eq!(surface(&engine, "1まい")?, "1枚");
+
+        // 数字の語を含む変換も、確定したら次から変えない
+        engine.learn(&[
+            Candidate::new("1", "1", 0.0),
+            Candidate::new("きしゃ", "汽車", 0.0),
+        ]);
+        assert_eq!(surface(&engine, "1きしゃ")?, "1汽車");
         Ok(())
     }
 

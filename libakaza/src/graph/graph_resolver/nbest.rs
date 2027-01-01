@@ -188,7 +188,8 @@ impl<'a> Search<'a> {
                 cost: path.rerank_cost,
                 user_pairs: pairs,
                 corpus_pairs: rescorer.count_corpus_pairs(steps.iter().map(|step| step.node)),
-                pairs: steps.len() + 1,
+                pairs: steps.len() + 1
+                    - (steps.iter()).filter(|it| is_typed_number(it.node)).count(),
             });
             indexes.push(index);
         }
@@ -209,8 +210,6 @@ impl<'a> Search<'a> {
     /// 打ったとおりの数字に入る並びは数えない。「３」や「三」を選んだときは、選んだ表記を
     /// 続けて使えるように数える
     fn user_pairs(&self, steps: &[Step]) -> usize {
-        let is_typed_number =
-            |node: &WordNode| is_number(node.yomi()) && node.surface() == node.yomi();
         let is_learned = |a: &NodeInfo, b: &NodeInfo| {
             self.user_data
                 .bigram_cost(a.user_words, b.user_words)
@@ -387,6 +386,11 @@ impl<'a> Search<'a> {
         }
         (path, steps)
     }
+}
+
+/// 打ったとおりの数字かどうか
+fn is_typed_number(node: &WordNode) -> bool {
+    is_number(node.yomi()) && node.surface() == node.yomi()
 }
 
 #[cfg(test)]
