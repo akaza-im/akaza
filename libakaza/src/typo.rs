@@ -103,7 +103,11 @@ pub fn correct_unnatural(
         let Some((typed, corrected)) = edited_after_number(romaji, corrected) else {
             return true;
         };
-        if !PARTICLES.iter().any(|it| typed.starts_with(it)) {
+        // 「7gaatsu」(7 月) や「2nicchi」(2 日) は、助詞ではなく単位の打ち間違い
+        let is_date = ["nichi", "gatsu"]
+            .iter()
+            .any(|it| corrected.starts_with(it));
+        if is_date || !PARTICLES.iter().any(|it| typed.starts_with(it)) {
             return true;
         }
         let cost =
@@ -532,7 +536,9 @@ mod tests {
         assert_eq!(correct("2027moaru", costs), None);
         let costs = vec![("3にんまえ", 20.0), ("にんあめ", 20.0), ("にんまえ", 9.0)];
         assert_eq!(correct("3ninname", costs).as_deref(), Some("3ninnmae"));
-        // 助詞で始まらなければ、全体のコストだけで決める
+        // 助詞で始まらないときと、「日」「月」に直すときは、全体のコストだけで決める
+        let costs = vec![("7がつ", 20.0), ("があつ", 9.0), ("がつ", 9.0)];
+        assert_eq!(correct("7gaatsu", costs).as_deref(), Some("7gatsu"));
         let costs = vec![("10じまで", 20.0), ("じゅまで", 9.0), ("じまで", 9.0)];
         assert_eq!(correct("10jumade", costs).as_deref(), Some("10jimade"));
     }
