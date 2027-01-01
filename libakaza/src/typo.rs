@@ -184,15 +184,17 @@ fn select(
     best.map(|(_, romaji)| romaji)
 }
 
-/// 数字のあとに続けて打つ、2 文字以上の単位
-const UNITS: [&str; 15] = [
-    "kg", "mg", "km", "cm", "ml", "kb", "mb", "gb", "tb", "hz", "px", "pt", "fps", "dpi", "bps",
-];
 /// 「12gtsu」(12 月) や「10mman」(10 万) のような打ち間違いと紛らわしいので、助詞が続くときだけ
 /// 単位とみなすもの
 const AMBIGUOUS_UNITS: [&str; 4] = ["g", "m", "l", "mm"];
 const PARTICLES: [&str; 11] = [
     "no", "wo", "ha", "ga", "ni", "de", "to", "mo", "kara", "made", "yori",
+];
+
+/// 「500gください」のように、単位に続けて打つ助詞以外の語。残りがかなになるかどうかで決めると、
+/// 「10gruai」(10 ぐらい) や「3mnanenn」(3 万円) が直らなくなる
+const WORDS_AFTER_UNIT: [&str; 9] = [
+    "kudasai", "gurai", "kurai", "hodo", "ijou", "ika", "miman", "da", "iri",
 ];
 
 /// `position` にある、かなにならない英字が、「10kg」「2x3」「mp3」のように数字に付いたものかどうか。
@@ -215,12 +217,20 @@ fn is_next_to_number(romaji: &str, position: usize) -> bool {
         return is_symbol && rest.starts_with(is_digit);
     }
     let is_ambiguous_unit = |unit: &&str| {
-        word.strip_prefix(unit)
-            .is_some_and(|it| PARTICLES.iter().any(|particle| it.starts_with(particle)))
+        word.strip_prefix(unit).is_some_and(|it| {
+            (PARTICLES.iter().chain(&WORDS_AFTER_UNIT)).any(|next| it.starts_with(next))
+        })
     };
-    is_symbol
-        || UNITS.iter().any(|unit| word.starts_with(unit))
-        || AMBIGUOUS_UNITS.iter().any(is_ambiguous_unit)
+    is_symbol || AMBIGUOUS_UNITS.iter().any(is_ambiguous_unit)
+}
+
+/// 「500g」「100w」のように、数字に続く子音で終わるとき、その子音の位置
+fn trailing_unit(romaji: &str) -> Option<usize> {
+    let head = (romaji.strip_suffix("mm")).or_else(|| {
+        romaji.strip_suffix(|c: char| c.is_ascii_lowercase() && !"aiueon".contains(c))
+    })?;
+    head.ends_with(|c: char| c.is_ascii_digit())
+        .then_some(head.len())
 }
 
 /// ローマ字の打ち間違いとして扱える入力かどうか
@@ -244,8 +254,17 @@ fn candidates(
     // 数字や句読点は変えない
     let is_target = |key: &str| key.starts_with(|c: char| c.is_ascii_lowercase() || c == '-');
 
+    // 単位や負号は、打ったとおりに残す
+    let literals = |romaji: &str| -> Vec<String> {
+        (romkan.literals(romaji).into_iter())
+            .map(|range| romaji[range].to_string())
+            .collect()
+    };
+    let typed_literals = literals(romaji);
+    let end = trailing_unit(romaji).unwrap_or(romaji.len());
+
     let mut edited: Vec<(String, Edit)> = vec![];
-    for i in range.start..range.end.min(romaji.len()) {
+    for i in range.start..range.end.min(end) {
         let (head, tail) = romaji.split_at(i);
         let (typed, rest) = tail.split_at(1);
         // 「03-1234」「-5度」の「-」は長音ではないので変えない
@@ -286,6 +305,7 @@ fn candidates(
             && symbols(&yomi) <= symbols(&typed_yomi)
             && letters(&yomi) <= letters(&typed_yomi)
             && romkan.find_unconverted(romaji).is_none()
+            && literals(romaji) == typed_literals
             && seen.insert(yomi)
     });
     edited
@@ -457,14 +477,19 @@ mod tests {
             ("arigtaou", false),
             ("3ninnhaarigtaou", false),
             ("500gno", true),
+            ("500gkudasai", true),
+            ("10gruai", false),
+            ("3mnanenn", false),
             ("3kmkara", true),
             ("12gtsu", false),
             ("3cou", false),
             ("3ji30pnn", false),
             ("10mman", false),
         ] {
-            let position = romkan.find_unconverted(romaji).unwrap();
-            assert_eq!(is_next_to_number(romaji, position), expected, "{romaji}");
+            // 単位だけを英字のまま残せば、かなにならない文字は残らない
+            let is_kept = (romkan.find_unconverted(romaji))
+                .is_none_or(|position| is_next_to_number(romaji, position));
+            assert_eq!(is_kept, expected, "{romaji}");
         }
     }
 
