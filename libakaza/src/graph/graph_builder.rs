@@ -1003,6 +1003,23 @@ mod tests {
 
     use super::*;
 
+    /// 「3ぶんの」のあとが、分数の分子か
+    #[test]
+    fn test_is_followed_by_numerator() {
+        for (rest, expected) in [
+            ("", true),
+            ("2", true),
+            ("いち", true),
+            ("いちのひと", true),
+            ("えいぶんをよむ", false),
+            ("わやく", false),
+            ("いちぶ", false),
+            ("にほんご", false),
+        ] {
+            assert_eq!(is_followed_by_numerator(rest), expected, "{rest}");
+        }
+    }
+
     #[test]
     fn test_single_term() -> anyhow::Result<()> {
         let graph_builder = GraphBuilder::new(

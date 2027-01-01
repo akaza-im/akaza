@@ -502,6 +502,13 @@ mod tests {
             ("3cou", false),
             ("3ji30pnn", false),
             ("10mman", false),
+            ("500gtaberu", true),
+            ("500gtukau", true),
+            ("500wtsukau", true),
+            ("12gtukau", false),
+            ("x=10kg", true),
+            ("aot5funn", false),
+            ("yku3mannenn", false),
         ] {
             // 単位だけを英字のまま残せば、かなにならない文字は残らない
             let is_kept = (romkan.find_unconverted(romaji))
