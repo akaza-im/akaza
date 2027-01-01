@@ -95,8 +95,8 @@ impl Limit {
     }
 }
 
-/// 入力した数字 `typed` が、`surface` に順番どおり残っているか。全角でもよい
-fn keeps_digits(surface: &str, typed: &[char]) -> bool {
+/// 入力した数字と「-」 `typed` が、`surface` に順番どおり残っているか。全角でもよい
+fn keeps_typed(surface: &str, typed: &[char]) -> bool {
     let mut rest = typed.iter();
     let mut next = rest.next();
     for c in normalize(surface).chars() {
@@ -149,11 +149,11 @@ impl<'a> Search<'a> {
         }
         found.sort_by(|a, b| a.0.rerank_cost.total_cmp(&b.0.rerank_cost));
 
-        let typed_digits: Vec<char> = (found.first()?.1.iter())
+        let typed: Vec<char> = (found.first()?.1.iter())
             .flat_map(|step| step.node.yomi().chars())
-            .filter(char::is_ascii_digit)
+            .filter(|c| c.is_ascii_digit() || *c == '-')
             .collect();
-        let first_keeps_digits = keeps_digits(&first, &typed_digits);
+        let first_keeps_typed = keeps_typed(&first, &typed);
 
         let mut candidates: Vec<RescoringPath> = Vec::with_capacity(MAX_CANDIDATES);
         let mut indexes = Vec::with_capacity(MAX_CANDIDATES);
@@ -165,8 +165,8 @@ impl<'a> Search<'a> {
             let is_first = surface == first;
             if candidates.iter().any(|it| it.surface == surface)
                 || (indexes.len() >= MAX_CANDIDATES && !is_first)
-                // 「007」を「七」にするような、打った数字が消える候補には変えない
-                || (first_keeps_digits && !keeps_digits(&surface, &typed_digits))
+                // 「007」を「七」に、「03-1234」を「03～1234」にするような、打った数字や「-」が消える候補には変えない
+                || (first_keeps_typed && !keeps_typed(&surface, &typed))
             {
                 continue;
             }
@@ -376,12 +376,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typed_digits_must_remain_in_order() {
+    fn typed_must_remain_in_order() {
         let typed = ['0', '7'];
-        assert!(keeps_digits("07号", &typed));
-        assert!(keeps_digits("０７号", &typed));
-        assert!(!keeps_digits("七号", &typed));
-        assert!(!keeps_digits("70号", &typed));
-        assert!(keeps_digits("七号", &[]));
+        assert!(keeps_typed("07号", &typed));
+        assert!(keeps_typed("０７号", &typed));
+        assert!(!keeps_typed("七号", &typed));
+        assert!(!keeps_typed("70号", &typed));
+        assert!(keeps_typed("七号", &[]));
     }
 }
