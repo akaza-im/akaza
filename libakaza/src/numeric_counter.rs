@@ -239,6 +239,11 @@ const COUNTER_DEFS: &[CounterDef] = &[
         surfaces: &["粒"],
     },
     CounterDef {
+        canonical: "きろ",
+        aliases: &["きろ"],
+        surfaces: &["キロ"],
+    },
+    CounterDef {
         canonical: "ぎょう",
         aliases: &["ぎょう"],
         surfaces: &["行"],
@@ -317,6 +322,19 @@ const NUMBER_WORDS: &[NumberWord] = &[
         is_day: false,
     },
     NumberWord {
+        yomi: "とうしょう",
+        surface: "等賞",
+        lm_key: "<NUM>等賞/<NUM>とうしょう",
+        is_day: false,
+    },
+    // 「百均」は言語モデルにないので、上の「等賞」と同じくらい珍しいとみなす
+    NumberWord {
+        yomi: "きん",
+        surface: "均",
+        lm_key: "<NUM>等賞/<NUM>とうしょう",
+        is_day: false,
+    },
+    NumberWord {
         yomi: "かこくご",
         surface: "カ国語",
         lm_key: "<NUM>カ国/<NUM>かこく",
@@ -331,11 +349,104 @@ const NUMBER_WORDS: &[NumberWord] = &[
     },
 ];
 
+/// 「二、三日」のような、隣り合う 2 つの数の読み
+const NEIGHBOR_NUMBERS: [(&str, &str, &str); 11] = [
+    ("にさん", "二、三", "2、3"),
+    ("さんよん", "三、四", "3、4"),
+    ("さんよ", "三、四", "3、4"),
+    ("さんし", "三、四", "3、4"),
+    ("しご", "四、五", "4、5"),
+    ("ごろく", "五、六", "5、6"),
+    ("ろくしち", "六、七", "6、7"),
+    ("ろくなな", "六、七", "6、7"),
+    ("しちはち", "七、八", "7、8"),
+    ("ななはち", "七、八", "7、8"),
+    ("はっく", "八、九", "8、9"),
+];
+
+/// おおよその数を表す語。「二、三日」「五、六十人」
+pub struct ApproximateNumber {
+    /// 読みの長さ
+    pub len: usize,
+    pub surfaces: Vec<String>,
+    /// 言語モデルのコストを借りる語
+    pub lm_keys: Vec<String>,
+}
+
+/// `yomi` の先頭から、「にさんにち」(二、三日) のような、おおよその数を表す語を探す。
+///
+/// 「23日」は「にじゅうさんにち」と読むので、かなで打った「にさんにち」は「23日」にしない。
+/// `head` は `yomi` の前の読み。「週に3回」の「に」のような、助詞かもしれない場所では探さない。
+pub fn parse_approximate_numbers(head: &str, yomi: &str) -> Vec<ApproximateNumber> {
+    let is_start = head.is_empty()
+        || head.ends_with(['は', 'を', 'が', 'も', 'の', 'で', '、', '。'])
+        || ["あと", "やく", "ここ", "まだ", "もう"]
+            .iter()
+            .any(|it| head.ends_with(it));
+    if !is_start {
+        return vec![];
+    }
+    let mut result = vec![];
+    for (number, kanji, digits) in NEIGHBOR_NUMBERS {
+        let Some(rest) = yomi.strip_prefix(number) else {
+            continue;
+        };
+        for (scale, scale_kanji) in [
+            ("", ""),
+            ("じゅう", "十"),
+            ("じゅっ", "十"),
+            ("ひゃく", "百"),
+            ("びゃく", "百"),
+            ("せん", "千"),
+            ("ぜん", "千"),
+            ("まん", "万"),
+        ] {
+            let Some(rest) = rest.strip_prefix(scale) else {
+                continue;
+            };
+            for alias in counter_yomi_aliases() {
+                let Some(next) = rest.strip_prefix(alias) else {
+                    continue;
+                };
+                let is_word = match *alias {
+                    // 「2、3個」「2、3度」。「のに賛同」「誤動作」などと区別する
+                    "こ" | "ど" => {
+                        next.is_empty()
+                            || next.starts_with(['の', 'を', 'は', 'も', 'し', 'か'])
+                            || ["あり", "くだ"].iter().any(|it| next.starts_with(it))
+                    }
+                    // 「会議」「会社」
+                    "かい" if next.starts_with('ぎ') || next.starts_with("しゃ") => false,
+                    _ => alias.chars().count() >= MIN_COUNTER_LEN_FOR_KANA_NUMERIC,
+                };
+                let Some(canonical) = normalize_counter_yomi(alias).filter(|_| is_word) else {
+                    continue;
+                };
+                let counters = counter_surfaces_for(canonical).unwrap_or_default();
+                result.push(ApproximateNumber {
+                    len: yomi.len() - next.len(),
+                    surfaces: (counters.iter())
+                        .flat_map(|it| {
+                            let digits = scale.is_empty().then(|| format!("{digits}{it}"));
+                            std::iter::once(format!("{kanji}{scale_kanji}{it}")).chain(digits)
+                        })
+                        .collect(),
+                    lm_keys: (counters.iter())
+                        .map(|it| format!("<NUM>{it}/<NUM>{canonical}"))
+                        .collect(),
+                });
+            }
+        }
+    }
+    result
+}
+
 /// 算用数字の `value` に続けられる語
 pub fn number_words(value: i64) -> impl Iterator<Item = &'static NumberWord> {
     let has_day_reading = matches!(value, 2..=10 | 20) || value % 10 == 4;
     // 「444家族」のような大きな数で、日付にならない「444日」を出さない
     (NUMBER_WORDS.iter())
+        .filter(move |it| it.yomi != "きん" || value == 100)
         .filter(move |it| !it.is_day || (has_day_reading && (it.yomi != "か" || value <= 31)))
 }
 
@@ -388,7 +499,15 @@ const KANA_HUNDREDS: [(&str, i64); 19] = [
     ("ひゃっ", 100),
 ];
 
-const KANA_TENS: [(&str, i64); 19] = [
+const KANA_TENS: [(&str, i64); 27] = [
+    ("きゅうじゅっ", 90),
+    ("はちじゅっ", 80),
+    ("ななじゅっ", 70),
+    ("ろくじゅっ", 60),
+    ("ごじゅっ", 50),
+    ("よんじゅっ", 40),
+    ("さんじゅっ", 30),
+    ("にじゅっ", 20),
     ("きゅうじっ", 90),
     ("はちじっ", 80),
     ("ななじっ", 70),
@@ -901,6 +1020,28 @@ pub fn normalize_counter_key_for_user_stats(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_approximate_numbers() {
+        for (head, yomi, expected) in [
+            ("", "にさんにち", vec!["二、三日", "2、3日"]),
+            ("あと", "さんよんかい", vec!["三、四回", "3、4回"]),
+            ("", "ごろくじゅうにん", vec!["五、六十人"]),
+            ("", "にさんこの", vec!["二、三個", "2、3個"]),
+            ("その", "にさんどう", vec![]),
+            ("しゅう", "にさんかい", vec![]),
+            ("", "さんにち", vec![]),
+            ("", "にじゅうさんにち", vec![]),
+        ] {
+            let got: Vec<_> = (parse_approximate_numbers(head, yomi).into_iter())
+                .flat_map(|it| it.surfaces)
+                .collect();
+            for surface in &expected {
+                assert!(got.iter().any(|it| it == surface), "{yomi} {got:?}");
+            }
+            assert_eq!(got.is_empty(), expected.is_empty(), "{head} {yomi} {got:?}");
+        }
+    }
 
     #[test]
     fn test_parse_kana_decimal() {

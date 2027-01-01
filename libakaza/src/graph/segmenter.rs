@@ -8,7 +8,7 @@ use log::{debug, info, trace, warn};
 
 use crate::kana_trie::base::KanaTrie;
 use crate::numeric_counter::{
-    counter_yomi_aliases, number_words, parse_kana_decimal,
+    counter_yomi_aliases, number_words, parse_approximate_numbers, parse_kana_decimal,
     parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface,
 };
 
@@ -122,6 +122,9 @@ impl Segmenter {
             }
 
             candidates.clear();
+            for it in parse_approximate_numbers(head, yomi) {
+                candidates.insert(yomi[..it.len].to_string());
+            }
             if let Some((len, _)) = parse_kana_decimal(head, yomi) {
                 candidates.insert(yomi[..len].to_string());
             }

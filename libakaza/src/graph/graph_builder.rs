@@ -15,9 +15,9 @@ use crate::left_context::LeftContext;
 use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
 use crate::lm::word_lookup::{find_word, normalize_surface_for_lm};
 use crate::numeric_counter::{
-    counter_surfaces_for, normalize_counter_yomi, number_words, parse_kana_decimal,
-    parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface, to_fullwidth_digits,
-    to_halfwidth_digits,
+    counter_surfaces_for, normalize_counter_yomi, number_words, parse_approximate_numbers,
+    parse_kana_decimal, parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface,
+    to_fullwidth_digits, to_halfwidth_digits,
 };
 use crate::user_side_data::user_data::UserData;
 use log::trace;
@@ -282,8 +282,34 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     vec.push(node);
                 }
 
-                // 「れいてんご」を「0.5」にする
+                // 「にさんにち」を「二、三日」にする
                 let start = end_pos - segmented_yomi.len();
+                for number in parse_approximate_numbers(&yomi[..start], &yomi[start..]) {
+                    if number.len != segmented_yomi.len() {
+                        continue;
+                    }
+                    let lowest = (number.lm_keys.iter())
+                        .filter_map(|key| self.system_unigram_lm.find(key))
+                        .min_by(|a, b| a.1.total_cmp(&b.1));
+                    for surface in number.surfaces {
+                        if seen.insert(surface.clone()) {
+                            let mut node = WordNode::new(
+                                start as i32,
+                                &surface,
+                                segmented_yomi,
+                                lowest,
+                                false,
+                            );
+                            // おおよその数は、ふつう漢数字で書く (「公用文作成の考え方」)
+                            if surface.starts_with(is_ascii_digit) {
+                                node.penalty = UNKNOWN_BIGRAM_COST;
+                            }
+                            vec.push(node);
+                        }
+                    }
+                }
+
+                // 「れいてんご」を「0.5」にする
                 if let Some((len, decimal)) = parse_kana_decimal(&yomi[..start], &yomi[start..])
                     && len == segmented_yomi.len()
                 {
@@ -357,11 +383,15 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                                 && (kana_part != "か" || has_day_reading)
                         });
                         let by_context = match kana_part {
+                            // SKK-JISYO.L には全角の「％」しかない
+                            "ぱーせんと" => Some(("%", "<NUM>パーセント/<NUM>ぱーせんと")),
                             _ if is_kana_numeral => None,
                             // 「3割5分」
                             "ぶ" if is_after_counter(head, "わり") => {
                                 Some(("分", "<NUM>部/<NUM>ぶ"))
                             }
+                            // 言語モデルは「3行」を「3こう」と読んでいる
+                            "ぎょう" => Some(("行", "行/ぎょう")),
                             // 「3兆円」「554兆2000億」
                             "ちょう"
                                 if rest.starts_with(is_ascii_digit) || rest.starts_with("えん") =>
@@ -452,7 +482,19 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                                 ),
                             };
 
-                            for surface in [&ascii_surface, &fullwidth_surface, &kansuji_surface] {
+                            let mut surfaces =
+                                [&ascii_surface, &fullwidth_surface, &kansuji_surface];
+                            if segmented_yomi.starts_with(|c| ('０'..='９').contains(&c)) {
+                                surfaces.swap(0, 1);
+                            }
+                            for surface in surfaces {
+                                // 「50%」「５０％」のように、数と幅をそろえる
+                                let is_fullwidth = *surface == fullwidth_surface;
+                                if (kanji == "%" && is_fullwidth)
+                                    || (kanji == "％" && (is_kana_numeral || !is_fullwidth))
+                                {
+                                    continue;
+                                }
                                 // 「3時」は、「３時」から作った候補より、数から作った候補のほうが
                                 // 安いことがある。安いほうを残す
                                 let same = (vec[first_node..].iter_mut())
@@ -537,7 +579,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 // 「-3.14」や「(123)」の記号は、数字と同じく打ったとおりの半角を先頭にする
                 let start = end_pos - segmented_yomi.len();
                 let is_symbol = match segmented_yomi.as_str() {
-                    "(" | ")" => is_numeric_parenthesis(yomi, start),
+                    "(" | ")" | "[" | "]" => is_numeric_parenthesis(yomi, start),
                     "+" | "-" | "." | "," => {
                         // 「-.5」の「-」も数字に付いたものとみなす
                         let next = &yomi[*end_pos..];
@@ -570,6 +612,19 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         vec[typed].word_id_and_score = None;
                         vec[typed].unknown_cost = Some(lowest);
                         vec[first_node..=typed].rotate_right(1);
+                        // 「10-20人」の「～」を、2 番目の候補にする
+                        let is_range = segmented_yomi == "-"
+                            && yomi[..start].ends_with(is_ascii_digit)
+                            && yomi[*end_pos..].starts_with(is_ascii_digit);
+                        if is_range
+                            && let Some(tilde) =
+                                (vec[first_node..].iter()).position(|node| node.surface() == "～")
+                        {
+                            let tilde = first_node + tilde;
+                            vec[tilde].word_id_and_score = None;
+                            vec[tilde].unknown_cost = Some(lowest);
+                            vec[first_node + 1..=tilde].rotate_right(1);
+                        }
                     }
                 }
 
@@ -657,12 +712,15 @@ fn with_halfwidth_digits(
 ///
 /// 「(3人)」や「(うち3)」まで半角にすると、左右の幅がそろわないことがある
 fn is_numeric_parenthesis(yomi: &str, position: usize) -> bool {
-    let inner = if yomi[position..].starts_with('(') {
-        (yomi[position + 1..].split_once(')')).map(|(inner, _)| inner)
+    let inner = if let Some(rest) = yomi[position..].strip_prefix(['(', '[']) {
+        (rest.split_once([')', ']'])).map(|(inner, _)| inner)
     } else {
         // 「1)」のように、対になる括弧がないときもある
         let head = &yomi[..position];
-        Some(head.rsplit_once('(').map_or(head, |(_, inner)| inner))
+        Some(
+            head.rsplit_once(['(', '['])
+                .map_or(head, |(_, inner)| inner),
+        )
     };
     inner.is_some_and(|it| {
         it.contains(|c: char| c.is_ascii_digit())
@@ -823,6 +881,11 @@ mod tests {
             HashmapVecKanaKanjiDict::new(HashMap::from([
                 ("(".to_string(), vec!["（".to_string()]),
                 ("/".to_string(), vec!["・".to_string()]),
+                ("[".to_string(), vec!["［".to_string()]),
+                (
+                    "-".to_string(),
+                    vec!["−".to_string(), "～".to_string(), "-".to_string()],
+                ),
                 (")".to_string(), vec!["）".to_string()]),
                 (".".to_string(), vec!["．".to_string(), ".".to_string()]),
             ])),
@@ -840,9 +903,11 @@ mod tests {
             ("(1)", "(", true),
             ("(+1)", "(", true),
             ("(1)", ")", true),
+            ("[1]", "[", true),
             ("1)", ")", true),
             ("にん)", ")", false),
             ("(1にん)", "(", false),
+            ("10-20", "-", true),
             ("km/h", "/", true),
             ("あ/い", "/", false),
             ("3.1", ".", true),
@@ -857,6 +922,10 @@ mod tests {
             let cost = |node: &WordNode| got.get_node_cost(node);
             if is_typed {
                 assert!(nodes.iter().all(|it| cost(&nodes[0]) <= cost(it)), "{yomi}");
+            }
+            if yomi == "10-20" {
+                assert_eq!(nodes[1].surface(), "～");
+                assert!(nodes.iter().all(|it| cost(&nodes[1]) <= cost(it)));
             }
         }
         Ok(())
@@ -1290,12 +1359,15 @@ mod tests {
         let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
         unigram_builder.set_unique_words(100).set_total_words(1000);
         unigram_builder.add("3/3", ANY_NUMBER_COST);
+        unigram_builder.add("行/ぎょう", 2.0);
         for (word, cost) in [
             ("日/<NUM>にち", 1.5),
             ("番目/<NUM>ばんめ", 2.0),
             ("部/<NUM>ぶ", 2.0),
             ("丁/<NUM>ちょう", 2.0),
             ("課/<NUM>か", 2.0),
+            ("等賞/<NUM>とうしょう", 2.0),
+            ("パーセント/<NUM>ぱーせんと", 2.0),
         ] {
             unigram_builder.add(&format!("<NUM>{word}"), cost);
         }
@@ -1303,6 +1375,7 @@ mod tests {
             HashmapVecKanaKanjiDict::new(HashMap::from([
                 ("か".to_string(), vec!["課".to_string()]),
                 ("つめ".to_string(), vec!["爪".to_string()]),
+                ("ぱーせんと".to_string(), vec!["％".to_string()]),
                 ("ぶ".to_string(), vec!["部".to_string()]),
                 ("ちょう".to_string(), vec!["丁".to_string()]),
                 ("ついたち".to_string(), vec!["朔".to_string()]),
@@ -1334,6 +1407,12 @@ mod tests {
             ("3ちょうえん", "3ちょう", "3兆"),
             ("3ちょうめ", "3ちょう", "3丁"),
             ("1がつついたち", "ついたち", "1日"),
+            ("にさんにち", "にさんにち", "二、三日"),
+            ("3ぎょう", "3ぎょう", "3行"),
+            ("100きん", "100きん", "100均"),
+            ("３つめ", "３つめ", "３つ目"),
+            ("50ぱーせんと", "50ぱーせんと", "50%"),
+            ("ごじゅっぱーせんと", "ごじゅっぱーせんと", "50%"),
             ("らいげつついたち", "ついたち", "朔"),
         ] {
             let end = yomi.rfind(segment).unwrap() + segment.len();
