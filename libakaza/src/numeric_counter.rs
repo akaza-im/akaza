@@ -283,7 +283,15 @@ const KANA_HUNDREDS: [(&str, i64); 19] = [
     ("ひゃっ", 100),
 ];
 
-const KANA_TENS: [(&str, i64); 11] = [
+const KANA_TENS: [(&str, i64); 19] = [
+    ("きゅうじっ", 90),
+    ("はちじっ", 80),
+    ("ななじっ", 70),
+    ("ろくじっ", 60),
+    ("ごじっ", 50),
+    ("よんじっ", 40),
+    ("さんじっ", 30),
+    ("にじっ", 20),
     ("きゅうじゅう", 90),
     ("はちじゅう", 80),
     ("ななじゅう", 70),
@@ -581,6 +589,9 @@ pub fn parse_numeric_exact_reading(s: &str) -> Option<i64> {
 /// 例: 「にほん」→「2+本」と誤解析するのを防ぐ。
 const AMBIGUOUS_SINGLE_CHAR_NUMERALS: &[&str] = &["に", "ご"];
 
+/// 「ご実験」「ご実際」を「50件」「50歳」にしないため、数として扱わない組み合わせ。
+const AMBIGUOUS_NUMERAL_COUNTERS: &[(&str, &str)] = &[("ごじっ", "けん"), ("ごじっ", "さい")];
+
 /// かな数詞パスでの助数詞マッチに使う最小文字数。
 /// 1文字助数詞（じ=時, ど=度, こ=個, わ=羽）は曖昧性が高すぎるため、
 /// かな数詞との組み合わせでは除外する。ASCII/全角数字との組み合わせでは有効。
@@ -600,7 +611,9 @@ pub fn parse_kana_numeric_prefix_before_counter(s: &str) -> Option<NumericPrefix
             continue;
         }
         // 1文字かな数詞のみの場合は誤爆リスクが高いため除外
-        if AMBIGUOUS_SINGLE_CHAR_NUMERALS.contains(&prefix) {
+        if AMBIGUOUS_SINGLE_CHAR_NUMERALS.contains(&prefix)
+            || AMBIGUOUS_NUMERAL_COUNTERS.contains(&(prefix, suffix))
+        {
             continue;
         }
         if let Some(value) = parse_kana_number_exact(prefix) {
@@ -864,6 +877,8 @@ mod tests {
         assert!(parse_kana_numeric_prefix_before_counter("さんびき").is_some()); // 3匹
         assert!(parse_kana_numeric_prefix_before_counter("ぜろほん").is_some()); // 0本
         assert!(parse_kana_numeric_prefix_before_counter("じゅっぷん").is_some()); // 10分
+        assert!(parse_kana_numeric_prefix_before_counter("さんじっぷん").is_some()); // 30分
+        assert_eq!(parse_kana_numeric_prefix_before_counter("ごじっけん"), None); // ご実験
         assert!(parse_kana_numeric_prefix_before_counter("にせんえん").is_some());
         // 2000円
     }
