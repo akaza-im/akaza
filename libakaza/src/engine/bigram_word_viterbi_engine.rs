@@ -469,6 +469,9 @@ mod tests {
         unigram_builder.add("～/-", 1.1);
         unigram_builder.add("./.", 1.0);
         unigram_builder.add("・/.", 1.1);
+        unigram_builder.add("1/1", 0.0);
+        unigram_builder.add("舞/まい", 2.0);
+        unigram_builder.add("<NUM>枚/<NUM>まい", 2.5);
         unigram_builder.set_total_words(1000);
         unigram_builder.set_unique_words(100);
         let unigram_lm = unigram_builder.build()?;
@@ -478,6 +481,7 @@ mod tests {
         let mut bigram_builder = MarisaSystemBigramLMBuilder::default();
         bigram_builder.set_default_edge_cost(5.0);
         bigram_builder.add(id("の/の"), id("汽車/きしゃ"), 1.0);
+        bigram_builder.add(id("1/1"), id("舞/まい"), 1.8);
         let skip_bigram = SkipBigram {
             pair: (id("新聞/しんぶん"), id("記者/きしゃ")),
         };
@@ -490,8 +494,10 @@ mod tests {
             ),
             ("-".to_string(), vec!["-".to_string(), "～".to_string()]),
             (".".to_string(), vec![".".to_string(), "・".to_string()]),
+            ("まい".to_string(), vec!["舞".to_string()]),
         ]);
-        let kana_trie = CedarwoodKanaTrie::build(["きしゃ", "-", "."].map(str::to_string).to_vec());
+        let kana_trie =
+            CedarwoodKanaTrie::build(["きしゃ", "-", ".", "まい"].map(str::to_string).to_vec());
         Ok(BigramWordViterbiEngine {
             graph_builder: GraphBuilder::new(
                 HashmapVecKanaKanjiDict::new(dict),
@@ -575,9 +581,10 @@ mod tests {
             prob_bits: 8,
             backoff_bits: 8,
         };
-        let arpa = "\\data\\\nngram 1=14\nngram 2=2\n\n\\1-grams:\n\
+        let arpa = "\\data\\\nngram 1=17\nngram 2=2\n\n\\1-grams:\n\
             -9\t<unk>\t0\n-9\t<s>\t0\n-1\t</s>\t0\n-1\t記\t0\n-9\t汽\t0\n-1\t者\t0\n\
-            -1\t車\t0\n-1\tの\t0\n-1\t七\t0\n-5\t0\t0\n-0.1\t~\t0\n-9\t-\t0\n-0.1\t・\t0\n-9\t.\t0\n\n\
+            -1\t車\t0\n-1\tの\t0\n-1\t七\t0\n-5\t0\t0\n-0.1\t~\t0\n-9\t-\t0\n-0.1\t・\t0\n-9\t.\t0\n\
+            -1\t1\t0\n-2\t枚\t0\n-2\t舞\t0\n\n\
             \\2-grams:\n-0.5\t記 者\n-0.5\t汽 車\n\n\\end\\\n";
         let dir = tempfile::tempdir()?;
         let table = dir.path().join("char_ngram.model");
@@ -627,6 +634,23 @@ mod tests {
             rescorer(pairs)?.count_corpus_pairs([&no, &train].into_iter()),
             2
         );
+        Ok(())
+    }
+
+    /// 「1は」を確定しただけで、「1枚」を「1」「舞」に選び直さない
+    #[test]
+    fn test_rescore_after_learning_number() -> Result<()> {
+        let mut engine = engine_for_context()?;
+        engine.rescorer = Some(rescorer("")?);
+        let surface = |engine: &BigramWordViterbiEngine<_, _, _>| -> Result<String> {
+            let paths = engine.convert_k_best("1まい", None, 5)?;
+            Ok((paths[0].segments.iter())
+                .map(|it| it[0].surface.as_str())
+                .collect())
+        };
+        assert_eq!(surface(&engine)?, "1枚");
+        engine.learn(&[Candidate::new("1", "1", 0.0)]);
+        assert_eq!(surface(&engine)?, "1枚");
         Ok(())
     }
 

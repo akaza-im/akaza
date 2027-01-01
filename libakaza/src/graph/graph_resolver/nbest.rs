@@ -8,6 +8,7 @@ use std::collections::BinaryHeap;
 
 use super::{Edge, GraphResolver, KBestPath, NodeInfo, Position, Positions, position_at};
 use crate::graph::candidate::Candidate;
+use crate::graph::graph_builder::is_number;
 use crate::graph::reranking::ReRankingWeights;
 use crate::graph::rescoring::{Rescorer, RescoringPath};
 use crate::graph::word_node::WordNode;
@@ -202,8 +203,14 @@ impl<'a> Search<'a> {
         Some(found.swap_remove(indexes[best]))
     }
 
-    /// 学習済みの並びの数。文頭と文末も数える
+    /// 学習済みの並びの数。文頭と文末も数える。
+    ///
+    /// 「1は」を 1 回確定しただけで、文頭の「1」を優先して「1位」を「1イ」にしないように、
+    /// 打ったとおりの数字に入る並びは数えない。「３」や「三」を選んだときは、選んだ表記を
+    /// 続けて使えるように数える
     fn user_pairs(&self, steps: &[Step]) -> usize {
+        let is_typed_number =
+            |node: &WordNode| is_number(node.yomi()) && node.surface() == node.yomi();
         let is_learned = |a: &NodeInfo, b: &NodeInfo| {
             self.user_data
                 .bigram_cost(a.user_words, b.user_words)
@@ -219,11 +226,12 @@ impl<'a> Search<'a> {
             return 0;
         };
         // 直前の単語からの並びか、文頭からの並びのどちらかを学習していればよい
-        let from_start = is_learned(&start.infos[0], first.info)
-            || (self.bos_for_context).is_some_and(|(_, bos)| is_learned(bos, first.info));
+        let from_start = !is_typed_number(first.node)
+            && (is_learned(&start.infos[0], first.info)
+                || (self.bos_for_context).is_some_and(|(_, bos)| is_learned(bos, first.info)));
         let between = steps
             .windows(2)
-            .filter(|it| is_learned(it[0].info, it[1].info));
+            .filter(|it| !is_typed_number(it[1].node) && is_learned(it[0].info, it[1].info));
         from_start as usize + between.count() + is_learned(last.info, &eos.infos[0]) as usize
     }
 
