@@ -222,6 +222,15 @@ fn test_select_candidate_by_number() {
         assert_eq!(t.screen.preedit, "汽車", "{key}");
     }
 
+    // 候補の一覧のボタンでページを送ったときも同じ
+    let mut t = Harness::new();
+    t.type_text("kazu");
+    t.press("space");
+    t.session.page_down(&mut t.screen);
+    t.press("2");
+    assert_eq!(t.screen.committed, "");
+    assert_eq!(t.screen.preedit, "千");
+
     // 打ち直して変換すると、また文字の入力になる
     let mut t = Harness::new();
     t.type_text("kisya");

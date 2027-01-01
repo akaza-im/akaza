@@ -515,6 +515,8 @@ impl Session {
     }
 
     pub fn page_up(&mut self, ui: &mut dyn Frontend) -> bool {
+        // 画面のボタンから呼ばれたときも、候補を選ぶ操作をしたことにする
+        self.just_converted = false;
         if self.state.candidates.page_up() {
             self.state
                 .select_candidate(ui, self.state.candidates.cursor_pos());
@@ -527,6 +529,7 @@ impl Session {
     }
 
     pub fn page_down(&mut self, ui: &mut dyn Frontend) -> bool {
+        self.just_converted = false;
         if self.state.candidates.page_down() {
             self.state
                 .select_candidate(ui, self.state.candidates.cursor_pos());
