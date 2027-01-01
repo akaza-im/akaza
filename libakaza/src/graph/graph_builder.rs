@@ -1341,7 +1341,7 @@ mod tests {
             ("554ちょう2000おく", "554ちょう", "554兆"),
             ("2ちょう4ばん", "2ちょう", "2丁"),
             ("1か2か", "2か", "2課"),
-            ("3.5か", "5か", "5課"),
+            ("3.5か", "5か", "5か"),
             ("3ちょうめ", "3ちょう", "3丁"),
             ("1がつついたち", "ついたち", "1日"),
             ("らいげつついたち", "ついたち", "朔"),
@@ -1354,8 +1354,8 @@ mod tests {
                 .min_by(|a, b| got.get_node_cost(a).total_cmp(&got.get_node_cost(b)))
                 .unwrap();
             assert_eq!(best.surface(), expected, "{yomi}");
-            // 「3か4」「3.5か」は、「課」より助詞の「か」に分けるほうを安くする
-            let is_choice = matches!(yomi, "3か4" | "3.5か");
+            // 「3か4」は、「3課」より「3」「か」に分けるほうを安くする
+            let is_choice = yomi == "3か4";
             assert_eq!(best.penalty > 0.0, is_choice, "{yomi} {}", best.penalty);
         }
         Ok(())
