@@ -1,5 +1,44 @@
 # Changelog
 
+## [v2027.101.0](https://github.com/akaza-im/akaza/compare/v2026.1231.0...v2027.101.0) - 2027-01-01
+
+### 新機能・改善
+- `:eyes` のようなショートコードで絵文字を入力できるようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/670
+- 変換した直後の数字を、候補の番号ではなく文字として入力する by @tokuhirom in https://github.com/akaza-im/akaza/pull/717
+- 「れいてんご」を「0.5」に変換する by @tokuhirom in https://github.com/akaza-im/akaza/pull/739
+- 「３人」「三人」のような、数の表記の選択を覚える by @tokuhirom in https://github.com/akaza-im/akaza/pull/741
+### 不具合の修正
+- 打った半角の記号を、候補の選び直しで変えないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/701
+- ローマ字入力で、数字にはさまれた「-」を長音にしないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/702
+- 打った数字が、変換で漢数字や全角に変わらないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/703
+- 数字にはさまれた「.」「,」を句読点にしないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/704
+- 「10kg」「2x3」の英字が消えないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/709
+- 「12/31」の「/」を「・」にしないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/710
+- かなで打った数の第 1 候補を半角にする by @tokuhirom in https://github.com/akaza-im/akaza/pull/712
+- 数字を確定したあと「3位」が「3イ」にならないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/713
+- 「3ぶんの1」が「3文の1」にならないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/714
+- 数の学習が、ほかの語や日付の数字に影響しないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/716
+- 打ち間違いの補正が、数のあとの助詞を変えないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/715
+- 「1は」を確定すると「1位」が「1イ」になるのを直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/735
+- 「-3.14」や「(123)」の記号を全角にしない by @tokuhirom in https://github.com/akaza-im/akaza/pull/736
+- 数字に付いた単位、マイナス、指数が消えないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/737
+- 数字に付いた単位、負号、変数が消えたり変わったりする不具合を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/753
+- 入力途中のテンキーの数字と、「A4サイズ」のような入力を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/740
+- 「x>3」「値段>100」「##」の記号が別の文字や語に変わる不具合を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/754
+- 同じ記号が続く入力で、メモリを使い切って落ちるのを直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/755
+### 変換精度
+- 数字のあとの「に」などが、別の数や漢字に変わらないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/706
+- 「3と」「10以下」が「3都」「10位か」にならないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/711
+- 「さんじっぷん」を「30分」に変換できるようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/719
+- 「二、三日」「3行」「50%」など、数字の変換の残りを直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/742
+- 「3がい」「くじ」「1-」「iPhone15」の変換を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/743
+- 「10つめ→10詰」「3月3か」「3で悪」など、数のあとの言葉を直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/738
+### ドキュメント・調査記録
+- 数字の入力と変換の方針をまとめる by @tokuhirom in https://github.com/akaza-im/akaza/pull/708
+### 開発・内部の変更
+- リリース時に Cargo.lock のバージョンもそろえる by @tokuhirom in https://github.com/akaza-im/akaza/pull/700
+- リリースの PR が、後からマージされた変更を取り消さないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/707
+
 ## [v2026.1231.0](https://github.com/akaza-im/akaza/compare/v2026.1229.0...v2026.1231.0) - 2026-12-31
 
 ### 新機能・改善
