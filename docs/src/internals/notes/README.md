@@ -25,6 +25,7 @@
 - [should.txt の例文の傾向 (2026-12)](should-corpus-analysis-2026-12.md) — 補正なしで出ない例文の種類と原因。読みが集計にない語の問題を含む
 - [形態素解析用の辞書の比較 (2026-12)](tokenizer-dictionary-2026-12.md) — ipadic を UniDic や SudachiDict に替えた場合の、読みと変換の精度の実測
 - [ニューラル変換モデルを自作するときの設計 (2026-12)](neural-conversion-design-2026-12.md) — 方式・学習データ・計算量・CPU での速度・組み込み方の比較。学習と試作はしていない
+- [ランダムな入力で不具合を探した結果 (2027-01)](random-testing-2027-01.md) — ランダムテストとファジングの対象、流した量、見つかった不具合、再実行の手順
 - 前処理
   - [漢方薬の読み問題](preproc/kanpoyaku.md) — kytea の分割誤り対応
   - [MeCab 形態素解析](preproc/mecab.md) — 形態素解析の粒度問題

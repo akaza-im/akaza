@@ -44,6 +44,7 @@
     - [should.txt の例文の傾向 (2026-12)](internals/notes/should-corpus-analysis-2026-12.md)
     - [形態素解析用の辞書の比較 (2026-12)](internals/notes/tokenizer-dictionary-2026-12.md)
     - [ニューラル変換モデルを自作するときの設計 (2026-12)](internals/notes/neural-conversion-design-2026-12.md)
+    - [ランダムな入力で不具合を探した結果 (2027-01)](internals/notes/random-testing-2027-01.md)
     - [前処理]()
       - [漢方薬の読み問題](internals/notes/preproc/kanpoyaku.md)
       - [MeCab 形態素解析](internals/notes/preproc/mecab.md)
