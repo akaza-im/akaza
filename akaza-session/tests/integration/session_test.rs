@@ -400,9 +400,9 @@ fn test_slash() {
 #[test]
 fn test_hyphen_in_numbers() {
     let mut t = Harness::new();
-    // 次のキーを打つまでは、「2ー」のような長音かもしれない
+    // 続きがまだないときは、打ったとおりにする。「2-ru」と続けば「2ーる」になる
     t.type_text("03-");
-    assert_eq!(t.screen.preedit, "03ー");
+    assert_eq!(t.screen.preedit, "03-");
     t.type_text("1234");
     assert_eq!(t.screen.preedit, "03-1234");
     t.press("space");

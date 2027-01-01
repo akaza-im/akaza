@@ -334,6 +334,13 @@ const NUMBER_WORDS: &[NumberWord] = &[
         lm_key: "<NUM>等賞/<NUM>とうしょう",
         is_day: false,
     },
+    // 「3階」は「さんがい」と読む
+    NumberWord {
+        yomi: "がい",
+        surface: "階",
+        lm_key: "<NUM>階/<NUM>かい",
+        is_day: false,
+    },
     NumberWord {
         yomi: "かこくご",
         surface: "カ国語",
@@ -468,7 +475,11 @@ pub fn number_words(value: i64) -> impl Iterator<Item = &'static NumberWord> {
     let has_day_reading = matches!(value, 2..=10 | 20) || value % 10 == 4;
     // 「444家族」のような大きな数で、日付にならない「444日」を出さない
     (NUMBER_WORDS.iter())
-        .filter(move |it| it.yomi != "きん" || value == 100)
+        .filter(move |it| match it.yomi {
+            "きん" => value == 100,
+            "がい" => value % 10 == 3,
+            _ => true,
+        })
         .filter(move |it| !it.is_day || (has_day_reading && (it.yomi != "か" || value <= 31)))
 }
 

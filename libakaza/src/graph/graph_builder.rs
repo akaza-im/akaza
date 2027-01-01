@@ -404,6 +404,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             !is_kana_numeral
                                 && it.yomi == kana_part
                                 && (kana_part != "か" || has_day_reading)
+                                && (kana_part != "がい" || is_floor_reading(head, rest))
                         });
                         let by_context = match kana_part {
                             // SKK-JISYO.L には全角の「％」しかない
@@ -774,6 +775,16 @@ fn is_part_of_large_number(rest: &str) -> bool {
 fn is_after_counter(head: &str, counter: &str) -> bool {
     head.strip_suffix(counter)
         .is_some_and(|it| it.ends_with(is_ascii_digit))
+}
+
+/// 「3がい」を「3階」と読んでよい場所か。「0.003がいい」「3がいく」の「が」は助詞
+fn is_floor_reading(head: &str, rest: &str) -> bool {
+    let has_particle = [
+        "に", "で", "の", "が", "は", "も", "へ", "を", "と", "か", "ま", "だ",
+    ]
+    .iter()
+    .any(|it| rest.starts_with(it));
+    !head.ends_with('.') && (has_particle || rest.is_empty() || rest.starts_with(['、', '。']))
 }
 
 /// 数のあとの「か」を「日」と読めるかどうか。`head` は数の前、`rest` は「か」のあとの読み。
@@ -1447,6 +1458,9 @@ mod tests {
             ("554ちょう2000おく", "554ちょう", "554兆"),
             ("2ちょう4ばん", "2ちょう", "2丁"),
             ("1か2か", "2か", "2課"),
+            ("3がいに", "3がい", "3階"),
+            ("3がいく", "3がい", "3がい"),
+            ("0.003がい", "003がい", "003がい"),
             ("3.5か", "5か", "5か"),
             ("A4か", "4か", "4課"),
             ("3ちょうめ", "3ちょう", "3丁"),

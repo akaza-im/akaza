@@ -256,7 +256,8 @@ impl RomKanConverter {
         let is_literal = match c {
             '-' if self.is_symbol("-", "ー") => {
                 let is_fraction = tail.strip_prefix('.').is_some_and(starts_with_digit);
-                (ends_with_digit(head) && starts_with_digit(tail))
+                // 「1-」のように、続きがまだないときも、打ったとおりにする
+                (ends_with_digit(head) && (starts_with_digit(tail) || tail.is_empty()))
                     || (can_precede_minus(head) && (starts_with_digit(tail) || is_fraction))
             }
             '.' if self.is_symbol(".", "。") => {
@@ -384,7 +385,8 @@ impl RomKanConverter {
     /// 大文字で始まり、全体を英字のまま入力するローマ字かどうか。
     ///
     /// 「IME」や「Android」はそのまま入力し、「A4saizu」は「A4」のあとをかなにする。
-    /// 「K8s」「I18n」のように、母音がなければかなではない
+    /// 「K8s」「I18n」のように、母音がなければかなではない。
+    /// 「iPhone」のように、2 文字目から大文字のものも、そのまま入力する。
     pub fn is_latin_input(&self, src: &str) -> bool {
         let code_len = uppercase_code_len(src);
         let is_code_with_kana = code_len > 0
@@ -393,7 +395,8 @@ impl RomKanConverter {
                 .split(|c: char| !c.is_ascii_lowercase())
                 .next()
                 .is_some_and(|it| it.contains(['a', 'i', 'u', 'e', 'o']));
-        src.starts_with(|c: char| c.is_ascii_uppercase()) && !is_code_with_kana
+        (src.starts_with(|c: char| c.is_ascii_uppercase()) && !is_code_with_kana)
+            || (self.is_romaji() && starts_with_product_name(src))
     }
 
     /// `src` の末尾の文字を、かなにせずに残しているかどうか
@@ -491,6 +494,14 @@ impl RomKanConverter {
     }
 }
 
+/// 「iPhone」「iOS」「eBay」のように、小文字の i か e に大文字の子音が続く名前で始まるか
+fn starts_with_product_name(src: &str) -> bool {
+    src.strip_prefix(['i', 'e']).is_some_and(|rest| {
+        rest.starts_with(|c: char| c.is_ascii_uppercase() && !"AIUEO".contains(c))
+            || rest.starts_with("OS")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use log::LevelFilter;
@@ -585,7 +596,8 @@ mod tests {
             ("-5do", "-5ど"),
             // 長音
             ("ra-menn", "らーめん"),
-            ("2-", "2ー"),
+            ("2-", "2-"),
+            ("2-ru", "2ーる"),
             ("3ra-menn", "3らーめん"),
             ("1-ru", "1ーる"),
             ("ko-su2", "こーす2"),
@@ -817,9 +829,17 @@ mod tests {
             ("I18n", true),
             ("K8s", true),
             ("a4", false),
+            ("iPhone15", true),
+            ("iOS", true),
+            ("eBay", true),
+            ("iE", false),
+            ("kYou", false),
         ] {
             assert_eq!(converter.is_latin_input(src), expected, "{src}");
         }
+
+        // かな入力では、大文字は小さいかなや「っ」
+        assert!(!RomKanConverter::new("../romkan/kana.json")?.is_latin_input("iZ"));
 
         // AZIK の「km」は「かも」、かな入力の数字はかな
         let azik = RomKanConverter::new("../romkan/azik.json")?;
