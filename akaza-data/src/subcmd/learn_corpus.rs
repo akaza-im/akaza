@@ -284,26 +284,7 @@ impl LearningService {
     }
 
     pub fn save_unigram(&self, dst_unigram: &str) -> anyhow::Result<()> {
-        let metadata = ModelMetadata::now(env!("CARGO_PKG_VERSION"));
-        // unigram
-        // 学習で件数が更新され、コーパス中の未知語も追加されているため、
-        // total_words / unique_words は現在のデータから再計算する。
-        // 保存するコストも再計算後の値で求め直し、メタデータと一致させる。
-        let (total_words, unique_words) = self.system_unigram_lm.word_stats();
-        let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
-        for key in self.system_unigram_lm.as_hash_map().keys() {
-            let (_, cnt) = self
-                .system_unigram_lm
-                .find_cnt(key)
-                .expect("key from as_hash_map must exist in the unigram map");
-            unigram_builder.add(key.as_str(), calc_cost(cnt, total_words, unique_words));
-        }
-        unigram_builder.set_unique_words(unique_words);
-        unigram_builder.set_total_words(total_words);
-        unigram_builder.set_metadata(metadata);
-        info!("Save unigram to {}", dst_unigram);
-        unigram_builder.save(dst_unigram)?;
-        Ok(())
+        save_unigram_lm(&self.system_unigram_lm, dst_unigram)
     }
 
     pub fn save_skip_bigram(&self, dst_unigram: &str, dst_skip_bigram: &str) -> anyhow::Result<()> {
@@ -434,4 +415,56 @@ pub fn learn_corpus(
     }
 
     Ok(())
+}
+
+/// unigram LM を保存する。
+///
+/// 学習で件数が更新され、コーパス中の未知語も追加されているため、
+/// total_words / unique_words は現在のデータから再計算する。
+/// 保存するコストも再計算後の値で求め直し、メタデータと一致させる。
+fn save_unigram_lm(
+    system_unigram_lm: &OnMemorySystemUnigramLM,
+    dst_unigram: &str,
+) -> anyhow::Result<()> {
+    let metadata = ModelMetadata::now(env!("CARGO_PKG_VERSION"));
+    let (total_words, unique_words) = system_unigram_lm.word_stats();
+    let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
+    system_unigram_lm.for_each_count(|key, cnt| {
+        unigram_builder.add(key, calc_cost(cnt, total_words, unique_words));
+    });
+    unigram_builder.set_unique_words(unique_words);
+    unigram_builder.set_total_words(total_words);
+    unigram_builder.set_metadata(metadata);
+    info!("Save unigram to {}", dst_unigram);
+    unigram_builder.save(dst_unigram)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_unigram_reloads_with_recomputed_counts_and_costs() {
+        // 構築時の total_words / unique_words が古い値 (999) でも、
+        // 保存・再ロード後の件数とコストは現在の map から再計算された
+        // 値 (total=45, unique=2) で一致する。
+        let map = Rc::new(RefCell::new(FxHashMap::from_iter([
+            ("私/わたし".to_string(), (0_i32, 3_u32)),
+            ("彼/かれ".to_string(), (1_i32, 42_u32)),
+        ])));
+        let lm = OnMemorySystemUnigramLM::new(map, 999, 999);
+
+        let tmpfile = tempfile::NamedTempFile::new().unwrap();
+        let path = tmpfile.path().to_str().unwrap().to_string();
+        save_unigram_lm(&lm, &path).unwrap();
+
+        let reloaded = MarisaSystemUnigramLM::load(&path).unwrap();
+        assert_eq!(reloaded.find("__TOTAL_WORDS__").unwrap().1, 45.0_f32);
+        assert_eq!(reloaded.find("__UNIQUE_WORDS__").unwrap().1, 2.0_f32);
+        assert_eq!(reloaded.find("私/わたし").unwrap().1, calc_cost(3, 45, 2));
+        assert_eq!(reloaded.find("彼/かれ").unwrap().1, calc_cost(42, 45, 2));
+        // get_cost も再計算後の分母を使う。
+        assert_eq!(reloaded.get_cost(3), calc_cost(3, 45, 2));
+    }
 }
