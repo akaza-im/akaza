@@ -88,6 +88,7 @@ jobs:
         # 一覧を取れないときや空のときに、何も動かさずに成功しないように、先に代入する
         list=$(cargo +nightly fuzz list)
         targets=$(grep -v make_corpus <<< "$list")
+        test -n "$targets"
         for target in $targets; do
           cargo +nightly fuzz run "$target" -- -max_total_time=30 -max_len=4096 -timeout=5
         done
