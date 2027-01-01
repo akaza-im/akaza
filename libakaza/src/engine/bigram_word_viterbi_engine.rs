@@ -467,6 +467,8 @@ mod tests {
         unigram_builder.add("汽車/きしゃ", 2.0);
         unigram_builder.add("-/-", 1.0);
         unigram_builder.add("～/-", 1.1);
+        unigram_builder.add("./.", 1.0);
+        unigram_builder.add("・/.", 1.1);
         unigram_builder.set_total_words(1000);
         unigram_builder.set_unique_words(100);
         let unigram_lm = unigram_builder.build()?;
@@ -487,8 +489,9 @@ mod tests {
                 vec!["記者".to_string(), "汽車".to_string()],
             ),
             ("-".to_string(), vec!["-".to_string(), "～".to_string()]),
+            (".".to_string(), vec![".".to_string(), "・".to_string()]),
         ]);
-        let kana_trie = CedarwoodKanaTrie::build(vec!["きしゃ".to_string(), "-".to_string()]);
+        let kana_trie = CedarwoodKanaTrie::build(["きしゃ", "-", "."].map(str::to_string).to_vec());
         Ok(BigramWordViterbiEngine {
             graph_builder: GraphBuilder::new(
                 HashmapVecKanaKanjiDict::new(dict),
@@ -572,9 +575,9 @@ mod tests {
             prob_bits: 8,
             backoff_bits: 8,
         };
-        let arpa = "\\data\\\nngram 1=12\nngram 2=2\n\n\\1-grams:\n\
+        let arpa = "\\data\\\nngram 1=14\nngram 2=2\n\n\\1-grams:\n\
             -9\t<unk>\t0\n-9\t<s>\t0\n-1\t</s>\t0\n-1\t記\t0\n-9\t汽\t0\n-1\t者\t0\n\
-            -1\t車\t0\n-1\tの\t0\n-1\t七\t0\n-5\t0\t0\n-0.1\t~\t0\n-9\t-\t0\n\n\
+            -1\t車\t0\n-1\tの\t0\n-1\t七\t0\n-5\t0\t0\n-0.1\t~\t0\n-9\t-\t0\n-0.1\t・\t0\n-9\t.\t0\n\n\
             \\2-grams:\n-0.5\t記 者\n-0.5\t汽 車\n\n\\end\\\n";
         let dir = tempfile::tempdir()?;
         let table = dir.path().join("char_ngram.model");
@@ -627,9 +630,9 @@ mod tests {
         Ok(())
     }
 
-    /// 打った数字や「-」が消える候補には変えない
+    /// 打った数字や記号が消える候補には変えない
     #[test]
-    fn test_rescore_keeps_typed_digits_and_hyphens() -> Result<()> {
+    fn test_rescore_keeps_typed_digits_and_symbols() -> Result<()> {
         let mut engine = engine_for_context()?;
         let surface = |engine: &dyn HenkanEngine, yomi: &str| -> Result<String> {
             let paths = engine.convert_k_best(yomi, None, 5)?;
@@ -639,7 +642,7 @@ mod tests {
                 .map(|it| it[0].surface.as_str())
                 .collect())
         };
-        for yomi in ["007", "1-2"] {
+        for yomi in ["007", "1-2", "1.2"] {
             engine.rescorer = None;
             assert_eq!(surface(&engine, yomi)?, yomi);
             engine.rescorer = Some(rescorer("")?);
