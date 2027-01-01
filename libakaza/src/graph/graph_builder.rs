@@ -643,7 +643,15 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         yomi[..start].ends_with(|c: char| c.is_ascii_alphanumeric())
                             && yomi[*end_pos..].starts_with(|c: char| c.is_ascii_alphanumeric())
                     }
+                    // 「x>3」「値段>100」。辞書の「→」「accent」を先にしない
+                    "<" | ">" => is_inequality(yomi, start, *end_pos),
                     _ => false,
+                };
+                // 不等号は、辞書の「＞」を先頭にする
+                let typed_symbol = match segmented_yomi.as_str() {
+                    "<" => "＜",
+                    ">" => "＞",
+                    it => it,
                 };
                 if is_symbol {
                     let cost = |node: &WordNode| {
@@ -655,7 +663,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         .map(cost)
                         .fold(f32::INFINITY, f32::min);
                     if let Some(typed) =
-                        (vec[first_node..].iter()).position(|node| node.surface() == segmented_yomi)
+                        (vec[first_node..].iter()).position(|node| node.surface() == typed_symbol)
                     {
                         let typed = first_node + typed;
                         vec[typed].word_id_and_score = None;
@@ -675,6 +683,22 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             vec[first_node + 1..=tilde].rotate_right(1);
                         }
                     }
+                }
+
+                // 「x<-1」の「<-」を「←」にしない
+                if segmented_yomi == "<-"
+                    && is_inequality(yomi, start, start + 1)
+                    && yomi[*end_pos..].starts_with(|c: char| c.is_ascii_digit())
+                {
+                    vec.truncate(first_node);
+                }
+                // SKK-JISYO.L の「だん> /団/」「>すずき /鈴木/」は、接頭辞と接尾辞の見出し。
+                // 打った「>」を消さない
+                let is_kana = |c: char| ('ぁ'..='ん').contains(&c);
+                if (segmented_yomi.starts_with('>') || segmented_yomi.ends_with('>'))
+                    && segmented_yomi.contains(is_kana)
+                {
+                    vec.truncate(first_node);
                 }
 
                 // SKK-JISYO.L には「14 /十四/フォーティーン/」のような見出しがある。コストが同じ候補は
@@ -755,6 +779,16 @@ fn with_halfwidth_digits(
         }
     }
     result
+}
+
+/// 「x>3」の「>」のように、語や数にはさまれた不等号かどうか。「->」「<div>」は含まない
+fn is_inequality(yomi: &str, start: usize, end: usize) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == 'ー' || matches!(c, '(' | ')');
+    let next = &yomi[end..];
+    let has_closing = yomi[start..].starts_with('<') && next.contains('>');
+    yomi[..start].ends_with(is_word)
+        && next.strip_prefix('-').unwrap_or(next).starts_with(is_word)
+        && !has_closing
 }
 
 /// 「(123)」「1)」のように、括弧の中が数字と記号だけかどうか。
@@ -1038,6 +1072,22 @@ mod tests {
     use super::*;
 
     /// 「3ぶんの」のあとが、分数の分子か
+    #[test]
+    fn test_is_inequality() {
+        for (yomi, expected) in [
+            ("x>3", true),
+            ("x<-1", true),
+            ("ねだん>100", true),
+            (">3", false),
+            ("x>", false),
+            ("x->y", false),
+            ("x<y>", false),
+        ] {
+            let start = yomi.find(['<', '>']).unwrap();
+            assert_eq!(is_inequality(yomi, start, start + 1), expected, "{yomi}");
+        }
+    }
+
     #[test]
     fn test_is_followed_by_numerator() {
         for (rest, expected) in [
