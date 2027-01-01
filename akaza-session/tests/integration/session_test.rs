@@ -995,6 +995,24 @@ fn test_emoji_keyword() {
     assert_eq!(t.screen.preedit, "き");
 }
 
+/// 絵文字を選ばずに Enter を押したら、打ったとおりの文字を確定すること
+#[test]
+fn test_emoji_not_selected() {
+    for (input, expected) in [
+        (":eyes", ":えyえs"),
+        ("10:30", "10:30"),
+        ("tokei:", "とけい:"),
+    ] {
+        let mut t = Harness::new();
+        t.type_text(input);
+        assert_eq!(t.screen.preedit, expected);
+        t.press("Return");
+        assert_eq!(t.screen.committed, expected);
+        assert_eq!(t.screen.preedit, "");
+        assert!(t.learned().is_empty());
+    }
+}
+
 /// 確定していない読みに続けて入力できること。読みの部分だけを学習する
 #[test]
 fn test_emoji_after_reading() {
