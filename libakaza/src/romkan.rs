@@ -590,7 +590,6 @@ fn can_precede_minus(head: &str) -> bool {
 pub struct RomKanConverter {
     romkan_pattern: Regex,
     romkan_map: HashMap<String, String>,
-    last_char_pattern: Regex,
 }
 
 impl RomKanConverter {
@@ -659,12 +658,10 @@ impl RomKanConverter {
         pattern += ".)";
 
         let romkan_pattern = Regex::new(&pattern).unwrap();
-        let last_char_pattern = Regex::new(&(pattern + "$")).unwrap();
 
         Ok(RomKanConverter {
             romkan_pattern,
             romkan_map,
-            last_char_pattern,
         })
     }
 
@@ -686,13 +683,25 @@ impl RomKanConverter {
     }
 
     fn convert(&self, src: &str) -> String {
-        let src = src.to_ascii_lowercase();
-        let src = src.replace("nn", "n'"); // replace nn as n'.
+        let src = self.normalize(src);
         let retval = self.romkan_pattern.replace_all(&src, |caps: &Captures| {
             let rom = caps.get(1).unwrap().as_str();
             (self.romkan_map.get(rom)).map_or_else(|| rom.to_string(), |it| it.to_string())
         });
         retval.into_owned()
+    }
+
+    /// 表のキーと比べられる形にする。文字の位置は変わらない。
+    ///
+    /// 「nn」を「n'」とみなすのは、「n'」だけが「ん」に割り当てられている表のため。AZIK のように「nn」が
+    /// ある表や、かな入力のように「n」が別のかなの表では、そのままにする。
+    fn normalize(&self, src: &str) -> String {
+        let src = src.to_ascii_lowercase();
+        if self.romkan_map.contains_key("n'") && !self.romkan_map.contains_key("nn") {
+            src.replace("nn", "n'")
+        } else {
+            src
+        }
     }
 
     /// かなにせず、打ったとおりに残す範囲。数字に付いた記号、単位、指数の「e」など
@@ -936,7 +945,7 @@ impl RomKanConverter {
         if self.ends_with_literal(src) {
             return (src, "");
         }
-        let lower = src.to_ascii_lowercase().replace("nn", "n'");
+        let lower = self.normalize(src);
         let tokens: Vec<_> = self
             .romkan_pattern
             .find_iter(&lower)
@@ -986,7 +995,7 @@ impl RomKanConverter {
     /// `arigtaou` は「ありgたおう」になるので 3 を返す。`arig` の `g` のように、続きを打てば
     /// かなになるかもしれない末尾の文字は、残ったものとして扱わない。
     pub fn find_unconverted(&self, src: &str) -> Option<usize> {
-        let lower = src.to_ascii_lowercase().replace("nn", "n'");
+        let lower = self.normalize(src);
         let literals = self.literals(src);
         self.romkan_pattern
             .find_iter(&lower)
@@ -1008,7 +1017,12 @@ impl RomKanConverter {
             chars.next_back();
             return chars.as_str().to_string();
         }
-        self.last_char_pattern.replace(src, "").to_string()
+        // 末尾だけを見て探すと、AZIK の「bka」(びんあ) の「ka」のように、前のかなの一部まで消してしまう
+        let start = self.literals(src).last().map_or(0, |it| it.end);
+        let lower = self.normalize(&src[start..]);
+        let last = self.romkan_pattern.find_iter(&lower).last();
+        let end = last.map_or(src.len(), |it| start + it.start());
+        src[..end].to_string()
     }
 }
 
@@ -1625,6 +1639,30 @@ mod tests {
 
         let converter = RomKanConverter::new("../romkan/azik.json")?;
         assert_eq!(converter.to_hiragana("dn"), "だん");
+        assert_eq!(converter.to_hiragana("kannzi"), "かんじ");
+        assert_eq!(converter.to_hiragana("100enn"), "100えん");
+        let kana = RomKanConverter::new("../romkan/kana.json")?;
+        assert_eq!(kana.to_hiragana("nn"), "みみ");
+        Ok(())
+    }
+
+    /// 末尾の 1 文字だけを消し、前の文字を崩さない
+    #[test]
+    fn test_remove_last_char_keeps_previous_kana() -> anyhow::Result<()> {
+        let path = detect_resource_path("romkan", "azik.json")?;
+        let azik = RomKanConverter::new(&path)?;
+        // 「bk」は「びん」。「ka」を消して「b」を残してはいけない
+        assert_eq!(azik.to_hiragana("bka"), "びんあ");
+        assert_eq!(azik.remove_last_char("bka"), "bk");
+
+        // 「nn」は「ん」なので、2 文字まとめて消す
+        assert_eq!(azik.to_hiragana("kann"), "かん");
+        assert_eq!(azik.remove_last_char("kann"), "ka");
+
+        // 「nn」は「ん」なので、「na」を消して「n」を残してはいけない
+        let default = RomKanConverter::default_mapping()?;
+        assert_eq!(default.to_hiragana("honna"), "ほんあ");
+        assert_eq!(default.remove_last_char("honna"), "honn");
         Ok(())
     }
 }
