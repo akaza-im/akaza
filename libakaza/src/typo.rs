@@ -205,6 +205,10 @@ const WORDS_AFTER_UNIT: [&str; 23] = [
 /// 母音のない並びか、単位で始まる並びだけを対象にする。「12gtsu」「3cou」のような打ち間違いは、
 /// 数字のあとでも直せるようにしておく。
 fn is_next_to_number(romaji: &str, position: usize) -> bool {
+    // 「y=ax+3」「f=ma」のような、「=」の隣の変数
+    if romaji[..position].ends_with('=') || romaji[position + 1..].starts_with('=') {
+        return true;
+    }
     let is_letter = |c: char| c.is_ascii_lowercase();
     let is_digit = |c: char| c.is_ascii_digit();
     let start = romaji[..position]
@@ -507,6 +511,8 @@ mod tests {
             ("500wtsukau", true),
             ("12gtukau", false),
             ("x=10kg", true),
+            ("f=ma", true),
+            ("a=bnotoki", true),
             ("aot5funn", false),
             ("yku3mannenn", false),
         ] {

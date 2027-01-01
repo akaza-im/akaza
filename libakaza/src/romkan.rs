@@ -174,10 +174,13 @@ const SIGNED_COUNTERS: [&str; 12] = [
 ];
 
 /// 「ガー」「モー」で終わるカタカナ語の、「-」の前までのローマ字。「-100円」が続いても長音にする
-const KATAKANA_ENDINGS: [&str; 23] = [
-    "taiga", "shuga", "syuga", "toriga", "buroga", "hanga", "hannga", "singa", "sinnga", "shinga",
-    "shinnga", "jaga", "zyaga", "finga", "finnga", "ringa", "rinnga", "binega", "debaga", "reiga",
-    "raiga", "esukimo", "eskimo",
+const KATAKANA_ENDINGS: [&str; 7] = [
+    "buroga", "finga", "finnga", "binega", "debaga", "esukimo", "eskimo",
+];
+/// 語の先頭から打ったときだけ、カタカナ語とみなすもの。「将来が」「期待が」「受信が」と紛らわしい
+const KATAKANA_WORDS: [&str; 16] = [
+    "taiga", "shuga", "syuga", "toriga", "hanga", "hannga", "singa", "sinnga", "shinga", "shinnga",
+    "jaga", "zyaga", "ringa", "rinnga", "reiga", "raiga",
 ];
 
 /// 助詞の「が」「も」のあとの「-」を負号とみなせるか。`tail` は「-」のあと。
@@ -188,11 +191,10 @@ fn is_minus_after_ga(head: &str, tail: &str) -> bool {
         head.strip_suffix(particle)
             .is_some_and(|it| it.ends_with(['a', 'i', 'u', 'e', 'o', 'n']))
     });
-    // 「タイガー」「ハンガー」「エスキモー」。「前半が」「後半が」は「ハンガー」とみなさない
-    let is_half = ["zennhannga", "zenhannga", "kouhannga"]
-        .iter()
-        .any(|it| head.ends_with(it));
-    let is_katakana = !is_half && KATAKANA_ENDINGS.iter().any(|it| head.ends_with(it));
+    let is_katakana = KATAKANA_ENDINGS.iter().any(|it| head.ends_with(it))
+        || (KATAKANA_WORDS.iter())
+            .filter_map(|it| head.strip_suffix(it))
+            .any(|it| !it.ends_with(|c: char| c.is_ascii_alphabetic()));
     if !starts_with_digit(tail.strip_prefix('.').unwrap_or(tail)) {
         return false;
     }
@@ -1020,6 +1022,9 @@ mod tests {
             ("hanga-100enn", "はんがー100えん"),
             ("buroga-500enn", "ぶろがー500えん"),
             ("esukimo-100enn", "えすきもー100えん"),
+            ("shouraiga-5%", "しょうらいが-5%"),
+            ("iraiga-3kenn", "いらいが-3けん"),
+            ("taihannga-5%", "たいはんが-5%"),
             ("kouhannga-5%", "こうはんが-5%"),
             ("sukoaga-3tenn", "すこあが-3てん"),
             ("kionnga-.5do", "きおんが-.5ど"),
