@@ -22,6 +22,11 @@ const MAX_CANDIDATES: usize = 20;
 /// 見積もりが上限を超えても、これだけは余分にたどる。見積もりには、skip-bigram の祖父ノードの違いの分だけ
 /// 誤差がある
 const SLACK: f32 = 0.5;
+/// 途中の経路の数の上限。超えたら、そこまでに見つかった経路だけを使う。
+///
+/// 「====」のように同じ記号が並ぶと、コストの同じ経路の数が文字数とともに爆発的に増え、メモリを使い切る。
+/// ふつうの文では数千、長い入力でも 2 万ほどに収まる
+const MAX_PARTIALS: usize = 50_000;
 
 type NodeRef<'a> = (&'a WordNode, &'a NodeInfo);
 
@@ -247,7 +252,7 @@ impl<'a> Search<'a> {
         position.edges.get(index, prev, prev_index, unknown_cost)
     }
 
-    /// 安い順に、おおむね [`MAX_PATHS`] 本の経路を返す
+    /// 安い順に、おおむね [`MAX_PATHS`] 本の経路を返す。[`MAX_PARTIALS`] を超えたら、少ないか空のこともある
     fn paths(&self) -> Vec<(KBestPath, Vec<Step<'a>>)> {
         let weight = self.resolver.skip_bigram_weight;
         let skip_cost = |a: NodeRef, b: NodeRef| {
@@ -274,7 +279,9 @@ impl<'a> Search<'a> {
         let mut paths = Vec::with_capacity(MAX_PATHS);
         let mut children: Vec<(f32, Partial)> = Vec::new();
 
-        while let Some(Queued { estimate, partial }) = queue.pop() {
+        while partials.len() <= MAX_PARTIALS
+            && let Some(Queued { estimate, partial }) = queue.pop()
+        {
             let current = &partials[partial];
             if current.end_pos == 0 {
                 if let Some(first) = current.next {
