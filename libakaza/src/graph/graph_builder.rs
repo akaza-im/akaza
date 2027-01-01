@@ -796,29 +796,48 @@ fn is_after_counter(head: &str, counter: &str) -> bool {
         .is_some_and(|it| it.ends_with(is_ascii_digit))
 }
 
-/// 「3ぶんの」のあとに、分数の分子が続くか。「3ぶんのいちぶ」(3 文の一部) の「いち」は分子ではない
+/// 「3ぶんの」のあとに、分数の分子が続くか。
+///
+/// 1 桁の数では「4分の3」が「4文の」よりずっと多いので、数で始まる読みは分子とみなし、
+/// 「3ぶんのいちぶ」(3 文の一部)「3ぶんのにほんご」のような、数と紛らわしい語だけを除く
 fn is_followed_by_numerator(rest: &str) -> bool {
-    let particles = [
-        "を", "は", "が", "に", "の", "で", "と", "も", "い", "く", "ず", "だ", "ま", "か", "、",
-        "。",
+    let words = [
+        "いちぶ",
+        "いちらん",
+        "いちれい",
+        "にほん",
+        "にっき",
+        "にんしき",
+        "にゅう",
+        "さんこう",
+        "さんせい",
+        "さんぎょう",
+        "さんか",
+        "ごい",
+        "ごじ",
+        "ごじゅん",
+        "ごやく",
+        "ごび",
+        "ごうけい",
+        "ろくおん",
+        "よんで",
+    ];
+    let numerals = [
+        "いち",
+        "に",
+        "さん",
+        "よん",
+        "ご",
+        "ろく",
+        "なな",
+        "はち",
+        "きゅう",
+        "じゅう",
     ];
     rest.is_empty()
         || rest.starts_with(|c: char| is_ascii_digit(c) || is_numeral(c))
-        || [
-            "いち",
-            "に",
-            "さん",
-            "よん",
-            "ご",
-            "ろく",
-            "なな",
-            "はち",
-            "きゅう",
-            "じゅう",
-        ]
-        .iter()
-        .filter_map(|it| rest.strip_prefix(it))
-        .any(|it| it.is_empty() || particles.iter().any(|next| it.starts_with(next)))
+        || (numerals.iter().any(|it| rest.starts_with(it))
+            && !words.iter().any(|it| rest.starts_with(it)))
 }
 
 /// 「3がい」を「3階」と読んでよい場所か。「0.003がいい」「3がいく」の「が」は助詞
@@ -853,9 +872,14 @@ fn is_day_reading(head: &str, digits: &str, rest: &str) -> bool {
         "わから",
         "わかり",
         "しら",
-        "しり",
+        "しりたい",
+        "しりま",
         "ふめい",
-        "おも",
+        "おもう",
+        "おもい",
+        "おもっ",
+        "おもわ",
+        "おもえ",
         "かんが",
         "きい",
         "きかれ",
@@ -944,7 +968,7 @@ fn can_be_day(head: &str) -> bool {
 /// 言い方とみなす。
 fn is_followed_by_time(digits: &str, rest: &str) -> bool {
     let kana = rest.trim_start_matches(is_ascii_digit);
-    let hour: Option<i64> = rest[..rest.len() - kana.len()].parse().ok();
+    let hour: Option<u64> = rest[..rest.len() - kana.len()].parse().ok();
     let Some(after) = kana.strip_prefix('じ') else {
         return false;
     };
@@ -969,7 +993,10 @@ fn is_followed_by_time(digits: &str, rest: &str) -> bool {
         ]
         .iter()
         .any(|it| after.starts_with(it));
-    let is_neighbor = digits.parse::<i64>().ok().map(|it| it + 1) == hour;
+    // 大きすぎて読めない数は、隣り合っていないとみなす
+    let is_neighbor = (digits.parse::<u64>().ok())
+        .and_then(|it| it.checked_add(1))
+        .is_some_and(|it| Some(it) == hour);
     is_time && !is_neighbor
 }
 
@@ -1015,6 +1042,10 @@ mod tests {
             ("わやく", false),
             ("いちぶ", false),
             ("にほんご", false),
+            ("さんていど", true),
+            ("さんほど", true),
+            ("にちかく", true),
+            ("にびょうし", true),
         ] {
             assert_eq!(is_followed_by_numerator(rest), expected, "{rest}");
         }
@@ -1647,6 +1678,17 @@ mod tests {
             ("2か3じかん", "2か", "2か"),
             ("2か3じに", "2か", "2か"),
             ("3か10じに", "3か", "3日"),
+            // 大きな数でも落ちない
+            (
+                "9223372036854775807か10じ",
+                "9223372036854775807か",
+                "9223372036854775807課",
+            ),
+            (
+                "18446744073709551615か10じ",
+                "18446744073709551615か",
+                "18446744073709551615か",
+            ),
             ("すうじが3かかくにんする", "3か", "3課"),
             ("こたえは3かとおもった", "3か", "3課"),
             ("ばんごうは3かわすれた", "3か", "3課"),

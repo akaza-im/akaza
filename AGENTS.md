@@ -156,6 +156,11 @@ cargo clippy --all-targets --all-features
    - `cargo test -p ibus-akaza --test e2e -- --ignored` で実行
    - fcitx5 のアドオンは本物の fcitx5 で検証する。手順は `fcitx5-akaza/README.md` を参照
 
+4. **変換結果のテスト**: 実際のモデルと辞書を使い、打つキーから変換結果までを検証
+   - issue やレビューで指摘された例を `akaza-session/tests/data/conversion.tsv` に並べてある。指摘された誤変換を直したら、ここに例を足す
+   - モデルと SKK-JISYO.L が要るので、`make -C default-model evaluate` のあとに動かす。CI では model.yml が、作ったモデルで実行する
+   - `cargo test --release -p akaza-session --test conversion -- --ignored` で実行
+
 #### テストが書きにくいコードについて
 
 テストが書きにくいコードを発見した場合:
