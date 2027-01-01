@@ -58,7 +58,7 @@
 数字と記号	24/7	24/7	24/7	OK
 数字と記号	1-2	1-2	1-2	OK
 数字と記号	1~2	1~2|1～2	1~2	OK
-数字と記号	1-	1-|1ー	1～	NG
+数字と記号	1-	1-|1ー	1-	OK
 数字と記号	2-ruto	2ルート	2ーると	NG
 数字と記号	3-3	3-3	3-3	OK
 数字と記号	100-5	100-5	100-5	OK
@@ -88,7 +88,7 @@
 数字と助数詞 (表にあるもの)	3mai	3枚	3枚	OK
 数字と助数詞 (表にあるもの)	3dai	3台|3代	3代	OK
 数字と助数詞 (表にあるもの)	3kai	3回|3階	3階	OK
-数字と助数詞 (表にあるもの)	3gai	3階	3外	NG
+数字と助数詞 (表にあるもの)	3gai	3階	3階	OK
 数字と助数詞 (表にあるもの)	3kaime	3回目	3回目	OK
 数字と助数詞 (表にあるもの)	3ko	3個	3個	OK
 数字と助数詞 (表にあるもの)	3satsu	3冊	3冊	OK
@@ -226,7 +226,7 @@
 数字と英字	10Mbps	10Mbps	10Mbps	OK
 数字と英字	COVID-19	COVID-19	COVID-19	OK
 数字と英字	F1	F1	F1	OK
-数字と英字	iPhone15	iPhone15	いp骨15	NG
+数字と英字	iPhone15	iPhone15	iPhone15	OK
 数字と英字	100kgno	100kgの	100kgの	OK
 数字と英字	50cmno	50cmの	50cmの	OK
 数字と英字	10kgyaseta	10kg痩せた	10kg痩せた	OK
@@ -290,7 +290,7 @@
 かなで打った数	juunigatsu	十二月|12月	12月	OK
 かなで打った数	ichigatsutsuitachi	一月一日|1月1日	一月一日	OK
 かなで打った数	juunigatsusanjuuichinichi	十二月三十一日|12月31日	12月31日	OK
-かなで打った数	kuji	九時|9時	久慈	NG
+かなで打った数	kuji	九時|9時	くじ	NG
 かなで打った数	yoji	四時|4時	四時	OK
 かなで打った数	shichiji	七時|7時	七時	OK
 かなで打った数	sannji	三時|3時	3時	OK
