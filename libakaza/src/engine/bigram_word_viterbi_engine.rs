@@ -683,6 +683,23 @@ mod tests {
         Ok(())
     }
 
+    /// 同じ記号が並ぶ読みでも、途中の経路が増え続けない
+    #[test]
+    fn test_rescore_repeated_symbols() -> Result<()> {
+        let mut engine = engine_for_context()?;
+        engine.rescorer = Some(rescorer("")?);
+        // 辞書に表記が 2 つある記号。経路の数は文字数とともに 2 倍ずつ増える
+        for symbol in ["-", "."] {
+            let yomi = symbol.repeat(40);
+            let paths = engine.convert_k_best(&yomi, None, 5)?;
+            let converted: String = (paths[0].segments.iter())
+                .map(|it| it[0].yomi.as_str())
+                .collect();
+            assert_eq!(converted, yomi);
+        }
+        Ok(())
+    }
+
     /// resolve メソッドは Viterbi の結果のみを返すことを確認
     #[test]
     fn test_resolve_returns_viterbi_result() -> anyhow::Result<()> {
