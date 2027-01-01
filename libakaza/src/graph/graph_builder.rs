@@ -397,13 +397,13 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 
                         let head = &yomi[..start_pos as usize];
                         let rest = &yomi[*end_pos..];
-                        let has_day_reading = is_day_reading(head, rest);
+                        let has_day_reading = is_day_reading(head, &numeric.ascii_digits, rest);
                         let is_between_numbers =
                             !has_day_reading && rest.starts_with(is_ascii_digit);
                         let number_word = number_words(numeric.value).find(|it| {
                             !is_kana_numeral
                                 && it.yomi == kana_part
-                                && (kana_part != "か" || has_day_reading)
+                                && (kana_part != "か" || can_be_day(head))
                                 && (kana_part != "がい" || is_floor_reading(head, rest))
                         });
                         let by_context = match kana_part {
@@ -425,8 +425,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         if let Some((surface, _)) = by_context {
                             kanjis.insert(0, surface.to_string());
                         }
+                        // 「か」が助詞らしいときは、「日」は候補の後ろに出す
+                        let is_unlikely_day = kana_part == "か" && !has_day_reading;
                         if let Some(word) = number_word {
-                            kanjis.insert(0, word.surface.to_string());
+                            let position = if is_unlikely_day { kanjis.len() } else { 0 };
+                            kanjis.insert(position, word.surface.to_string());
                         }
                         let normalized_penalty = if is_kana_numeral {
                             KANA_NUMERAL_GENERALIZATION_PENALTY
@@ -483,6 +486,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                                         && !head.ends_with('.') =>
                                 {
                                     0.0
+                                }
+                                "日" if number_word.is_some() && is_unlikely_day => {
+                                    day_penalty + 3.0 * UNKNOWN_BIGRAM_COST
                                 }
                                 "日" if number_word.is_some() => day_penalty,
                                 // 「50%」があるので、「５０％」は選びたいときだけ使う
@@ -788,23 +794,96 @@ fn is_floor_reading(head: &str, rest: &str) -> bool {
     !head.ends_with('.') && (has_particle || rest.is_empty() || rest == "か")
 }
 
-/// 数のあとの「か」を「日」と読めるかどうか。`head` は数の前、`rest` は「か」のあとの読み。
+/// 数のあとの「か」を「日」と読むほうを先にするかどうか。`head` は数の前、`rest` は「か」のあとの読み。
 ///
-/// 「1か2」「3かもしれない」の「か」は助詞で、「第3課」の「か」は「課」
-fn is_day_reading(head: &str, rest: &str) -> bool {
+/// 「か」は、「2か3時間」「3か確認する」「3かと思った」のように、助詞のことが多い。「3月3日」
+/// 「2泊3日」「3日10時」「3日に」のように、日付や日数だと分かるときだけ「日」を先にする。
+fn is_day_reading(head: &str, digits: &str, rest: &str) -> bool {
+    if ["がつ", "はく", "ぱく"].iter().any(|it| head.ends_with(it)) {
+        return !["もし", "どうか"].iter().any(|it| rest.starts_with(it));
+    }
     // 「第3課」「3.5か」「1か2か」「A4か」
     let is_choice = (head.strip_suffix('か')).is_some_and(|it| it.ends_with(is_ascii_digit));
-    let is_code = head.ends_with(|c: char| c == '.' || c.is_ascii_alphabetic());
-    if is_choice || is_code || head.ends_with("だい") {
+    if is_choice || !can_be_day(head) || head.ends_with("だい") {
         return false;
     }
     if rest.starts_with(is_ascii_digit) {
-        // 「3月3日10時」「2泊3日4万円」
-        return ["がつ", "はく", "ぱく"].iter().any(|it| head.ends_with(it))
-            || rest.trim_start_matches(is_ascii_digit).starts_with("じ");
+        return is_followed_by_time(digits, rest);
     }
-    !matches!(rest, "も" | "な" | "なあ")
-        && !["もし", "どうか"].iter().any(|it| rest.starts_with(it))
+    // 「答えが3かは」「3かを」は、前に語があれば「か」が助詞のこともある
+    let is_clause_start = head.is_empty() || head.ends_with(['、', '。']);
+    let after_day: &[&str] = if is_clause_start {
+        &["は", "が", "を"]
+    } else {
+        &[]
+    };
+    // 日や日数のあとに続く語。「14日未明」「4日午後」「7日ほど」
+    let words_after_day = [
+        "に",
+        "の",
+        "で",
+        "から",
+        "まで",
+        "、",
+        "。",
+        "あさ",
+        "ひる",
+        "よる",
+        "ゆうがた",
+        "ごぜん",
+        "ごご",
+        "みめい",
+        "そうちょう",
+        "しんや",
+        "ひけ",
+        "ほど",
+        "ぶり",
+        "いない",
+        "いこう",
+        "いぜん",
+        "いじょう",
+    ];
+    rest.is_empty() || (words_after_day.iter().chain(after_day)).any(|it| rest.starts_with(it))
+}
+
+/// 「3.5」の「5」や「A4」の「4」は日にならない
+fn can_be_day(head: &str) -> bool {
+    !head.ends_with(|c: char| c == '.' || c.is_ascii_alphabetic())
+}
+
+/// 「3日10時」のように、「か」のあとに時刻が続くか。
+///
+/// 「2か3次元」「2か3時間」の「じ」は時刻ではない。「2か3時」のように隣り合う数は、どちらかを選ぶ
+/// 言い方とみなす。
+fn is_followed_by_time(digits: &str, rest: &str) -> bool {
+    let kana = rest.trim_start_matches(is_ascii_digit);
+    let hour: Option<i64> = rest[..rest.len() - kana.len()].parse().ok();
+    let Some(after) = kana.strip_prefix('じ') else {
+        return false;
+    };
+    let is_time = after.is_empty()
+        || after.starts_with(is_ascii_digit)
+        || [
+            "に",
+            "の",
+            "は",
+            "で",
+            "も",
+            "を",
+            "と",
+            "から",
+            "まで",
+            "ごろ",
+            "すぎ",
+            "まえ",
+            "ちょうど",
+            "、",
+            "。",
+        ]
+        .iter()
+        .any(|it| after.starts_with(it));
+    let is_neighbor = digits.parse::<i64>().ok().map(|it| it + 1) == hour;
+    is_time && !is_neighbor
 }
 
 /// 半角の数字だけでできた読みかどうか。
@@ -1459,6 +1538,17 @@ mod tests {
             ("554ちょう2000おく", "554ちょう", "554兆"),
             ("2ちょう4ばん", "2ちょう", "2丁"),
             ("1か2か", "2か", "2課"),
+            ("2か3じげん", "2か", "2か"),
+            ("3か4じげん", "3か", "3課"),
+            ("2か3じかん", "2か", "2か"),
+            ("2か3じに", "2か", "2か"),
+            ("3か10じに", "3か", "3日"),
+            ("すうじが3かかくにんする", "3か", "3課"),
+            ("こたえは3かとおもった", "3か", "3課"),
+            ("ばんごうは3かわすれた", "3か", "3課"),
+            ("2はく3かとおか", "3か", "3日"),
+            ("3かみめいに", "3か", "3日"),
+            ("せいふは3か", "3か", "3日"),
             ("3がいに", "3がい", "3階"),
             ("3がいから", "3がい", "3階"),
             ("3がいく", "3がい", "3がい"),
@@ -1485,7 +1575,7 @@ mod tests {
                 .unwrap();
             assert_eq!(best.surface(), expected, "{yomi}");
             // 「3か4」は、「3課」より「3」「か」に分けるほうを安くする
-            let is_choice = yomi == "3か4";
+            let is_choice = matches!(yomi, "3か4" | "3か4じげん");
             if yomi.starts_with(is_ascii_digit) {
                 assert_eq!(best.penalty > 0.0, is_choice, "{yomi} {}", best.penalty);
             }

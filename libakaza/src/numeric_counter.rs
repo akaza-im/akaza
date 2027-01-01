@@ -918,6 +918,15 @@ pub fn parse_kana_decimals(head: &str, yomi: &str) -> Vec<KanaDecimal> {
     }
     if is_whole {
         result.push(whole);
+    } else {
+        // 「1.5にして」の「ごにし」は 3 桁に読めるが、後ろが「て」なので数にならない。
+        // 後ろの語が助詞で始まる桁の境界で、数を終わらせる
+        for count in 1..digits.len().saturating_sub(1) {
+            let shorter = to_decimal(&digits[..count]);
+            if is_end(&yomi[shorter.len..]) {
+                result.push(shorter);
+            }
+        }
     }
     result
 }
@@ -1205,6 +1214,10 @@ mod tests {
             ("", "さんてんいちよんに", Some("3.14")),
             ("", "いってんごになる", Some("1.5")),
             ("", "いってんごくらい", Some("1.5")),
+            ("", "いってんごにして", Some("1.5")),
+            ("", "いってんごにします", Some("1.5")),
+            ("", "さんてんいちよんにして", Some("3.14")),
+            ("", "さんてんにします", None),
             ("", "じゅってんごとの", None),
             ("", "まんてんごは", None),
             ("", "せんてんご", None),
