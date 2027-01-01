@@ -142,7 +142,7 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
             .any(|next| it.starts_with(next));
         // 「余るでしょう」「余るみたい」「余るくらい」「余るまで」「余るだけ」
         let is_ending = [
-            "desho", "desyo", "mita", "kura", "made", "dake", "daro", "koto",
+            "desho", "desyo", "mita", "kura", "made", "dake", "daro", "koto", "tame", "tabi", "mae",
         ]
         .iter()
         .any(|next| it.starts_with(next));
@@ -208,7 +208,18 @@ fn starts_with_word_after_formula(variable: char, rest: &str) -> bool {
         // 「sha」「cha」「kyori」は別のかな
         .filter(|it| !(**it == "ha" && matches!(variable, 's' | 'c')))
         .filter(|it| !(**it == "yori" && !matches!(variable, 'x' | 'y')))
+        // 「x=1+ika」は「イカ」
+        .filter(|it| !(**it == "ka" && variable == 'i'))
         .any(|it| rest.starts_with(it))
+}
+
+/// 「pa-n=100」(パーン) の「n」のように、長音のあとの「ん」か
+fn is_n_after_long_vowel(head: &str, c: char) -> bool {
+    let mut before = head.chars().rev();
+    c == 'n'
+        && before.next() == Some('-')
+        && before.next().is_some_and(is_vowel)
+        && before.next().is_some_and(|c| c.is_ascii_alphabetic())
 }
 
 /// 項から始まる `text` のうち、式とみなせる長さ。「1-y=x」「2y」「(x+1)*a」
@@ -275,7 +286,10 @@ fn formula_len(
             next = next.strip_prefix(['+', '-']).unwrap_or(next);
         }
         let is_long_vowel = is_long_vowel
-            || (matches!(operator, '-' | '/') && number == 0 && variable.is_some_and(is_vowel));
+            || (matches!(operator, '-' | '/')
+                && before.is_none()
+                && number == 0
+                && variable.is_some_and(is_vowel));
         if let Some(it) = formula_len(
             next,
             Some(operator),
@@ -304,7 +318,8 @@ fn formulas(src: &str) -> Vec<Range<usize>> {
             '0'..='9' => !head.ends_with(|c: char| c.is_ascii_digit() || c == '.'),
             // 「ataihax=10」は「値は x=10」
             _ if c.is_ascii_alphabetic() => {
-                !head.ends_with(|c: char| c.is_ascii_alphanumeric())
+                (!head.ends_with(|c: char| c.is_ascii_alphanumeric())
+                    && !is_n_after_long_vowel(head, c))
                     || (!is_vowel(c)
                         && c != 'n'
                         && head.ends_with(|c: char| is_vowel(c) || c == 'n'))
@@ -314,7 +329,9 @@ fn formulas(src: &str) -> Vec<Range<usize>> {
         if !is_start {
             continue;
         }
-        let is_right_side = head.ends_with(['=', '<', '>']);
+        // 「x=1-a,2-b」の「2-b」も右辺
+        let is_right_side = head.ends_with(['=', '<', '>'])
+            || (head.ends_with(',') && ranges.last().is_some_and(|it| it.end + 1 == start));
         if let Some(len) = formula_len(&src[start..], None, false, false)
             && (is_right_side || src[start..start + len].contains(['=', '<', '>']))
         {
@@ -346,7 +363,8 @@ fn is_variable(head: &str, variable: char, tail: &str) -> bool {
     if !starts_with_digit(value) && !is_next_variable {
         return false;
     }
-    let is_word_start = !head.ends_with(|c: char| c.is_ascii_alphanumeric());
+    let is_word_start = !head.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && !is_n_after_long_vowel(head, variable);
     match operator {
         '!' if !tail.starts_with("!=") => false,
         // 「ataihax=10」でも、子音のあとに「=」は来ない
@@ -1258,6 +1276,12 @@ mod tests {
             ("10mgamarukedo", "10mgあまるけど"),
             ("10mgamarunndesu", "10mgあまるんです"),
             ("1mgamarui", "1mがまるい"),
+            ("10mgamarutame", "10mgあまるため"),
+            ("x=1+ika", "x=1+いか"),
+            ("basho=1-a,2-b", "ばしょ=1-a、2-b"),
+            ("heya=3-a-2", "へや=3-a-2"),
+            ("pa-n=100enn", "ぱーん=100えん"),
+            ("x-n=3", "x-n=3"),
             ("x!=3", "x!=3"),
             ("y=x-1", "y=x-1"),
             ("x+y=10", "x+y=10"),
