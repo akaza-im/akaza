@@ -175,9 +175,10 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
 }
 
 /// 式のすぐあとに続く助詞など
-const WORDS_AFTER_FORMULA: [&str; 23] = [
+const WORDS_AFTER_FORMULA: [&str; 25] = [
     "janai", "mataha", "igai", "nandesu", "tteiu", "no", "to", "de", "ni", "wo", "ha", "ga", "mo",
-    "ka", "da", "nara", "nanode", "naru", "made", "yori", "shita", "sita", "deshita",
+    "ka", "da", "nara", "nanode", "naru", "made", "yori", "shita", "sita", "deshita", "aruiha",
+    "oyobi",
 ];
 
 fn is_vowel(c: char) -> bool {
@@ -185,7 +186,7 @@ fn is_vowel(c: char) -> bool {
 }
 
 /// 「x=a」「x=2a」のように、母音の変数が語の一部と紛らわしいときに、変数のあとの語とみなすもの
-const WORDS_AFTER_SHORT_FORMULA: [&str; 15] = [
+const WORDS_AFTER_SHORT_FORMULA: [&str; 23] = [
     "notoki",
     "desu",
     "dearu",
@@ -201,6 +202,15 @@ const WORDS_AFTER_SHORT_FORMULA: [&str; 15] = [
     "nitsuite",
     "igainotoki",
     "wo",
+    "aruiha",
+    "oyobi",
+    "mosiku",
+    "moshiku",
+    // 「akatu」だけでは変数の「a」とわからないので、次の変数まで見る
+    "katux",
+    "katsux",
+    "katuy",
+    "katsuy",
 ];
 
 /// 式の変数 1 文字のあとで、式を終えられるか。`before` は変数の前の演算子で、「2y」のような係数の
@@ -252,6 +262,10 @@ fn starts_with_word_after_formula(variable: char, rest: &str) -> bool {
         .filter(|it| !(**it == "yori" && !matches!(variable, 'x' | 'y')))
         // 「x=1+ika」は「イカ」
         .filter(|it| !(**it == "ka" && variable == 'i'))
+        // 「maruiha」(丸いは)、「moyobi」(も呼び) は、変数のあとの語ではない
+        .filter(|it| {
+            !(matches!(**it, "aruiha" | "oyobi") && !matches!(variable, 'b' | 'x' | 'y' | 'z'))
+        })
         // 「x=1+kigai」は「危害」
         .filter(|it| !(**it == "igai" && !is_vowel(variable)))
         .any(|it| rest.starts_with(it))

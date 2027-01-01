@@ -146,7 +146,10 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             return true;
         }
         // 「x<-1」の「<-」を「←」にしない
-        if yomi == "<-" && starts_with_number(tail) && head.ends_with(is_operand_end) {
+        if yomi == "<-"
+            && head.ends_with(is_operand_end)
+            && (starts_with_number(tail) || starts_with_numeric_group(tail))
+        {
             return true;
         }
         // SKK-JISYO.L の「だん> /団/」「>すずき /鈴木/」は、接頭辞と接尾辞の見出し。
@@ -624,6 +627,28 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     }
                 }
 
+                // 「x<-yまたはx>3」の「<-」は、矢印と同じコストで「＜-」を先頭にする。コストを変えると、
+                // 打ち間違いの補正が「または」を別の語に直して、矢印のままにすることがある
+                if segmented_yomi == "<-"
+                    && !is_split
+                    && is_in_compound_condition(&yomi[..start], &yomi[*end_pos..])
+                    && let Some(arrow) = vec[first_node..].iter().find(|it| it.surface() == "←")
+                {
+                    let mut node = WordNode::new(
+                        start as i32,
+                        "＜-",
+                        segmented_yomi,
+                        arrow.word_id_and_score,
+                        false,
+                    );
+                    node.unknown_cost = arrow.unknown_cost;
+                    node.penalty = arrow.penalty;
+                    vec.insert(first_node, node);
+                    for other in &mut vec[first_node + 1..] {
+                        other.penalty += OTHER_SYMBOL_PENALTY;
+                    }
+                }
+
                 // 変換範囲が全体になっていれば single term 辞書を利用する。
                 if segmented_yomi == yomi {
                     for ScoredSurface {
@@ -866,6 +891,44 @@ fn starts_with_number(text: &str) -> bool {
     text.strip_prefix('.')
         .unwrap_or(text)
         .starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// 「(1+2)」のように、数と演算子だけの括弧で始まるか
+fn starts_with_numeric_group(text: &str) -> bool {
+    let mut depth = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ if is_ascii_digit(c) || is_operator(c) || c == '.' => {}
+            _ => return false,
+        }
+        if depth == 0 {
+            return text[..i].contains(is_ascii_digit);
+        }
+    }
+    false
+}
+
+/// 「x<-yまたはx>3」のように、`head` と `tail` にはさまれた「<-」が、別の比較と並べた条件の中にあるか。
+///
+/// 「x<-y」だけでは矢印や代入とも読めるが、並べた条件の中なら「<」と負号とみなせる
+fn is_in_compound_condition(head: &str, tail: &str) -> bool {
+    if !head.ends_with(is_operand_end) {
+        return false;
+    }
+    const CONNECTIVES: [&str; 5] = ["または", "もしくは", "あるいは", "かつ", "および"];
+    let has_comparison = |text: &str| {
+        text.match_indices(['<', '>']).any(|(i, symbol)| {
+            let end = i + symbol.len();
+            text[end..].starts_with('=')
+                || (!text[i..].starts_with("<-") && is_inequality(text, i, end))
+        })
+    };
+    CONNECTIVES.iter().any(|it| {
+        (tail.split_once(it)).is_some_and(|(_, rest)| has_comparison(rest))
+            || (head.rsplit_once(it)).is_some_and(|(rest, _)| has_comparison(rest))
+    })
 }
 
 /// 不等号の左に来る文字か。「x」「値段」「50%」「好き!」
@@ -1204,6 +1267,44 @@ mod tests {
         ] {
             let start = yomi.find(['<', '>']).unwrap();
             assert_eq!(is_inequality(yomi, start, start + 1), expected, "{yomi}");
+        }
+    }
+
+    #[test]
+    fn test_starts_with_numeric_group() {
+        for (text, expected) in [
+            ("(1+2)", true),
+            ("((1+2)*3)のとき", true),
+            ("(-.5)", true),
+            ("(y+1)", false),
+            ("(3にん)", false),
+            ("()", false),
+            ("(1+2", false),
+            ("1+2", false),
+            ("", false),
+        ] {
+            assert_eq!(starts_with_numeric_group(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn test_is_in_compound_condition() {
+        for (yomi, expected) in [
+            ("x<-(1+2)またはx>3", true),
+            ("x<-(y+1)またはx>3", true),
+            ("x<-yまたはx>y", true),
+            ("x<-yかつx>=3", true),
+            ("x>3またはx<-y", true),
+            // 矢印や代入とも読めるもの
+            ("x<-y", false),
+            ("x<-(y+1)", false),
+            ("x<-yまたはz<-y", false),
+            ("x<-yまたはy->x", false),
+            ("x<-yとしてz>3", false),
+            ("<-1", false),
+        ] {
+            let (head, tail) = yomi.split_once("<-").unwrap();
+            assert_eq!(is_in_compound_condition(head, tail), expected, "{yomi}");
         }
     }
 

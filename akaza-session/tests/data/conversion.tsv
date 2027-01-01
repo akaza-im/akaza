@@ -340,3 +340,15 @@
 #754	x<=-.5	x<=-.5
 #754	50%>30%	50%＞30%
 #754	inu>neko	犬＞猫
+#754	x<-(1+2)matahax>3	x＜-(1+2)またはx＞3
+#754	x>3matahax<-(1+2)	x＞3またはx＜-(1+2)
+#754	x<-(1+2)	x＜-(1+2)
+#754	x<-(y+1)matahax>3	x＜-（y+1）またはx＞3
+#754	x<-ymatahax>=y	x＜-yまたはx>=y
+#754	x>3matahax<-y	x＞3またはx＜-y
+#754	x<-aoyobix>b	x＜-a及びx＞b
+#754	x<-yaruihax>y	x＜-yあるいはx＞y
+#754	x<-amosikuhax>b	x＜-aもしくはx＞b
+#754	x>akatsux<b	x＞aかつx＜b
+#754	x<-y	x←y
+#754	x<-ytositez>3	x←yとしてz＞3
