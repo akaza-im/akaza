@@ -255,7 +255,7 @@ fn test_conversions_after_learning() -> Result<()> {
         &'static str,
         &'static [(&'static str, &'static str)],
     );
-    let cases: [Case; 7] = [
+    let cases: [Case; 8] = [
         ("#722", "1", "1", &[("1i", "1位")]),
         ("#722", "1ha", "1", &[("1i", "1位")]),
         ("#722", "1ga", "1", &[("1i", "1位")]),
@@ -276,6 +276,7 @@ fn test_conversions_after_learning() -> Result<()> {
         ),
         ("#716", "daisann", "第", &[("tanakasann", "田中さん")]),
         ("#741", "3ninn", "三人", &[("3ninn", "三人")]),
+        ("#741", "kyuuhunn", "９分", &[("kyuuhunn", "９分")]),
     ];
     for (source, keys, surface, expectations) in cases {
         let engine = build_engine()?;

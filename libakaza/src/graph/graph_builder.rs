@@ -132,26 +132,6 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         self.number_cost(digits) + margin
     }
 
-    /// 語のコスト。`is_whole` なら、入力全体がその 1 語になるときの、文頭と文末との並びのコストも足す。
-    ///
-    /// 「きゅうふん」の「9分」は、「９分」から作ると文末との並びが言語モデルになくて高くなるが、
-    /// 数をまとめた「<NUM>分」から作れば並びがある
-    fn word_cost(&self, (id, cost): (i32, f32), is_whole: bool) -> f32 {
-        if !is_whole {
-            return cost;
-        }
-        // 文頭と文末の unigram コストは 0 として扱う (construct_with_context と同じ)
-        let edge_cost = |prev: i32, next: i32| {
-            (self.system_bigram_lm.get_edge_cost(prev, next))
-                .map_or(self.unknown_bigram_cost, |edge| edge - cost)
-        };
-        let token_id = |key: &str| self.system_unigram_lm.find(key).map(|(id, _)| id);
-        let (Some(bos), Some(eos)) = (token_id(BOS_TOKEN_KEY), token_id(EOS_TOKEN_KEY)) else {
-            return cost;
-        };
-        cost + edge_cost(bos, id) + edge_cost(id, eos)
-    }
-
     /// 数がその値である確率の分のコスト
     fn number_cost(&self, digits: &str) -> f32 {
         let cost = find_word(&*self.system_unigram_lm, digits, digits)
@@ -566,24 +546,14 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                                 }
                                 // 「3時」は、「３時」から作った候補より、数から作った候補のほうが
                                 // 安いことがある。安いほうを残す
-                                // 「きゅうふん」の「９分」は、安くなっても「9分」より後ろに置く
-                                let same_penalty = if is_fullwidth_of_kana(segmented_yomi, surface)
-                                {
-                                    penalty + FULLWIDTH_PENALTY
-                                } else {
-                                    penalty
-                                };
                                 let same = (vec[first_node..].iter_mut())
                                     .find(|it| is_kana_numeral && it.surface() == surface);
-                                let is_whole = segmented_yomi == yomi;
-                                let cost_of = |word| self.word_cost(word, is_whole);
-                                if let (Some(same), Some(word)) = (same, word_id_and_score)
-                                    && same.word_id_and_score.is_some_and(|it| {
-                                        cost_of(word) + same_penalty < cost_of(it) + same.penalty
-                                    })
+                                if let (Some(same), Some((_, score))) = (same, word_id_and_score)
+                                    && (same.word_id_and_score)
+                                        .is_some_and(|(_, it)| score + penalty < it + same.penalty)
                                 {
                                     same.word_id_and_score = word_id_and_score;
-                                    same.penalty = same_penalty;
+                                    same.penalty = penalty;
                                 }
                                 if seen.contains(surface) {
                                     continue;
@@ -742,7 +712,7 @@ pub(crate) const UNKNOWN_NUMBER_COST: f32 = 8.2;
 const FULLWIDTH_PENALTY: f32 = 3.0;
 
 /// かなで打った読み `yomi` に対する、「９月」のような全角の数字の候補かどうか
-fn is_fullwidth_of_kana(yomi: &str, surface: &str) -> bool {
+pub(crate) fn is_fullwidth_of_kana(yomi: &str, surface: &str) -> bool {
     let is_fullwidth = |c: char| ('０'..='９').contains(&c);
     surface.contains(is_fullwidth)
         && !yomi.contains(|c: char| c.is_ascii_digit() || is_fullwidth(c))

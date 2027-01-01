@@ -126,9 +126,24 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
     let ichidan = [
         "ru", "ta", "te", "ma", "na", "re", "ra", "ro", "yo", "sa", "tu", "tsu", "zu",
     ];
-    ["ru", "ri", "re", "rou", "tta", "tte", "wase"]
-        .iter()
-        .any(|it| rest.starts_with(it))
+    // 「10mgaru」「10mgamaru」(ある、余る) のあと。「100mgaru-to」は「100m がルート」
+    let is_end = |rest: &str| {
+        !rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
+            || [
+                "no", "to", "ka", "ko", "na", "dake", "hazu", "mono", "you", "ba",
+            ]
+            .iter()
+            .any(|next| rest.starts_with(next))
+    };
+    [
+        "rima", "rina", "risou", "rieru", "reba", "rou", "tta", "tte", "wase",
+    ]
+    .iter()
+    .any(|it| rest.starts_with(it))
+        || ["ru", "ri", "maru"]
+            .iter()
+            .filter_map(|it| rest.strip_prefix(it))
+            .any(is_end)
         || has_ending("ge", &ichidan)
         || has_ending("tae", &ichidan)
         || has_ending(
@@ -136,12 +151,6 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
             &["ru", "ri", "reba", "rou", "rana", "razu", "tta", "tte"],
         )
         || has_ending("ma", &["ri", "reba", "rana", "razu", "tta", "tte"])
-        || rest.strip_prefix("maru").is_some_and(|it| {
-            it.is_empty()
-                || ["no", "to", "ka", "koto", "na"]
-                    .iter()
-                    .any(|next| it.starts_with(next))
-        })
 }
 
 /// 「x=1+y」の「y」のように、式の最後にある変数 1 文字かどうか。`head` は変数の前、`tail` はあとのローマ字
@@ -1039,6 +1048,10 @@ mod tests {
             ("10mgamaru", "10mgあまる"),
             ("1mgagennkai", "1mがげんかい"),
             ("1mgamarude", "1mがまるで"),
+            ("100mgari-do", "100mがりーど"),
+            ("100mgarekidai", "100mがれきだい"),
+            ("100mgari", "100mgあり"),
+            ("100mgarimasu", "100mgあります"),
             ("1mgatari", "1mgあたり"),
             // 母音で始まる語の前の単位
             ("500gijou", "500gいじょう"),
