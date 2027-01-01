@@ -1,6 +1,6 @@
 #!/bin/bash
 # tagpr の command オプションから呼ばれるスクリプト。
-# TAGPR_NEXT_VERSION 環境変数の値で全 Cargo.toml の version を更新する。
+# TAGPR_NEXT_VERSION 環境変数の値で全 Cargo.toml と Cargo.lock の version を更新する。
 set -euo pipefail
 
 VERSION="${TAGPR_NEXT_VERSION#v}"  # v プレフィックスを除去
@@ -19,3 +19,8 @@ for toml in libakaza/Cargo.toml akaza-session/Cargo.toml akaza-user-data/Cargo.t
     echo "  Updated $toml"
   fi
 done
+
+# Cargo.lock に載っている workspace メンバーの版もそろえる。
+# --workspace を付けると、外部の依存の版は変わらない。
+echo "Updating Cargo.lock"
+cargo update --workspace
