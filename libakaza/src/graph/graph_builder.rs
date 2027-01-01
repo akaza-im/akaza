@@ -146,9 +146,14 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             return true;
         }
         // 「x<-1」の「<-」を「←」にしない
-        if yomi == "<-"
-            && head.ends_with(is_operand_end)
-            && (starts_with_number(tail) || starts_with_numeric_group(tail))
+        if yomi == "<-" && head.ends_with(is_operand_end) && starts_with_numeric_term(tail) {
+            return true;
+        }
+        // 「x>0かつz<1」の「0かつ」を、助数詞のように 1 語 (「0活」) にしない
+        if let Some(digits) = yomi.strip_suffix("かつ")
+            && !digits.is_empty()
+            && is_number(digits)
+            && is_between_formulas(&format!("{head}{digits}"), tail)
         {
             return true;
         }
@@ -710,6 +715,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     }
                     // 「x>3」「値段>100」。辞書の「→」「accent」を先にしない
                     "<" | ">" => is_inequality(yomi, start, *end_pos),
+                    // 「x>0かつz<1」を「活」にしない
+                    "かつ" => is_between_formulas(&yomi[..start], &yomi[*end_pos..]),
                     _ => false,
                 };
                 // 不等号は、辞書の「＞」を先頭にする
@@ -736,7 +743,10 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         vec[typed].unknown_cost = Some(lowest);
                         vec[first_node..=typed].rotate_right(1);
                         // 「x<=-3」の「<=」のあとには、言語モデルで「～」や「…」が続きやすい
-                        if yomi[..start].ends_with(|c| is_operator(c) || c == '(') {
+                        // 閉じ括弧は、開き括弧とそろえる
+                        if matches!(segmented_yomi.as_str(), ")" | "かつ")
+                            || yomi[..start].ends_with(|c| is_operator(c) || c == '(')
+                        {
                             for node in &mut vec[first_node + 1..] {
                                 node.penalty += OTHER_SYMBOL_PENALTY;
                             }
@@ -886,6 +896,17 @@ fn is_split_in_formula(head: &str, symbols: &str, tail: &str) -> bool {
         && tail.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '('))
 }
 
+/// 比較や等式の直後で、続きも式で始まるか
+fn is_between_formulas(head: &str, tail: &str) -> bool {
+    let formula_start = head
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || is_operator(c) || "().,|%!".contains(c)))
+        .map_or(0, |i| {
+            i + head[i..].chars().next().map_or(0, char::len_utf8)
+        });
+    head[formula_start..].contains(['=', '<', '>'])
+        && tail.starts_with(|c: char| c.is_ascii_alphanumeric() || "(|-.".contains(c))
+}
+
 /// 「3」か「.5」で始まるか
 fn starts_with_number(text: &str) -> bool {
     text.strip_prefix('.')
@@ -893,14 +914,25 @@ fn starts_with_number(text: &str) -> bool {
         .starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// 「(1+2)」のように、数と演算子だけの括弧で始まるか
+/// `text` の `index` 文字目 (バイト位置) のカンマが、「1,000」の桁区切りか
+fn is_digit_separator(text: &str, index: usize) -> bool {
+    let next = &text.as_bytes()[index + 1..];
+    text[..index].ends_with(is_ascii_digit)
+        && next.len() >= 3
+        && next[..3].iter().all(u8::is_ascii_digit)
+}
+
+/// 「(1+2)」「(1,000)」「(1e-3)」のように、数と演算子だけの括弧で始まるか
 fn starts_with_numeric_group(text: &str) -> bool {
     let mut depth = 0;
     for (i, c) in text.char_indices() {
         match c {
             '(' => depth += 1,
             ')' => depth -= 1,
-            _ if is_ascii_digit(c) || is_operator(c) || c == '.' => {}
+            ',' if is_digit_separator(text, i) => {}
+            'e' if text[..i].ends_with(is_ascii_digit)
+                && text[i + 1..].starts_with(|c: char| is_ascii_digit(c) || "+-".contains(c)) => {}
+            _ if is_ascii_digit(c) || is_operator(c) || matches!(c, '.' | '%') => {}
             _ => return false,
         }
         if depth == 0 {
@@ -908,6 +940,11 @@ fn starts_with_numeric_group(text: &str) -> bool {
         }
     }
     false
+}
+
+/// 数か、数だけの括弧で始まるか。「<-」のあとなら、「-」は負号とみなせる
+fn starts_with_numeric_term(text: &str) -> bool {
+    starts_with_number(text) || starts_with_numeric_group(text)
 }
 
 /// 「x<-yまたはx>3」のように、`head` と `tail` にはさまれた「<-」が、別の比較と並べた条件の中にあるか。
@@ -921,16 +958,31 @@ fn is_in_compound_condition(head: &str, tail: &str) -> bool {
     let has_comparison = |text: &str| {
         text.match_indices(['<', '>']).any(|(i, symbol)| {
             let end = i + symbol.len();
-            text[end..].starts_with('=')
-                || (!text[i..].starts_with("<-") && is_inequality(text, i, end))
+            let next = &text[end..];
+            next.starts_with('=')
+                || (is_inequality(text, i, end)
+                    && (!text[i..].starts_with("<-") || starts_with_numeric_term(&next[1..])))
+        })
+    };
+    let has_equation = |text: &str| {
+        text.match_indices('=').any(|(i, _)| {
+            text[..i].ends_with(|c| is_operand_end(c) || "=!".contains(c))
+                && text[i + 1..].starts_with(|c| is_operand_end(c) || "=+-.".contains(c))
         })
     };
     // 「a>3かつb<2のときx<-y」の「<-」は、並べた条件の外にある
     let is_formula = |text: &str| {
-        text.chars()
-            .all(|c| c.is_ascii_alphanumeric() || is_operator(c) || "().|%".contains(c))
+        text.char_indices().all(|(i, c)| {
+            c.is_ascii_alphanumeric()
+                || is_operator(c)
+                || "().|%".contains(c)
+                || (c == ',' && is_digit_separator(text, i))
+        })
     };
     CONNECTIVES.iter().any(|it| {
+        // 「x<-yまたはx=0」。「x<-yおよびz=3」は、代入を並べたものとも読める
+        let has_comparison =
+            |text: &str| has_comparison(text) || (*it != "および" && has_equation(text));
         (tail.split_once(it)).is_some_and(|(inner, rest)| is_formula(inner) && has_comparison(rest))
             || (head.rsplit_once(it))
                 .is_some_and(|(rest, inner)| is_formula(inner) && has_comparison(rest))
@@ -1277,11 +1329,35 @@ mod tests {
     }
 
     #[test]
+    fn test_is_between_formulas() {
+        for (head, tail, expected) in [
+            ("x>0", "z<1", true),
+            ("もしx<-(1,000)", "-1<z", true),
+            ("z=1のときに", "x", false),
+            ("x=1", "やく", false),
+            ("3", "x", false),
+            ("", "x<1", false),
+        ] {
+            assert_eq!(
+                is_between_formulas(head, tail),
+                expected,
+                "{head}かつ{tail}"
+            );
+        }
+    }
+
+    #[test]
     fn test_starts_with_numeric_group() {
         for (text, expected) in [
             ("(1+2)", true),
             ("((1+2)*3)のとき", true),
             ("(-.5)", true),
+            ("(1,000)", true),
+            ("(1,234,567+1)", true),
+            ("(1e-3)", true),
+            ("(5%)", true),
+            ("(1,2)", false),
+            ("(1e)", false),
             ("(y+1)", false),
             ("(3にん)", false),
             ("()", false),
@@ -1301,7 +1377,14 @@ mod tests {
             ("x<-yまたはx>y", true),
             ("x<-yかつx>=3", true),
             ("x>3またはx<-y", true),
+            ("x<-yまたはz<-1", true),
+            ("x<-yまたはz<-(1,000)", true),
+            ("x<-y*1,000またはx>3", true),
+            ("x<-yまたはx=0", true),
+            ("x<-yまたはx!=-1", true),
             // 矢印や代入とも読めるもの
+            ("x<-y,zまたはx>3", false),
+            ("x<-yおよびz=3", false),
             ("x<-y", false),
             ("x<-(y+1)", false),
             ("x<-yまたはz<-y", false),

@@ -356,3 +356,15 @@
 #754	a>3matahab<2narax<-y	a＞3またはb＜2ならx←y
 #754	x<-ytositez>3katuw<2	x←yとしてz＞3かつw＜2
 #754	x=akatuyaki	x＝赤津焼
+#754	x<-(1000)matahax>3	x＜-(1000)またはx＞3
+#754	x<-(1,000)matahax>3	x＜-(1,000)またはx＞3
+#754	x<-(1,000)	x＜-(1,000)
+#754	x<-ymatahaz<1	x＜-yまたはz＜1
+#754	x<-ymatahaz<-1	x＜-yまたはz＜-1
+#754	x<-1matahaz<-y	x＜-1またはz＜-y
+#754	x<-ymatahaz<-(1,000)	x＜-yまたはz＜-(1,000)
+#754	x<-ymatahaz<-y	x←yまたはz←y
+#754	x<-ymatahax=0	x＜-yまたはx＝0
+#754	x>0katuz<1	x＞0かつz＜1
+#754	x<-1,000katsuz>=1,000	x＜-1,000かつz>=1,000
+#754	x<-(-1)matahaz=-1	x＜-(-1)またはz＝-1
