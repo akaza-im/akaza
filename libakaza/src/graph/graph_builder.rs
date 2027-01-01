@@ -955,37 +955,46 @@ fn is_in_compound_condition(head: &str, tail: &str) -> bool {
         return false;
     }
     const CONNECTIVES: [&str; 5] = ["または", "もしくは", "あるいは", "かつ", "および"];
-    let has_comparison = |text: &str| {
-        text.match_indices(['<', '>']).any(|(i, symbol)| {
-            let end = i + symbol.len();
-            let next = &text[end..];
-            next.starts_with('=')
-                || (is_inequality(text, i, end)
-                    && (!text[i..].starts_with("<-") || starts_with_numeric_term(&next[1..])))
-        })
-    };
-    let has_equation = |text: &str| {
-        text.match_indices('=').any(|(i, _)| {
-            text[..i].ends_with(|c| is_operand_end(c) || "=!".contains(c))
-                && text[i + 1..].starts_with(|c| is_operand_end(c) || "=+-.".contains(c))
-        })
-    };
-    // 「a>3かつb<2のときx<-y」の「<-」は、並べた条件の外にある
     let is_formula = |text: &str| {
         text.char_indices().all(|(i, c)| {
             c.is_ascii_alphanumeric()
                 || is_operator(c)
-                || "().|%".contains(c)
+                || "().|%!".contains(c)
                 || (c == ',' && is_digit_separator(text, i))
         })
     };
+    // 「値段>3」の「値段」
+    let is_word = |text: &str| !text.contains(|c: char| c.is_ascii() || "、。".contains(c));
+    let is_comparison = |text: &str, i: usize| {
+        let next = &text[i + 1..];
+        next.starts_with('=')
+            || (is_inequality(text, i, i + 1)
+                && (!text[i..].starts_with("<-") || starts_with_numeric_term(&next[1..])))
+    };
+    let is_equation = |text: &str, i: usize| {
+        text[..i].ends_with(|c| is_operand_end(c) || "=!".contains(c))
+            && text[i + 1..].starts_with(|c| is_operand_end(c) || "=+-.".contains(c))
+    };
     CONNECTIVES.iter().any(|it| {
-        // 「x<-yまたはx=0」。「x<-yおよびz=3」は、代入を並べたものとも読める
-        let has_comparison =
-            |text: &str| has_comparison(text) || (*it != "および" && has_equation(text));
-        (tail.split_once(it)).is_some_and(|(inner, rest)| is_formula(inner) && has_comparison(rest))
-            || (head.rsplit_once(it))
-                .is_some_and(|(rest, inner)| is_formula(inner) && has_comparison(rest))
+        let has_condition = |text: &str, is_adjacent: &dyn Fn(usize) -> bool| {
+            text.match_indices(['<', '>', '=']).any(|(i, symbol)| {
+                is_adjacent(i)
+                    && if symbol == "=" {
+                        // 「x<-yおよびz=3」は、代入を並べたものとも読める
+                        *it != "および" && is_equation(text, i)
+                    } else {
+                        is_comparison(text, i)
+                    }
+            })
+        };
+        // 「a>3かつb<2のときx<-y」のように離れた「<-」や、「a=3なら、x<-yまたはz<-w」の「a=3」の
+        // ように離れた式は、並べた条件とみなさない
+        (tail.split_once(it)).is_some_and(|(inner, rest)| {
+            is_formula(inner)
+                && has_condition(rest, &|i| is_formula(&rest[..i]) || is_word(&rest[..i]))
+        }) || (head.rsplit_once(it)).is_some_and(|(rest, inner)| {
+            is_formula(inner) && has_condition(rest, &|i| is_formula(&rest[i..]))
+        })
     })
 }
 
@@ -1328,6 +1337,14 @@ mod tests {
         }
     }
 
+    /// 離れた式は、並べた条件に数えない
+    #[test]
+    fn test_is_not_in_compound_condition_with_distant_formula() {
+        assert!(!is_in_compound_condition("a=3なら、x<-yまたはz", "w"));
+        assert!(!is_in_compound_condition("a>3なら、x<-yまたはz", "w"));
+        assert!(is_in_compound_condition("a=3なら、ねだん>3またはz", "w"));
+    }
+
     #[test]
     fn test_is_between_formulas() {
         for (head, tail, expected) in [
@@ -1382,7 +1399,9 @@ mod tests {
             ("x<-y*1,000またはx>3", true),
             ("x<-yまたはx=0", true),
             ("x<-yまたはx!=-1", true),
+            ("x<-yまたはねだん>3", true),
             // 矢印や代入とも読めるもの
+            ("x<-yまたはz<-wのときa>3", false),
             ("x<-y,zまたはx>3", false),
             ("x<-yおよびz=3", false),
             ("x<-y", false),
