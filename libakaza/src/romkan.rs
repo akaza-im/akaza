@@ -140,14 +140,30 @@ impl RomKanConverter {
         let src = src.to_ascii_lowercase();
         let src = src.replace("nn", "n'"); // replace nn as n'.
         let retval = self.romkan_pattern.replace_all(&src, |caps: &Captures| {
-            let rom = caps.get(1).unwrap().as_str();
-            if let Some(e) = self.romkan_map.get(rom) {
+            let matched = caps.get(1).unwrap();
+            let rom = matched.as_str();
+            if rom == "-" && self.is_hyphen(&src, matched.start()) {
+                rom.to_string()
+            } else if let Some(e) = self.romkan_map.get(rom) {
                 e.to_string()
             } else {
                 rom.to_string()
             }
         });
         retval.into_owned()
+    }
+
+    /// `src` の `position` にある「-」が、長音ではなく「03-1234」や「-5度」のハイフンかどうか。
+    ///
+    /// 数字にはさまれているか、先頭にあって数字が続くときだけハイフンとみなす。かな入力のように
+    /// 数字や「-」をほかの文字に割り当てている表では `false` になる。
+    fn is_hyphen(&self, src: &str, position: usize) -> bool {
+        let is_digit =
+            |c: char| c.is_ascii_digit() && !self.romkan_map.contains_key(c.to_string().as_str());
+        let (head, tail) = (&src[..position], &src[position + 1..]);
+        self.romkan_map.get("-").is_some_and(|kana| kana == "ー")
+            && (head.is_empty() || head.ends_with(is_digit))
+            && tail.starts_with(is_digit)
     }
 
     /// 末尾の `n` や `ny` のように、次の入力で「な」や「にゃ」に変わるかもしれない部分を切り離す。
@@ -303,6 +319,44 @@ mod tests {
         for (rom, kana) in data {
             assert_eq!(converter.to_hiragana(rom), kana);
         }
+        Ok(())
+    }
+
+    /// 数字の前の「-」は長音にしない
+    #[test]
+    fn test_hyphen_in_numbers() -> anyhow::Result<()> {
+        let data = [
+            ("03-1234-5678", "03-1234-5678"),
+            ("2026-12-31", "2026-12-31"),
+            ("1-2-3", "1-2-3"),
+            ("10-20nin", "10-20にん"),
+            ("basho3-4gou", "ばしょ3-4ごう"),
+            ("-5do", "-5ど"),
+            // 長音
+            ("ra-menn", "らーめん"),
+            ("2-", "2ー"),
+            ("3ra-menn", "3らーめん"),
+            ("1-ru", "1ーる"),
+            ("ko-su2", "こーす2"),
+            ("ru-to66", "るーと66"),
+            ("ke-ki2ko", "けーき2こ"),
+            ("mane-3", "まねー3"),
+            ("-", "ー"),
+            ("1--2", "1ーー2"),
+        ];
+        for table in ["default", "atok", "azik"] {
+            let converter = RomKanConverter::new(&format!("../romkan/{table}.json"))?;
+            for (src, expected) in data {
+                // AZIK は「nn」などの割り当てが違うので、数字だけの入力を比べる
+                if table != "azik" || !src.contains(|c: char| c.is_ascii_alphabetic()) {
+                    assert_eq!(converter.to_hiragana(src), expected, "{table} {src}");
+                }
+            }
+        }
+
+        // かな入力の数字と「-」は、かなのキー
+        let kana = RomKanConverter::new("../romkan/kana.json")?;
+        assert_eq!(kana.to_hiragana("3-3"), "あほあ");
         Ok(())
     }
 
