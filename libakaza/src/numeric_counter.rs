@@ -104,6 +104,16 @@ const COUNTER_DEFS: &[CounterDef] = &[
         surfaces: &["か月", "ヶ月", "箇月"],
     },
     CounterDef {
+        canonical: "かげつかん",
+        aliases: &["かげつかん"],
+        surfaces: &["ヶ月間", "か月間"],
+    },
+    CounterDef {
+        canonical: "かげつご",
+        aliases: &["かげつご"],
+        surfaces: &["ヶ月後", "か月後"],
+    },
+    CounterDef {
         canonical: "にち",
         aliases: &["にち"],
         surfaces: &["日"],
@@ -229,6 +239,26 @@ const COUNTER_DEFS: &[CounterDef] = &[
         surfaces: &["粒"],
     },
     CounterDef {
+        canonical: "ぎょう",
+        aliases: &["ぎょう"],
+        surfaces: &["行"],
+    },
+    CounterDef {
+        canonical: "ぎょうめ",
+        aliases: &["ぎょうめ"],
+        surfaces: &["行目"],
+    },
+    CounterDef {
+        canonical: "ぶんめ",
+        aliases: &["ぶんめ"],
+        surfaces: &["分目"],
+    },
+    CounterDef {
+        canonical: "ぱーせんと",
+        aliases: &["ぱーせんと"],
+        surfaces: &["%"],
+    },
+    CounterDef {
         canonical: "かぶ",
         aliases: &["かぶ"],
         surfaces: &["株"],
@@ -239,6 +269,75 @@ const COUNTER_DEFS: &[CounterDef] = &[
         surfaces: &["隻"],
     },
 ];
+
+/// 読みが決まった数にだけ続く語や、言語モデルに別の読みで入っている語。
+pub struct NumberWord {
+    pub yomi: &'static str,
+    pub surface: &'static str,
+    /// 言語モデルのコストを借りる語
+    pub lm_key: &'static str,
+    /// 「3か」(みっか) のように、日を「か」と読む数のときだけ使う
+    is_day: bool,
+}
+
+const fn day(yomi: &'static str, surface: &'static str, lm_key: &'static str) -> NumberWord {
+    NumberWord {
+        yomi,
+        surface,
+        lm_key,
+        is_day: true,
+    }
+}
+
+const NUMBER_WORDS: &[NumberWord] = &[
+    day("か", "日", "<NUM>日/<NUM>にち"),
+    day("かかん", "日間", "<NUM>日間/<NUM>にちかん"),
+    day("かめ", "日目", "<NUM>日目/<NUM>にちめ"),
+    day("かご", "日後", "<NUM>日後/<NUM>にちご"),
+    // 「日前」は 1 語では入っていないので、「日後」と同じとみなす
+    day("かまえ", "日前", "<NUM>日後/<NUM>にちご"),
+    // 「ひとつ目」は入っているが、「1つ目」は入っていない。意味の近い「番目」と同じとみなす
+    NumberWord {
+        yomi: "つめ",
+        surface: "つ目",
+        lm_key: "<NUM>番目/<NUM>ばんめ",
+        is_day: false,
+    },
+    // 言語モデルでは「せき」と読んでいる
+    NumberWord {
+        yomi: "ごく",
+        surface: "石",
+        lm_key: "<NUM>石/<NUM>せき",
+        is_day: false,
+    },
+    NumberWord {
+        yomi: "しな",
+        surface: "品",
+        lm_key: "<NUM>品/<NUM>ひん",
+        is_day: false,
+    },
+    NumberWord {
+        yomi: "かこくご",
+        surface: "カ国語",
+        lm_key: "<NUM>カ国/<NUM>かこく",
+        is_day: false,
+    },
+    // 「1万」に続く「ぽ」だけでは「歩」にならない
+    NumberWord {
+        yomi: "まんぽ",
+        surface: "万歩",
+        lm_key: "<NUM>歩/<NUM>ほ",
+        is_day: false,
+    },
+];
+
+/// 算用数字の `value` に続けられる語
+pub fn number_words(value: i64) -> impl Iterator<Item = &'static NumberWord> {
+    let has_day_reading = matches!(value, 2..=10 | 20) || value % 10 == 4;
+    // 「444家族」のような大きな数で、日付にならない「444日」を出さない
+    (NUMBER_WORDS.iter())
+        .filter(move |it| !it.is_day || (has_day_reading && (it.yomi != "か" || value <= 31)))
+}
 
 /// COUNTER_DEFS から全エイリアスを集約した配列を返す。
 /// 手動同期の不整合を防ぐため、COUNTER_DEFS を唯一の情報源とする。

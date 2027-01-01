@@ -8,7 +8,8 @@ use log::{debug, info, trace, warn};
 
 use crate::kana_trie::base::KanaTrie;
 use crate::numeric_counter::{
-    counter_yomi_aliases, parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface,
+    counter_yomi_aliases, number_words, parse_kana_numeric_prefix_before_counter,
+    parse_numeric_prefix_surface,
 };
 
 #[derive(PartialEq, Debug)]
@@ -146,8 +147,19 @@ impl Segmenter {
                     for trie in &self.tries {
                         let got = trie.lock().unwrap().common_prefix_search(after_num);
                         for kana_word in got {
+                            // 「1)」を 1 語にすると、閉じ括弧だけが半角になる
+                            if kana_word.starts_with(['(', ')', '[', ']', '{', '}']) {
+                                continue;
+                            }
                             let compound = format!("{}{}", s, kana_word);
                             candidates.insert(compound);
+                        }
+                    }
+                    if ascii_numeric_prefix.is_some() {
+                        for word in number_words(prefix.value) {
+                            if after_num.starts_with(word.yomi) {
+                                candidates.insert(format!("{s}{}", word.yomi));
+                            }
                         }
                     }
                     // 助数詞はコーパス外でも扱いたいので、最小セットを規則で補完する。
@@ -250,6 +262,24 @@ mod tests {
                 (9, vec!["わたし".to_string(), "し".to_string()]),
             ]))
         )
+    }
+
+    /// 辞書になくても、数のあとの語をつなげる。括弧はつなげない
+    #[test]
+    fn test_words_after_number() {
+        let kana_trie = CedarwoodKanaTrie::build(vec![")".to_string()]);
+        let segmenter = Segmenter::new(vec![Arc::new(Mutex::new(kana_trie))]);
+        for (yomi, compound, expected) in [
+            ("3かご", "3かご", true),
+            ("11かご", "11かご", false),
+            ("10つめ", "10つめ", true),
+            ("3かげつご", "3かげつご", true),
+            ("3)", "3)", false),
+        ] {
+            let graph = segmenter.build(yomi, None);
+            let words = &graph.base[&yomi.len()];
+            assert_eq!(words.iter().any(|it| it == compound), expected, "{yomi}");
+        }
     }
 
     #[test]

@@ -251,7 +251,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
             trace!("HIT!: {}, {}", node.key(), system_unigram_cost);
             system_unigram_cost + node.penalty
         } else if let Some(cost) = node.unknown_cost {
-            cost.min(self.system_unigram_lm.get_cost(0))
+            cost.min(self.system_unigram_lm.get_cost(0)) + node.penalty
         } else if node.surface().len() < node.yomi().len()
             && !(node.yomi().starts_with(|c: char| c.is_ascii_digit())
                 && node.surface().starts_with(is_numeral))
@@ -261,9 +261,9 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
             // つまり、変換後のほうが短くなるもののほうをコストを安くしておく。
             // 打った数字を漢数字にした語は、「0001」が「一」、「1000がすき」が「千が好き」に
             // なってしまうので、対象にしない。
-            self.system_unigram_lm.get_cost(1)
+            self.system_unigram_lm.get_cost(1) + node.penalty
         } else {
-            self.system_unigram_lm.get_cost(0)
+            self.system_unigram_lm.get_cost(0) + node.penalty
         }
     }
 
