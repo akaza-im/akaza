@@ -39,3 +39,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0025](0025-estimate-char-ngram-in-rust.md) | 文字 n-gram の確率を Rust で計算する | Accepted |
 | [0026](0026-slash-to-middle-dot.md) | 標準のローマ字テーブルで「/」キーを「・」にする | Accepted |
 | [0027](0027-common-words-in-lexicon.md) | 変換のたびに引く unigram を、辞書の索引にも入れる | Accepted |
+| [0028](0028-slash-between-digits.md) | 数字にはさまれた「/」を「・」にしない | Accepted |
