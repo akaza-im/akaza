@@ -16,7 +16,7 @@ use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
 use crate::lm::word_lookup::{find_word, normalize_surface_for_lm};
 use crate::numeric_counter::{
     counter_surfaces_for, normalize_counter_yomi, parse_kana_numeric_prefix_before_counter,
-    parse_numeric_prefix_surface, to_fullwidth_digits,
+    parse_numeric_prefix_surface, to_fullwidth_digits, to_halfwidth_digits,
 };
 use crate::user_side_data::user_data::UserData;
 use log::trace;
@@ -38,6 +38,43 @@ const UNKNOWN_BIGRAM_COST: f32 = 3.0;
 /// Anthy コーパスを使わずに決め直すと、4 以上で同じ結果になった
 /// (`docs/src/internals/notes/retune-without-anthy-2026-12.md`)。
 const KANA_NUMERAL_GENERALIZATION_PENALTY: f32 = 6.0;
+
+/// 数字だけの語すべての回数を合わせたときのコスト。
+///
+/// `<NUM>回/<NUM>かい` のコストは、どの数でもよい「数 + 回」の確率から求めてある。「3回」の確率に
+/// するには、数が 3 である確率を掛ける必要がある。「3」のコストからこの値を引くと、そのコストになる。
+/// 足さないと、「3」「と」の 2 語より「3都」のほうが、数の分だけ安くなる。
+///
+/// v2026.1231.0 の `unigram.model` で、数字だけの語 23,843 個の確率を合計した値。
+const ANY_NUMBER_COST: f32 = 1.77;
+
+/// 数字に続く助詞。
+///
+/// 「54321」「と」の並びは言語モデルにないので、`UNKNOWN_BIGRAM_COST` がかかる。1 語の「54321都」には
+/// かからず、その分だけ有利になるので、同じだけ足す。
+const PARTICLES_AFTER_NUMBER: [&str; 16] = [
+    "と",
+    "や",
+    "か",
+    "は",
+    "が",
+    "で",
+    "も",
+    "の",
+    "へ",
+    "から",
+    "まで",
+    "より",
+    "だけ",
+    "ずつ",
+    "くらい",
+    "ほど",
+];
+
+/// 「10以下」が「10位」「か」に分かれるのを防ぐため、「10位」に足すコスト。
+///
+/// 「3い」は「3位」のほうが自然なので、助詞ほどは足さない。
+const RANK_MARGIN: f32 = 1.0;
 
 pub struct GraphBuilder<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> {
     system_kana_kanji_dict: KD,
@@ -71,6 +108,23 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         self
     }
 
+    /// 「3と」を「3都」にするように、数字のあとの助詞を漢字にした語へ足すコスト。
+    ///
+    /// 「票」「頭」のような助数詞にも足すと、「37089ひょうが」が「37089」「氷河」になるので、
+    /// 助詞と同じ読みのときだけ足す。
+    fn particle_penalty(&self, digits: &str, kana: &str) -> f32 {
+        let margin = if PARTICLES_AFTER_NUMBER.contains(&kana) {
+            UNKNOWN_BIGRAM_COST
+        } else if kana == "い" {
+            RANK_MARGIN
+        } else {
+            return 0.0;
+        };
+        let cost = find_word(&*self.system_unigram_lm, digits, digits)
+            .map_or(UNKNOWN_NUMBER_COST, |(_, cost)| cost);
+        (cost - ANY_NUMBER_COST).max(0.0) + margin
+    }
+
     pub fn construct(&self, yomi: &str, words_ends_at: &SegmentationResult) -> LatticeGraph<U, B> {
         self.construct_with_context(yomi, words_ends_at, &LeftContext::default())
     }
@@ -93,11 +147,14 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             bos.word_id_and_score = Some((word_id, 0.0));
         }
         let context_node = |word: &Candidate| {
-            let word_id_and_score = self.system_kana_kanji_dict.find_score(
-                &word.yomi,
-                &word.surface,
-                &*self.system_unigram_lm,
-            );
+            let find = |surface: &str| {
+                let lm = &*self.system_unigram_lm;
+                let dict = &self.system_kana_kanji_dict;
+                dict.find_score(&word.yomi, surface, lm)
+            };
+            // 「9月」は、言語モデルには「９月」で入っていることがある
+            let word_id_and_score =
+                find(&word.surface).or_else(|| find(&to_fullwidth_digits(&word.surface)));
             WordNode::new(0, &word.surface, &word.yomi, word_id_and_score, false)
         };
         let mut bos_for_context = None;
@@ -136,17 +193,22 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 for ScoredSurface {
                     surface,
                     word_id_and_score,
-                } in self
-                    .system_kana_kanji_dict
-                    .get_scored(segmented_yomi, &*self.system_unigram_lm)
-                {
-                    let node = WordNode::new(
+                } in with_halfwidth_digits(
+                    segmented_yomi,
+                    self.system_kana_kanji_dict
+                        .get_scored(segmented_yomi, &*self.system_unigram_lm),
+                    self.system_unigram_lm.get_cost(1),
+                ) {
+                    let mut node = WordNode::new(
                         (end_pos - segmented_yomi.len()) as i32,
                         &surface,
                         segmented_yomi,
                         word_id_and_score,
                         false,
                     );
+                    if is_fullwidth_of_kana(segmented_yomi, &surface) {
+                        node.penalty = FULLWIDTH_PENALTY;
+                    }
                     trace!("WordIDScore: {:?}", node.word_id_and_score);
                     vec.push(node);
                     seen.insert(surface);
@@ -200,13 +262,17 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         None
                     };
                     // ひらがなそのものと、カタカナ表現もエントリーとして登録しておく。
-                    let node = WordNode::new(
+                    let mut node = WordNode::new(
                         (end_pos - segmented_yomi.len()) as i32,
                         surface,
                         segmented_yomi,
                         word_id_and_score,
                         true,
                     );
+                    if is_plain_number {
+                        // 「99999は」が「99999派」にならないように、未知語ほど高くしない
+                        node.unknown_cost = Some(UNKNOWN_NUMBER_COST);
+                    }
                     vec.push(node);
                 }
 
@@ -262,11 +328,19 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             }
                         }
 
+                        let normalized_penalty = if is_kana_numeral {
+                            KANA_NUMERAL_GENERALIZATION_PENALTY
+                        } else {
+                            self.particle_penalty(&numeric.ascii_digits, kana_part)
+                        };
+
                         let mut seen_kanji: FxHashSet<String> = FxHashSet::default();
                         for kanji in kanjis {
                             // SKK-JISYO.L の「に」には「2」や「二」もある。「9に」を「92」のような
-                            // 別の数にしない
-                            if kanji.chars().all(is_single_digit) {
+                            // 別の数にしない。数字で打ったときは、「20にどめ」を「202度目」にもしない
+                            if kanji.chars().all(is_single_digit)
+                                || (!is_kana_numeral && kanji.starts_with(is_single_digit))
+                            {
                                 continue;
                             }
                             if !seen_kanji.insert(kanji.clone()) {
@@ -286,10 +360,10 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             let direct = self.system_unigram_lm.find(&key_buf);
                             let normalized = normalize_surface_for_lm(&key_buf)
                                 .and_then(|key| self.system_unigram_lm.find(&key));
-                            let normalized_penalty = if is_kana_numeral {
-                                KANA_NUMERAL_GENERALIZATION_PENALTY
-                            } else {
-                                0.0
+                            // 「24課に」が「24」「蟹」にならないように、「か」と読む助数詞には足さない
+                            let normalized_penalty = match kanji.as_str() {
+                                "課" | "科" if !is_kana_numeral => 0.0,
+                                _ => normalized_penalty,
                             };
                             let (word_id_and_score, penalty) = match (direct, normalized) {
                                 (Some(d), Some(n)) if d.1 <= n.1 + normalized_penalty => {
@@ -301,6 +375,17 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             };
 
                             for surface in [&ascii_surface, &fullwidth_surface, &kansuji_surface] {
+                                // 「3時」は、「３時」から作った候補より、数から作った候補のほうが
+                                // 安いことがある。安いほうを残す
+                                let same = (vec[first_node..].iter_mut())
+                                    .find(|it| is_kana_numeral && it.surface() == surface);
+                                if let (Some(same), Some((_, score))) = (same, word_id_and_score)
+                                    && (same.word_id_and_score)
+                                        .is_some_and(|(_, it)| score + penalty < it + same.penalty)
+                                {
+                                    same.word_id_and_score = word_id_and_score;
+                                    same.penalty = penalty;
+                                }
                                 if seen.contains(surface) {
                                     continue;
                                 }
@@ -339,6 +424,18 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     }
                 }
 
+                // 「20ににちかん」を「202日間」のような別の数にしない
+                let is_digit = |c: char| matches!(c, '0'..='9' | '０'..='９');
+                if yomi[..end_pos - segmented_yomi.len()].ends_with(is_digit)
+                    && !segmented_yomi.starts_with(is_digit)
+                {
+                    let mut index = 0;
+                    vec.retain(|node| {
+                        index += 1;
+                        index <= first_node || !node.surface().starts_with(is_digit)
+                    });
+                }
+
                 // SKK-JISYO.L には「14 /十四/フォーティーン/」のような見出しがある。コストが同じ候補は
                 // 先に並べたものが選ばれるので、数字は打ったとおりの表記を先頭にする
                 if is_plain_number
@@ -362,13 +459,70 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
     }
 }
 
+/// 言語モデルにない数のコスト。言語モデルにある数のうち、最も珍しいものと同じくらいにする。
+///
+/// 珍しい数でも数字であることに変わりはないので、未知語ほど高くしない。
+const UNKNOWN_NUMBER_COST: f32 = 8.2;
+
+/// 全角の数字の候補に足すコスト。
+///
+/// 半角の候補と同じコストのままだと、表記だけが違う経路が k-best の枠を埋め、「三階」のような
+/// 別の候補との比べ方まで変わる。
+const FULLWIDTH_PENALTY: f32 = 3.0;
+
+/// かなで打った読み `yomi` に対する、「９月」のような全角の数字の候補かどうか
+fn is_fullwidth_of_kana(yomi: &str, surface: &str) -> bool {
+    let is_fullwidth = |c: char| ('０'..='９').contains(&c);
+    surface.contains(is_fullwidth)
+        && !yomi.contains(|c: char| c.is_ascii_digit() || is_fullwidth(c))
+}
+
+/// 「９月」のような全角の数字の候補を「9月」に置き換え、全角は後ろに回す。
+///
+/// システム辞書には、全角の数字で始まる語がある。「１２月」と「31日」のように、半角の候補と混ざって
+/// しまうので、全角にするのはユーザーが選んだときだけにする。学習した候補には学習データのコストを
+/// 使うので、ここで足すコストは影響しない。数字を打った読みは、別に候補を作るので対象にしない。
+///
+/// 辞書に「3時」もあるときは、安いほうのコストを使う。`unscored_cost` は、言語モデルにない候補の
+/// コスト。
+fn with_halfwidth_digits(
+    yomi: &str,
+    words: Vec<ScoredSurface>,
+    unscored_cost: f32,
+) -> Vec<ScoredSurface> {
+    if !(words.iter()).any(|it| is_fullwidth_of_kana(yomi, &it.surface)) {
+        return words;
+    }
+    let cost_of = |it: &ScoredSurface| it.word_id_and_score.map_or(unscored_cost, |(_, cost)| cost);
+    let mut result: Vec<ScoredSurface> = Vec::with_capacity(words.len() + 1);
+    for word in words {
+        let halfwidth = ScoredSurface {
+            surface: to_halfwidth_digits(&word.surface),
+            word_id_and_score: word.word_id_and_score,
+        };
+        let is_fullwidth = halfwidth.surface != word.surface;
+        match result.iter().position(|it| it.surface == halfwidth.surface) {
+            Some(index) if cost_of(&halfwidth) < cost_of(&result[index]) => {
+                result.remove(index);
+                result.push(halfwidth);
+            }
+            Some(_) => {}
+            None => result.push(halfwidth),
+        }
+        if is_fullwidth {
+            result.push(word);
+        }
+    }
+    result
+}
+
 /// 半角の数字だけでできた読みかどうか。
 pub(crate) fn is_number(yomi: &str) -> bool {
     yomi.bytes().all(|c| c.is_ascii_digit())
 }
 
 /// 全角の数字か漢数字かどうか。
-fn is_numeral(c: char) -> bool {
+pub(crate) fn is_numeral(c: char) -> bool {
     matches!(c, '０'..='９') || "〇零一二三四五六七八九十百千".contains(c)
 }
 
@@ -475,6 +629,94 @@ mod tests {
             assert!(costs.iter().all(|it| *it == costs[0]), "{yomi} {costs:?}");
         }
         Ok(())
+    }
+
+    /// 打った数字に語が続いても、数を漢数字にした候補を安くしない。続きのかなを数字にもしない
+    #[test]
+    fn test_typed_number_with_word() -> anyhow::Result<()> {
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(HashMap::from([
+                ("つめ".to_string(), vec!["詰".to_string()]),
+                (
+                    "にどめ".to_string(),
+                    vec!["２度目".to_string(), "二度目".to_string()],
+                ),
+            ])),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(UserData::default())),
+            Rc::new(
+                MarisaSystemUnigramLMBuilder::default()
+                    .set_unique_words(100)
+                    .set_total_words(1000)
+                    .build()?,
+            ),
+            Rc::new(
+                MarisaSystemBigramLMBuilder::default()
+                    .set_default_edge_cost(20_f32)
+                    .build()?,
+            ),
+        );
+        let construct = |yomi: &str| {
+            graph_builder.construct(
+                yomi,
+                &SegmentationResult::new(BTreeMap::from([(yomi.len(), vec![yomi.to_string()])])),
+            )
+        };
+
+        let yomi = "1000つめ";
+        let got = construct(yomi);
+        let nodes = got.node_list(yomi.len() as i32).unwrap();
+        let cost_of = |surface: &str| {
+            got.get_node_cost(nodes.iter().find(|it| it.surface() == surface).unwrap())
+        };
+        assert!(cost_of("千詰") > cost_of("1000詰"));
+
+        let yomi = "20にどめ";
+        let got = construct(yomi);
+        let nodes = got.node_list(yomi.len() as i32).unwrap();
+        assert!(nodes.iter().all(|it| !it.surface().ends_with("度目")));
+
+        // 「20」と「にどめ」に分けても、「202度目」にしない
+        let segments = BTreeMap::from([
+            (2, vec!["20".to_string()]),
+            (11, vec!["にどめ".to_string()]),
+        ]);
+        let got = graph_builder.construct("20にどめ", &SegmentationResult::new(segments));
+        let nodes = got.node_list(11).unwrap();
+        let has = |surface: &str| nodes.iter().any(|it| it.surface() == surface);
+        assert!(!has("２度目") && has("二度目") && has("にどめ"));
+        Ok(())
+    }
+
+    /// 全角の数字の候補を半角にし、全角は後ろに回す
+    #[test]
+    fn test_halfwidth_digits_come_first() {
+        let word = |surface: &str, word_id_and_score| ScoredSurface {
+            surface: surface.to_string(),
+            word_id_and_score,
+        };
+        let words = vec![
+            word("九月", Some((1, 5.6))),
+            word("9月", None),
+            word("９月", Some((2, 6.0))),
+            word("長月", None),
+        ];
+        assert_eq!(
+            with_halfwidth_digits("くがつ", words.clone(), 6.5),
+            [
+                word("九月", Some((1, 5.6))),
+                word("9月", Some((2, 6.0))),
+                word("９月", Some((2, 6.0))),
+                word("長月", None),
+            ]
+        );
+        // 言語モデルにない「9月」のほうが安ければ、そのまま使う
+        let got = with_halfwidth_digits("くがつ", words.clone(), 5.8);
+        assert_eq!(got[1], word("9月", None));
+        // 「９月」が先に並んでいても、「9月」は重ねない
+        let reversed = vec![word("９月", Some((2, 6.0))), word("9月", None)];
+        assert_eq!(with_halfwidth_digits("くがつ", reversed, 6.5).len(), 2);
+        assert_eq!(with_halfwidth_digits("9がつ", words.clone(), 6.5), words);
     }
 
     // ひらがな、カタカナのエントリーが自動的に入るようにする。
@@ -708,8 +950,8 @@ mod tests {
         Ok(())
     }
 
-    /// かな数詞の読みで <NUM> 正規化版のスコアを使う場合はペナルティが乗り、
-    /// 数字入力の読みでは乗らないことを確認する。
+    /// <NUM> 正規化版のスコアを使う場合、かな数詞の読みではペナルティが乗り、
+    /// 数字入力の読みでは、その数が現れる確率の分だけ乗ることを確認する。
     #[test]
     fn test_kana_numeral_normalized_score_has_penalty() -> anyhow::Result<()> {
         let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
@@ -749,6 +991,65 @@ mod tests {
             (kana - (3.0 + KANA_NUMERAL_GENERALIZATION_PENALTY)).abs() < 0.001,
             "got {kana}"
         );
+        Ok(())
+    }
+
+    /// 「54321と」を「54321都」にしないように、助詞と同じ読みの漢字には、数の珍しさの分のコストを足す
+    #[test]
+    fn test_particle_after_number() -> anyhow::Result<()> {
+        let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
+        unigram_builder.set_unique_words(20).set_total_words(19);
+        unigram_builder.add("3/3", ANY_NUMBER_COST + 1.5);
+        for word in [
+            "都/<NUM>と",
+            "課/<NUM>か",
+            "下/<NUM>か",
+            "位/<NUM>い",
+            "頭/<NUM>とう",
+        ] {
+            unigram_builder.add(&format!("<NUM>{word}"), 4.0);
+        }
+        let dict = |yomi: &str, surfaces: &[&str]| {
+            let surfaces = surfaces.iter().map(|it| it.to_string()).collect();
+            (yomi.to_string(), surfaces)
+        };
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(HashMap::from([
+                dict("と", &["都"]),
+                dict("か", &["課", "下"]),
+                dict("い", &["位"]),
+                dict("とう", &["頭"]),
+            ])),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(UserData::default())),
+            Rc::new(unigram_builder.build()?),
+            Rc::new(
+                MarisaSystemBigramLMBuilder::default()
+                    .set_default_edge_cost(20_f32)
+                    .build()?,
+            ),
+        );
+        let unknown = UNKNOWN_NUMBER_COST - ANY_NUMBER_COST;
+        for (yomi, surface, penalty) in [
+            ("3と", "3都", 1.5 + UNKNOWN_BIGRAM_COST),
+            ("54321と", "54321都", unknown + UNKNOWN_BIGRAM_COST),
+            ("3い", "3位", 1.5 + RANK_MARGIN),
+            ("3か", "3下", 1.5 + UNKNOWN_BIGRAM_COST),
+            ("3か", "3課", 0.0),
+            ("3とう", "3頭", 0.0),
+        ] {
+            let got = graph_builder.construct(
+                yomi,
+                &SegmentationResult::new(BTreeMap::from([(yomi.len(), vec![yomi.to_string()])])),
+            );
+            let nodes = got.node_list(yomi.len() as i32).unwrap();
+            let node = nodes.iter().find(|it| it.surface() == surface).unwrap();
+            assert!(
+                (node.penalty - penalty).abs() < 0.001,
+                "{surface} {}",
+                node.penalty
+            );
+        }
         Ok(())
     }
 

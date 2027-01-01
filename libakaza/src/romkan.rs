@@ -153,7 +153,7 @@ impl RomKanConverter {
         retval.into_owned()
     }
 
-    /// `src` の `position` にある記号 `key` が、「03-1234」「3.14」「2,798」のような、数字の一部かどうか。
+    /// `src` の `position` にある記号 `key` が、「03-1234」「3.14」「2,798」「12/31」のような、数字の一部かどうか。
     ///
     /// 数字にはさまれているか、「-5度」のように先頭の「-」に数字が続くときだけ、数字の一部とみなす。
     /// かな入力のように、数字や記号をほかの文字に割り当てている表では `false` になる。
@@ -162,6 +162,7 @@ impl RomKanConverter {
             "-" => "ー",
             "." => "。",
             "," => "、",
+            "/" => "・",
             _ => return false,
         };
         let is_digit =
@@ -479,6 +480,30 @@ mod tests {
             assert_eq!(converter.to_hiragana(",./[]"), expected);
             // 通常のかな変換には影響しない。
             assert_eq!(converter.to_hiragana("aiu"), "あいう");
+        }
+        Ok(())
+    }
+
+    /// 数字にはさまれた「/」は、日付や分数として半角のままにする
+    #[test]
+    fn test_slash_in_numbers() -> anyhow::Result<()> {
+        let path = detect_resource_path("romkan", "default.json")?;
+        for style in [SymbolStyle::TableDefault, SymbolStyle::Japanese] {
+            let converter =
+                RomKanConverter::new_with_styles(&path, PunctuationStyle::TableDefault, style)?;
+            for (src, expected) in [
+                ("12/31", "12/31"),
+                ("2027/1/1ni", "2027/1/1に"),
+                ("1/2", "1/2"),
+                // 中黒
+                ("a/i", "あ・い"),
+                ("1/", "1・"),
+                ("1/ringo", "1・りんご"),
+                ("/2", "・2"),
+                ("1z/2", "1・2"),
+            ] {
+                assert_eq!(converter.to_hiragana(src), expected, "{style:?} {src}");
+            }
         }
         Ok(())
     }
