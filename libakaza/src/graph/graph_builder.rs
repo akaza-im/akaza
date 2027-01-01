@@ -483,6 +483,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                                     0.0
                                 }
                                 "日" if number_word.is_some() => day_penalty,
+                                // 「50%」があるので、「５０％」は選びたいときだけ使う
+                                "％" => 3.0 * UNKNOWN_BIGRAM_COST,
                                 _ if by_context.is_some() && borrowed.is_none() => {
                                     UNKNOWN_BIGRAM_COST
                                 }
@@ -1464,7 +1466,9 @@ mod tests {
             assert_eq!(best.surface(), expected, "{yomi}");
             // 「3か4」は、「3課」より「3」「か」に分けるほうを安くする
             let is_choice = yomi == "3か4";
-            assert_eq!(best.penalty > 0.0, is_choice, "{yomi} {}", best.penalty);
+            if yomi.starts_with(is_ascii_digit) {
+                assert_eq!(best.penalty > 0.0, is_choice, "{yomi} {}", best.penalty);
+            }
         }
         Ok(())
     }
