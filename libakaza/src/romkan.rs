@@ -175,17 +175,42 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
 }
 
 /// 式のすぐあとに続く助詞など
-const WORDS_AFTER_FORMULA: [&str; 18] = [
-    "no", "to", "de", "ni", "wo", "ha", "ga", "mo", "ka", "da", "nara", "nanode", "naru", "made",
-    "yori", "shita", "sita", "deshita",
+const WORDS_AFTER_FORMULA: [&str; 23] = [
+    "janai", "mataha", "igai", "nandesu", "tteiu", "no", "to", "de", "ni", "wo", "ha", "ga", "mo",
+    "ka", "da", "nara", "nanode", "naru", "made", "yori", "shita", "sita", "deshita",
 ];
 
 fn is_vowel(c: char) -> bool {
     matches!(c, 'a' | 'i' | 'u' | 'e' | 'o')
 }
 
-/// 式の変数 1 文字のあとで、式を終えられるか。`before` は変数の前の演算子
-fn can_end_with_variable(variable: char, before: Option<char>, rest: &str) -> bool {
+/// 「x=a」「x=2a」のように、母音の変数が語の一部と紛らわしいときに、変数のあとの語とみなすもの
+const WORDS_AFTER_SHORT_FORMULA: [&str; 15] = [
+    "notoki",
+    "desu",
+    "dearu",
+    "nara",
+    "toiu",
+    "tteiu",
+    "toshite",
+    "dakara",
+    "dattara",
+    "janai",
+    "nandesu",
+    "mataha",
+    "nitsuite",
+    "igainotoki",
+    "wo",
+];
+
+/// 式の変数 1 文字のあとで、式を終えられるか。`before` は変数の前の演算子で、「2y」のような係数の
+/// あとでは `None`。`is_kana` は、2 文字以上のローマ字でかなになる並びで始まるか
+fn can_end_with_variable(
+    variable: char,
+    before: Option<char>,
+    rest: &str,
+    is_kana: &dyn Fn(&str) -> bool,
+) -> bool {
     let Some(next) = rest.chars().next() else {
         return true;
     };
@@ -193,15 +218,32 @@ fn can_end_with_variable(variable: char, before: Option<char>, rest: &str) -> bo
         // 「x=a-puru」(アープル) の「a」
         return next != '-';
     }
+    let starts_word = is_vowel(next) || is_kana(rest);
+    // 「xi」は「ぃ」で、語の先頭には来ない
+    if variable == 'x' && starts_word {
+        return true;
+    }
     if is_vowel(variable) && matches!(before, None | Some('=')) {
         // 「x=3ika」は「3 以下」、「x=ano」は「あの」
-        return ["notoki", "desu", "dearu"]
+        return WORDS_AFTER_SHORT_FORMULA
             .iter()
             .any(|it| rest.starts_with(it));
     }
-    starts_with_word_after_formula(variable, rest)
+    // 「1+yigai」「1+ynandesu」のように、かなにならない英字。「3kmade」の「k」は単位の一部
+    let can_be_variable = before.is_some()
+        || matches!(variable, 'a' | 'b' | 'n' | 't' | 'y' | 'z')
+        || matches!(next, 'd' | 'j')
+        || rest.starts_with("mataha");
+    let is_unconverted = match variable {
+        // 「njanai」(んじゃない) で始まる語はない
+        'n' => !is_vowel(next) && !matches!(next, 'n' | 'y'),
+        _ => !is_vowel(variable) && !is_kana(&format!("{variable}{rest}")),
+    };
+    (can_be_variable && is_unconverted && starts_word)
+        || starts_with_word_after_formula(variable, rest)
 }
 
+/// 変数とつなげるとかなになるが、変数のあとの語とみなせるもの。「1+ano」「1+tto」「1+xigai」
 fn starts_with_word_after_formula(variable: char, rest: &str) -> bool {
     WORDS_AFTER_FORMULA
         .iter()
@@ -210,6 +252,8 @@ fn starts_with_word_after_formula(variable: char, rest: &str) -> bool {
         .filter(|it| !(**it == "yori" && !matches!(variable, 'x' | 'y')))
         // 「x=1+ika」は「イカ」
         .filter(|it| !(**it == "ka" && variable == 'i'))
+        // 「x=1+kigai」は「危害」
+        .filter(|it| !(**it == "igai" && !is_vowel(variable)))
         .any(|it| rest.starts_with(it))
 }
 
@@ -231,12 +275,17 @@ fn formula_len(
     before: Option<char>,
     has_comparator: bool,
     is_long_vowel: bool,
+    is_kana: &dyn Fn(&str) -> bool,
 ) -> Option<usize> {
     // 「f(x)」の「f(」
     let function = text
         .strip_prefix(|c: char| c.is_ascii_alphabetic())
         .filter(|it| it.starts_with('('));
-    let term = function.unwrap_or(text).trim_start_matches('(');
+    let mut term = function.unwrap_or(text);
+    // 「(-2*y)」の符号
+    while let Some(it) = term.strip_prefix('(') {
+        term = it.strip_prefix(['+', '-']).unwrap_or(it);
+    }
     let open = text.len() - term.len();
     let number = term
         .find(|c: char| !c.is_ascii_digit() && c != '.')
@@ -266,7 +315,7 @@ fn formula_len(
             Some(variable) if !is_closed => {
                 let before = before.filter(|_| number == 0);
                 // 先頭の変数だけでは式にならない
-                can_end_with_variable(variable, before, rest)
+                can_end_with_variable(variable, before, rest, is_kana)
             }
             _ => true,
         };
@@ -278,11 +327,11 @@ fn formula_len(
             .find(|it| rest.starts_with(**it));
         let (operator, operator_len) = match (comparator, rest.chars().next()) {
             (Some(it), _) => ('=', it.len()),
-            (None, Some(c @ ('+' | '-' | '*' | '/'))) => (c, 1),
+            (None, Some(c @ ('+' | '-' | '*' | '/' | '^'))) => (c, 1),
             _ => continue,
         };
         let mut next = &rest[operator_len..];
-        if comparator.is_some() {
+        if matches!(operator, '=' | '*' | '/' | '^') {
             next = next.strip_prefix(['+', '-']).unwrap_or(next);
         }
         let is_long_vowel = is_long_vowel
@@ -295,6 +344,7 @@ fn formula_len(
             Some(operator),
             has_comparator || comparator.is_some(),
             is_long_vowel,
+            is_kana,
         ) {
             longest = longest.max(Some(text.len() - next.len() + it));
         }
@@ -303,7 +353,7 @@ fn formula_len(
 }
 
 /// 「x=1-y」「1/y=x」のような式の範囲。「=」の左右どちらかに、演算子や変数があるもの
-fn formulas(src: &str) -> Vec<Range<usize>> {
+fn formulas(src: &str, is_kana: &dyn Fn(&str) -> bool) -> Vec<Range<usize>> {
     let mut ranges: Vec<Range<usize>> = vec![];
     if !src.contains(['=', '<', '>']) {
         return ranges;
@@ -315,6 +365,8 @@ fn formulas(src: &str) -> Vec<Range<usize>> {
         let head = &src[..start];
         let is_start = match c {
             '(' => true,
+            // 「-x=3」
+            '-' | '+' => head.is_empty() || head.ends_with(','),
             '0'..='9' => !head.ends_with(|c: char| c.is_ascii_digit() || c == '.'),
             // 「ataihax=10」は「値は x=10」
             _ if c.is_ascii_alphabetic() => {
@@ -329,13 +381,14 @@ fn formulas(src: &str) -> Vec<Range<usize>> {
         if !is_start {
             continue;
         }
+        let sign = matches!(c, '-' | '+') as usize;
         // 「x=1-a,2-b」の「2-b」も右辺
         let is_right_side = head.ends_with(['=', '<', '>'])
             || (head.ends_with(',') && ranges.last().is_some_and(|it| it.end + 1 == start));
-        if let Some(len) = formula_len(&src[start..], None, false, false)
-            && (is_right_side || src[start..start + len].contains(['=', '<', '>']))
+        if let Some(len) = formula_len(&src[start + sign..], None, false, false, is_kana)
+            && (is_right_side || src[start..start + sign + len].contains(['=', '<', '>']))
         {
-            ranges.push(start..start + len);
+            ranges.push(start..start + sign + len);
         }
     }
     ranges
@@ -595,7 +648,15 @@ impl RomKanConverter {
     /// (`docs/adr/0029-keep-letters-and-minus-with-numbers.md`)
     pub(crate) fn literals(&self, src: &str) -> Vec<Range<usize>> {
         let formulas = if self.is_romaji() {
-            formulas(src)
+            formulas(src, &|text| {
+                self.romkan_map.iter().any(|(key, kana)| {
+                    // 「zj」は「↓」
+                    key.len() > 1
+                        && kana.starts_with(|c| ('ぁ'..='ん').contains(&c))
+                        && key.starts_with(|c: char| c.is_ascii_lowercase())
+                        && text.starts_with(key.as_str())
+                })
+            })
         } else {
             vec![]
         };
@@ -614,7 +675,7 @@ impl RomKanConverter {
 
     fn literal_len(&self, src: &str, position: usize, is_in_formula: bool) -> usize {
         // かな入力では、数字もかなのキー
-        if !src.contains(|c: char| c.is_ascii_digit() && !self.is_mapped(c)) {
+        if !is_in_formula && !src.contains(|c: char| c.is_ascii_digit() && !self.is_mapped(c)) {
             return 0;
         }
         let (head, rest) = src.split_at(position);
@@ -1257,6 +1318,31 @@ mod tests {
             ("x=1+ydesu", "x=1+yです"),
             ("x=1+anotoki", "x=1+aのとき"),
             ("x=1/ydesu", "x=1/yです"),
+            ("x=1+yigainotoki", "x=1+yいがいのとき"),
+            ("x=1+ynandesu", "x=1+yなんです"),
+            ("x=1+ytteiu", "x=1+yっていう"),
+            ("x=1-yigai", "x=1-yいがい"),
+            ("x=2yigai", "x=2yいがい"),
+            ("x=1+xigai", "x=1+xいがい"),
+            ("x=1/(-2*y)", "x=1/(-2*y)"),
+            ("x=1/(2)", "x=1/(2)"),
+            ("x=1/(-2)", "x=1/(-2)"),
+            ("x=1-(-2)", "x=1-(-2)"),
+            ("x=-(y-1)", "x=-(y-1)"),
+            ("-x-1=y", "-x-1=y"),
+            ("x=3kg", "x=3kg"),
+            ("x=1+kigai", "x=1+きがい"),
+            ("x=1+zjanai", "x=1+zじゃない"),
+            ("x=2kjanai", "x=2kじゃない"),
+            ("x=2adesu", "x=2aです"),
+            ("a=-b", "a=-b"),
+            ("x=a-b", "x=a-b"),
+            ("f(x,y)=x-y", "f(x、y)=x-y"),
+            ("suki=ai", "すき=あい"),
+            ("namae=a-to", "なまえ=あーと"),
+            ("x=2xijou", "x=2xいじょう"),
+            ("x=3kmmade", "x=3kmまで"),
+            ("x=5cmijou", "x=5cmいじょう"),
             ("1-y=x", "1-y=x"),
             ("1/y=x", "1/y=x"),
             ("2*y=x", "2*y=x"),
