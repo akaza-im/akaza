@@ -33,7 +33,7 @@ pub fn parse_skkdict(src: &str) -> Result<HashMap<String, Vec<String>>> {
         let surfaces = split_surfaces(surfaces).map(str::to_string).collect();
         (yomi.to_string(), surfaces)
     });
-    let nasi = nasi.collect();
+    let nasi = nasi.chain(dict.escaped).collect();
     Ok(merge_dict(vec![dict.okuri_ari, nasi]))
 }
 
@@ -43,6 +43,8 @@ pub(crate) struct SkkDict<'a> {
     okuri_ari: HashMap<String, Vec<String>>,
     /// 読みと、`/` で区切られたままの候補
     okuri_nasi: Vec<(&'a str, &'a str)>,
+    /// 送りなしの項目のうち、`(concat "TCP\057IP")` のような候補を含むもの
+    escaped: HashMap<String, Vec<String>>,
 }
 
 /// 辞書の行を、ファイルの順に並べたもの。
@@ -105,25 +107,61 @@ impl<'a> SkkDict<'a> {
             target.insert(yomi, surfaces);
         }
 
-        let ari = ari.lines.into_iter().map(|(yomi, surfaces)| {
-            let surfaces = split_surfaces(surfaces).map(str::to_string).collect();
-            (yomi.to_string(), surfaces)
-        });
+        let ari = ari
+            .lines
+            .into_iter()
+            .map(|(yomi, surfaces)| (yomi.to_string(), unescape_surfaces(surfaces)));
+        let (escaped, nasi): (Vec<_>, _) =
+            (nasi.lines.into_iter()).partition(|(_, surfaces)| surfaces.contains(ESCAPED_PREFIX));
+        let escaped = escaped.into_iter();
         Ok(SkkDict {
             okuri_ari: Ari2Nasi::default().ari2nasi(&ari.collect())?,
-            okuri_nasi: nasi.lines,
+            okuri_nasi: nasi,
+            escaped: escaped
+                .map(|(yomi, surfaces)| (yomi.to_string(), unescape_surfaces(surfaces)))
+                .collect(),
         })
     }
 
     /// すべての候補を `builder` に追加する
     pub(crate) fn add_to<'b>(&'b self, builder: &mut CandidatesBuilder<'b>) {
-        for (yomi, surfaces) in &self.okuri_ari {
+        for (yomi, surfaces) in self.okuri_ari.iter().chain(&self.escaped) {
             builder.add(yomi, surfaces.iter().map(String::as_str));
         }
         for (yomi, surfaces) in &self.okuri_nasi {
             builder.add(yomi, split_surfaces(surfaces));
         }
     }
+}
+
+/// 区切り文字を含む候補の始まり
+const ESCAPED_PREFIX: &str = "(concat \"";
+
+fn unescape_surfaces(surfaces: &str) -> Vec<String> {
+    split_surfaces(surfaces)
+        .map(|it| unescape(it).unwrap_or_else(|| it.to_string()))
+        .collect()
+}
+
+/// `(concat "TCP\057IP")` を `TCP/IP` に戻す。この形でなければ `None` を返す
+fn unescape(surface: &str) -> Option<String> {
+    let body = surface.strip_prefix(ESCAPED_PREFIX)?.strip_suffix("\")")?;
+    let mut result = String::new();
+    let mut rest = body;
+    while let Some((head, tail)) = rest.split_once('\\') {
+        result += head;
+        // 8 進数 3 桁の文字コードか、記号そのもの
+        let code = tail.get(..3).and_then(|it| u8::from_str_radix(it, 8).ok());
+        if let Some(code) = code.filter(u8::is_ascii) {
+            result.push(code.into());
+            rest = &tail[3..];
+        } else {
+            let c = tail.chars().next()?;
+            result.push(c);
+            rest = &tail[c.len_utf8()..];
+        }
+    }
+    Some(result + rest)
 }
 
 // example:

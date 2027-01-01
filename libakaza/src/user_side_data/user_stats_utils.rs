@@ -24,7 +24,8 @@ pub(crate) fn read_user_stats_file(path: &String) -> Result<Vec<(String, u32)>> 
 
     for line in BufReader::new(file).lines() {
         let line = line.context("Cannot read user language model file")?;
-        let Some((key, count)) = line.trim().split_once(' ') else {
+        // 「New York」のように、語にも空白が入ることがある
+        let Some((key, count)) = line.rsplit_once(' ') else {
             continue;
         };
 

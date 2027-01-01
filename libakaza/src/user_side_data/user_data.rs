@@ -362,7 +362,7 @@ impl UserData {
         let mut yomis = unigram_user_stats
             .word_count
             .keys()
-            .filter_map(|it| it.split_once('/'))
+            .filter_map(|it| it.rsplit_once('/'))
             .map(|(_, yomi)| yomi.to_string())
             .collect::<Vec<_>>();
         // ユーザー辞書の内容も追加
@@ -543,7 +543,7 @@ impl UserData {
                 .unigram_user_stats
                 .word_count
                 .keys()
-                .any(|key| key.split_once('/').is_some_and(|(_, it)| it == yomi));
+                .any(|key| key.rsplit_once('/').is_some_and(|(_, it)| it == yomi));
         if !is_used {
             self.kana_trie.lock().unwrap().remove(yomi);
         }
@@ -1329,5 +1329,44 @@ mod tests {
             Some(&vec!["ご情報".to_string()]),
             "旧 SKK-JISYO.user からマイグレーションされるべき"
         );
+    }
+
+    /// 空白や「/」を含む語を覚えても、読み直せる。暗号化しないときも同じ
+    #[test]
+    fn test_words_with_space_and_slash() {
+        for key in [None, Some(&[7u8; 32][..])] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+            let load = || {
+                UserData::load(
+                    &path("unigram.v1.txt"),
+                    &path("bigram.v1.txt"),
+                    &path("skip_bigram.v1.txt"),
+                    &path("compound_dict.v1.txt"),
+                    &path(UNIGRAM_V2_FILE),
+                    &path(BIGRAM_V2_FILE),
+                    &path(SKIP_BIGRAM_V2_FILE),
+                    &path(COMPOUND_DICT_V2_FILE),
+                    key,
+                )
+            };
+            let words = [
+                Candidate::new("にゅーよーく", "New York", 0.0),
+                Candidate::new("てぃーしーぴー", "TCP/IP", 0.0),
+                Candidate::new("くうはく", "\u{3000}", 0.0),
+            ];
+            let mut user_data = load();
+            user_data.record_entries(&words);
+            user_data.add_word("あんどおあ", "and/or");
+            user_data.write_user_files().unwrap();
+
+            let loaded = load();
+            for word in &words {
+                let node = WordNode::new(0, &word.surface, &word.yomi, None, false);
+                assert!(loaded.get_unigram_cost(&node).is_some(), "{word:?}");
+                assert!(loaded.kana_trie.lock().unwrap().contains(&word.yomi));
+            }
+            assert_eq!(loaded.dict["あんどおあ"], ["and/or"]);
+        }
     }
 }
