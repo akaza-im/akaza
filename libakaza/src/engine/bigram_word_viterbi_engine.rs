@@ -206,11 +206,6 @@ impl BigramWordViterbiEngineBuilder {
         let model_name = self.config.model.clone();
 
         let t = std::time::Instant::now();
-        let unigram_model = Self::try_load(&model_name, "unigram.model")?;
-        let system_unigram_lm = MarisaSystemUnigramLM::load(&unigram_model)?;
-        info!("[startup] unigram.model loaded in {:?}", t.elapsed());
-
-        let t = std::time::Instant::now();
         let system_bigram_lm =
             MarisaSystemBigramLM::load(Self::try_load(&model_name, "bigram.model")?.as_str())?;
         info!("[startup] bigram.model loaded in {:?}", t.elapsed());
@@ -252,7 +247,12 @@ impl BigramWordViterbiEngineBuilder {
             SystemDicts::build_in_memory(&sources)?
         };
         info!("[startup] dictionaries ready in {:?}", t.elapsed());
-        let system_unigram_lm = system_unigram_lm.with_common_words(dicts.normal.clone());
+
+        // 辞書の索引を作るときに、壊れていないことを確かめてある。モデルが変われば索引は作り直される
+        let t = std::time::Instant::now();
+        let system_unigram_lm = MarisaSystemUnigramLM::load_validated(&sources.unigram_model)?
+            .with_common_words(dicts.normal.clone());
+        info!("[startup] unigram.model loaded in {:?}", t.elapsed());
 
         let segmenter = Segmenter::new(vec![
             Arc::new(Mutex::new(dicts.normal.clone())),

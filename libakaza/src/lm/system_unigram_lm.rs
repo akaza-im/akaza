@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use log::{info, warn};
 
 use rsmarisa::{Agent, Keyset, Trie};
@@ -136,10 +136,28 @@ impl MarisaSystemUnigramLM {
         read_metadata_from_trie(&self.trie)
     }
 
+    /// ファイルを開き、壊れていないかを調べる。
     pub fn load(fname: &str) -> Result<MarisaSystemUnigramLM> {
+        Self::validate_file(fname)?;
+        Self::load_validated(fname)
+    }
+
+    /// ファイルが壊れていないかを調べる。壊れた trie を引くと、落ちたり止まらなくなったりする。
+    pub(crate) fn validate_file(fname: &str) -> Result<()> {
+        let mut trie = Trie::new();
+        trie.mmap(fname)
+            .and_then(|()| trie.validate())
+            .with_context(|| format!("Cannot load {fname}"))
+    }
+
+    /// 壊れていないことを確かめてあるファイルを開く。
+    ///
+    /// 調べるにはファイルのほぼ全体を読むので、変換で引かない部分までメモリに載る。
+    pub(crate) fn load_validated(fname: &str) -> Result<MarisaSystemUnigramLM> {
         info!("Reading {}", fname);
         let mut trie = Trie::new();
-        trie.mmap(fname)?;
+        trie.mmap(fname)
+            .with_context(|| format!("Cannot load {fname}"))?;
         let Some((_, total_words)) = Self::find_from_trie(&trie, TOTAL_WORDS_KEY) else {
             bail!("Missing key for {}", TOTAL_WORDS_KEY);
         };

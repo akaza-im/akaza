@@ -141,7 +141,9 @@ fn open_if_fresh(
 fn build_lexicon(dicts: &[DictConfig], unigram_model: &str) -> Result<Vec<u8>> {
     // 読み込んでいる間にファイルが変わったら次回作り直せるように、先に取得する
     let source_key = source_key(dicts, unigram_model)?;
-    let open_lm = || MarisaSystemUnigramLM::load(unigram_model);
+    // 何度も開くので、先に 1 回だけ調べる
+    MarisaSystemUnigramLM::validate_file(unigram_model)?;
+    let open_lm = || MarisaSystemUnigramLM::load_validated(unigram_model);
     with_candidates(dicts, |candidates| {
         lexicon::build(candidates, open_lm, &source_key)
     })

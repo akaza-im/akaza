@@ -66,7 +66,7 @@ fn read_tab_value(trie: &Trie, prefix: &str) -> Option<String> {
     agent.set_query_str(&query);
 
     if trie.predictive_search(&mut agent) {
-        let key = agent.key().as_str();
+        let key = String::from_utf8_lossy(agent.key().as_bytes());
         if let Some((_, value)) = key.split_once('\t') {
             return Some(value.to_string());
         }

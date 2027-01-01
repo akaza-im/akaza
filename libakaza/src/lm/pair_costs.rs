@@ -108,6 +108,7 @@ impl LegacyTrie {
     fn open(path: &str) -> Result<LegacyTrie> {
         let mut trie = Trie::new();
         trie.mmap(path)?;
+        trie.validate()?;
         Ok(LegacyTrie {
             trie,
             scores: Scores::mmap(&format!("{path}.scores"))?,
@@ -143,7 +144,9 @@ impl LegacyTrie {
         if !self.trie.predictive_search(&mut agent) {
             return None;
         }
-        let (_, cost) = agent.key().as_str().split_once('\t')?;
+        let (_, cost) = std::str::from_utf8(agent.key().as_bytes())
+            .ok()?
+            .split_once('\t')?;
         cost.parse().ok()
     }
 

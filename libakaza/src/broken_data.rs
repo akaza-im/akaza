@@ -7,11 +7,18 @@
 
 use encoding_rs::{EUC_JP, UTF_8};
 
+use crate::dict::candidates::CandidatesBuilder;
+use crate::dict::lexicon::{Lexicon, build as build_lexicon};
 use crate::dict::skk::read::parse_skkdict;
+use crate::graph::word_node::BOS_TOKEN_KEY;
+use crate::kana_kanji::base::KanaKanjiDict;
+use crate::kana_trie::base::KanaTrie;
 use crate::lm::char_ngram::arpa::Arpa;
 use crate::lm::char_ngram::table::{CharNgram, Options, build};
 use crate::lm::model_metadata::ModelMetadata;
 use crate::lm::ngram_table::{NgramTable, NgramTableBuilder};
+use crate::lm::on_memory::on_memory_system_unigram_lm::OnMemorySystemUnigramLM;
+use crate::lm::system_unigram_lm::MarisaSystemUnigramLMBuilder;
 use crate::user_side_data::v2_codec::{decode_dict, decode_stats, encode_dict, encode_stats};
 
 /// 確かめる対象 1 つ
@@ -22,7 +29,7 @@ pub struct Target {
     pub samples: fn() -> Vec<Vec<u8>>,
 }
 
-pub const TARGETS: [Target; 5] = [
+pub const TARGETS: [Target; 6] = [
     Target {
         name: "ngram_table",
         check: ngram_table,
@@ -42,6 +49,11 @@ pub const TARGETS: [Target; 5] = [
         name: "skk_dict",
         check: skk_dict,
         samples: skk_dict_samples,
+    },
+    Target {
+        name: "lexicon",
+        check: lexicon,
+        samples: lexicon_samples,
     },
     Target {
         name: "user_data",
@@ -105,6 +117,25 @@ fn arpa(data: &[u8]) {
 fn skk_dict(data: &[u8]) {
     for encoding in [EUC_JP, UTF_8] {
         let _ = parse_skkdict(&encoding.decode(data).0);
+    }
+}
+
+/// 辞書キャッシュ
+fn lexicon(data: &[u8]) {
+    let Ok(lexicon) = Lexicon::from_bytes(data.to_vec()) else {
+        return;
+    };
+    let lm = OnMemorySystemUnigramLM::new(Default::default(), 1, 1);
+    for yomi in ["たこ", "かい", "かいそう", "よみ1", "よみ7です", "", "1"] {
+        lexicon.get(yomi);
+        lexicon.get_scored(yomi, &lm);
+        lexicon.common_prefix_search(yomi);
+        for surface in ["蛸", "タコ", "回", "表記7", yomi] {
+            lexicon.find_score(yomi, surface, &lm);
+        }
+    }
+    for word in [BOS_TOKEN_KEY, "<NUM>回/<NUM>かい", "<NUM>", "「"] {
+        lexicon.find_common_word(word);
     }
 }
 
@@ -173,6 +204,27 @@ fn skk_dict_samples() -> Vec<Vec<u8>> {
     vec![text.as_bytes().to_vec(), EUC_JP.encode(text).0.into_owned()]
 }
 
+fn lexicon_samples() -> Vec<Vec<u8>> {
+    let many: Vec<_> = (0..40)
+        .map(|i| (format!("よみ{i}"), format!("表記{}", i % 9)))
+        .collect();
+    let mut builder = CandidatesBuilder::default();
+    builder.add("たこ", ["凧", "蛸", "タコ", "たこ"].into_iter());
+    builder.add("かい", ["貝", "回"].into_iter());
+    for (yomi, surface) in &many {
+        builder.add(yomi, [surface.as_str()].into_iter());
+    }
+    let open_lm = || {
+        let mut lm = MarisaSystemUnigramLMBuilder::default();
+        lm.add("蛸/たこ", 1.5);
+        lm.add("<NUM>回/<NUM>かい", 3.25);
+        lm.add(BOS_TOKEN_KEY, 1.0);
+        lm.set_total_words(10).set_unique_words(10);
+        lm.build()
+    };
+    vec![build_lexicon(&builder.build(), open_lm, "key").unwrap()]
+}
+
 fn user_data_samples() -> Vec<Vec<u8>> {
     let words = ["私/わたし", "は/は"].map(str::to_string);
     vec![
@@ -222,6 +274,11 @@ mod tests {
     #[test]
     fn broken_skk_dict() {
         check_broken("skk_dict");
+    }
+
+    #[test]
+    fn broken_lexicon() {
+        check_broken("lexicon");
     }
 
     #[test]

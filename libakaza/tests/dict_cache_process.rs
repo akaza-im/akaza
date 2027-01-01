@@ -88,6 +88,17 @@ fn main() {
     load(&tako, &ebi);
     assert_eq!(children(), 0);
 
+    // キャッシュの中身が壊れていたら、作り直す
+    let cache = dir.path().join("cache/akaza/lexicon.cache");
+    let mut bytes = fs::read(&cache).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle..].fill(0);
+    fs::write(&cache, &bytes).unwrap();
+    let dicts = load(&tako, &ebi);
+    assert_eq!(dicts.normal.get("たこ"), Some(vec!["凧".to_string()]));
+    assert_eq!(children(), 1);
+    fs::write(&log, "").unwrap();
+
     // 設定が変わったら、子プロセスで作り直す
     let dicts = load(&ika, &ebi);
     assert_eq!(dicts.normal.get("いか"), Some(vec!["烏賊".to_string()]));

@@ -86,7 +86,7 @@ jobs:
     - name: Fuzz each target for a short time
       run: |
         for target in $(cargo +nightly fuzz list | grep -v make_corpus); do
-          cargo +nightly fuzz run "$target" -- -max_total_time=30 -max_len=4096 -timeout=5
+          cargo +nightly fuzz run "$target" -- -max_total_time=30 -timeout=5
         done
       timeout-minutes: 15
 
