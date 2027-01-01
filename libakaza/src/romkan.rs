@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
+use std::ops::Range;
 
 use crate::config::{PunctuationStyle, SymbolStyle};
 use crate::resource::detect_resource_path;
@@ -46,6 +47,64 @@ fn load_romkan_map(file_path: &str) -> anyhow::Result<HashMap<String, String>> {
             .map(|(k, v)| (k.clone(), v.clone().unwrap()))
             .collect())
     }
+}
+
+/// 数字のあとに打ったとき、続きがローマ字になりそうでも英字のまま残す単位。
+///
+/// 「g」「m」や、「10mman」(10 万) の打ち間違いと紛らわしい「mm」は入れない
+const UNITS: [&str; 48] = [
+    "kg", "mg", "km", "cm", "ml", "kb", "mb", "gb", "tb", "hz", "px", "pt", "fps", "dpi", "bps",
+    "kbps", "mbps", "gbps", "kcal", "mA", "mAh", "kA", "mV", "kV", "mW", "kW", "kWh", "MWh", "GWh",
+    "Hz", "kHz", "MHz", "GHz", "THz", "kB", "KiB", "MiB", "GiB", "mL", "dL", "dB", "Pa", "hPa",
+    "kPa", "MPa", "kbit", "Mbps", "Gbps",
+];
+/// 「10km/h」のように、単位のあとの「/」に続く単位
+const PER_UNITS: [&str; 17] = [
+    "h", "s", "m", "g", "l", "L", "d", "kg", "km", "cm", "mm", "mg", "ml", "mL", "dL", "min", "sec",
+];
+/// 単位に続けて打つ語。「10km/hayai」の「h」は単位ではない
+const WORDS_AFTER_UNIT: [&str; 19] = [
+    "no", "wo", "ha", "ga", "ni", "de", "to", "mo", "ka", "kara", "made", "yori", "da", "ijou",
+    "ika", "gurai", "kurai", "hodo", "nara",
+];
+
+fn starts_with_digit(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn ends_with_digit(s: &str) -> bool {
+    s.ends_with(|c: char| c.is_ascii_digit())
+}
+
+fn can_follow_unit(rest: &str) -> bool {
+    !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+        || WORDS_AFTER_UNIT.iter().any(|it| rest.starts_with(it))
+}
+
+/// 続く「-」を長音ではなく負号とみなせるところかどうか。
+///
+/// 「コーヒー3杯」「スーパー3階」と違い、助詞の「は」「を」のあとに長音は来ない
+fn can_precede_minus(head: &str) -> bool {
+    if head.is_empty() || head.ends_with(['(', '[', '=', '<', '>', '*', '+', ':', '~', ',']) {
+        return true;
+    }
+    // 「気温は-5度」。「sha」「two」は別のかな
+    let is_particle = ["ha", "wo"].iter().any(|particle| {
+        head.strip_suffix(particle).is_some_and(|it| {
+            it.ends_with(|c: char| {
+                matches!(c, 'a' | 'i' | 'u' | 'e' | 'o' | 'n') || c.is_ascii_digit()
+            })
+        })
+    });
+    // 「-5から-1まで」。「カラー1」と違い、数のあとにある
+    let after_number = head.strip_suffix("kara").is_some_and(|it| {
+        let it = ["do", "enn", "en", "%", "kg", "cm", "km"]
+            .iter()
+            .find_map(|unit| it.strip_suffix(unit))
+            .unwrap_or(it);
+        ends_with_digit(it)
+    });
+    is_particle || after_number
 }
 
 #[derive(Debug)]
@@ -137,40 +196,182 @@ impl RomKanConverter {
 
 impl RomKanConverter {
     pub fn to_hiragana(&self, src: &str) -> String {
+        let mut result = String::new();
+        let mut start = 0;
+        for range in self.literals(src) {
+            result += &self.convert(&src[start..range.start]);
+            result += &src[range.clone()];
+            start = range.end;
+        }
+        result + &self.convert(&src[start..])
+    }
+
+    fn convert(&self, src: &str) -> String {
         let src = src.to_ascii_lowercase();
         let src = src.replace("nn", "n'"); // replace nn as n'.
         let retval = self.romkan_pattern.replace_all(&src, |caps: &Captures| {
-            let matched = caps.get(1).unwrap();
-            let rom = matched.as_str();
-            if self.is_part_of_number(&src, matched.start(), rom) {
-                rom.to_string()
-            } else if let Some(e) = self.romkan_map.get(rom) {
-                e.to_string()
-            } else {
-                rom.to_string()
-            }
+            let rom = caps.get(1).unwrap().as_str();
+            (self.romkan_map.get(rom)).map_or_else(|| rom.to_string(), |it| it.to_string())
         });
         retval.into_owned()
     }
 
-    /// `src` の `position` にある記号 `key` が、「03-1234」「3.14」「2,798」「12/31」のような、数字の一部かどうか。
-    ///
-    /// 数字にはさまれているか、「-5度」のように先頭の「-」に数字が続くときだけ、数字の一部とみなす。
-    /// かな入力のように、数字や記号をほかの文字に割り当てている表では `false` になる。
-    fn is_part_of_number(&self, src: &str, position: usize, key: &str) -> bool {
-        let symbol = match key {
-            "-" => "ー",
-            "." => "。",
-            "," => "、",
-            "/" => "・",
-            _ => return false,
+    /// かなにせず、打ったとおりに残す範囲。数字に付いた記号、単位、指数の「e」など
+    /// (`docs/adr/0029-keep-letters-and-minus-with-numbers.md`)
+    pub(crate) fn literals(&self, src: &str) -> Vec<Range<usize>> {
+        let mut ranges = vec![];
+        let mut start = 0;
+        while let Some(c) = src[start..].chars().next() {
+            let len = self.literal_len(src, start);
+            if len > 0 {
+                ranges.push(start..start + len);
+            }
+            start += len.max(c.len_utf8());
+        }
+        ranges
+    }
+
+    fn literal_len(&self, src: &str, position: usize) -> usize {
+        // かな入力では、数字もかなのキー
+        if !src.contains(|c: char| c.is_ascii_digit() && !self.is_mapped(c)) {
+            return 0;
+        }
+        let (head, rest) = src.split_at(position);
+        let Some(c) = rest.chars().next() else {
+            return 0;
         };
-        let is_digit =
-            |c: char| c.is_ascii_digit() && !self.romkan_map.contains_key(c.to_string().as_str());
-        let (head, tail) = (&src[..position], &src[position + 1..]);
-        self.romkan_map.get(key).is_some_and(|kana| kana == symbol)
-            && (head.ends_with(is_digit) || (head.is_empty() && key == "-"))
-            && tail.starts_with(is_digit)
+        let tail = &rest[c.len_utf8()..];
+        let is_literal = match c {
+            '-' if self.is_symbol("-", "ー") => {
+                let is_fraction = tail.strip_prefix('.').is_some_and(starts_with_digit);
+                (ends_with_digit(head) && starts_with_digit(tail))
+                    || (can_precede_minus(head) && (starts_with_digit(tail) || is_fraction))
+            }
+            '.' if self.is_symbol(".", "。") => {
+                let before_sign = head.strip_suffix(['-', '+']).unwrap_or(head);
+                (starts_with_digit(tail)
+                    && (ends_with_digit(head) || can_precede_minus(before_sign)))
+                    // 「1.準備」のような、先頭の番号
+                    || (!head.is_empty()
+                        && head.bytes().all(|it| it.is_ascii_digit())
+                        && tail.starts_with(|it: char| it.is_ascii_alphabetic()))
+            }
+            ',' if self.is_symbol(",", "、") => ends_with_digit(head) && starts_with_digit(tail),
+            '/' if self.is_symbol("/", "・") => ends_with_digit(head) && starts_with_digit(tail),
+            // AZIK では「:」で長音を入れる
+            ':' if self.is_symbol(":", "ー") => ends_with_digit(head) && starts_with_digit(tail),
+            'a'..='z' | 'A'..='Z' if self.is_romaji() => return self.literal_letters(head, rest),
+            _ => false,
+        };
+        is_literal as usize
+    }
+
+    /// 数字に続く `rest` のうち、英字のまま残す長さ
+    fn literal_letters(&self, head: &str, rest: &str) -> usize {
+        let is_percent = head.strip_suffix('%').is_some_and(ends_with_digit);
+        if is_percent
+            && rest
+                .get(..3)
+                .is_some_and(|it| it.eq_ignore_ascii_case("off"))
+        {
+            // 「10%offu」は「オッフ」を打っている途中かもしれない
+            return if rest[3..].starts_with('u') { 0 } else { 3 };
+        }
+        if !is_percent && !ends_with_digit(head) {
+            return 0;
+        }
+        // 「6.02e23」「1e+10」
+        if let Some(exponent) = rest.strip_prefix(['e', 'E'])
+            && self.romkan_map.get("e").is_some_and(|kana| kana == "え")
+        {
+            let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+            if starts_with_digit(digits) {
+                return rest.len() - digits.len();
+            }
+        }
+        // 「1st」「2nd」。「2ndesu」(2 んです) のように、続きがあるときは英字にしない
+        let value = &head[head.trim_end_matches(|c: char| c.is_ascii_digit()).len()..];
+        let suffix = match value.as_bytes() {
+            [.., b'1', _] => "th",
+            [.., b'1'] => "st",
+            [.., b'2'] => "nd",
+            [.., b'3'] => "rd",
+            _ => "th",
+        };
+        if (rest.strip_prefix(suffix))
+            .is_some_and(|it| !it.starts_with(|c: char| c.is_ascii_alphabetic()))
+            // AZIK の「nd」は「ねん」
+            && !self.romkan_map.contains_key(suffix)
+        {
+            return suffix.len();
+        }
+        // 「64bit」。「64bitto」は「64 ビット」
+        if let Some(next) = rest.strip_prefix("bit")
+            && !next.starts_with('t')
+            && !self.romkan_map.contains_key("bt")
+            && can_follow_unit(next)
+        {
+            return 3;
+        }
+        let unit = self.unit_len(rest);
+        // 「10km/h」「5m/s」
+        if self.is_symbol("/", "・") {
+            let numerator = match unit {
+                0 if rest.starts_with(['g', 'm', 'l']) => 1,
+                _ => unit,
+            };
+            if numerator > 0
+                && let Some(per) = rest[numerator..].strip_prefix('/')
+                && let Some(len) = PER_UNITS
+                    .iter()
+                    .filter(|it| per.strip_prefix(**it).is_some_and(can_follow_unit))
+                    .map(|it| it.len())
+                    .max()
+            {
+                return numerator + 1 + len;
+            }
+        }
+        unit
+    }
+
+    /// 「kg」「mA」のような単位や、「3D」「2FA」のように大文字で打った部分の長さ
+    fn unit_len(&self, rest: &str) -> usize {
+        let has_key = |unit: &str| {
+            self.romkan_map
+                .keys()
+                .any(|key| key.starts_with(&unit[..2]))
+        };
+        // 「3mgurai」は「3m」「ぐらい」で、「3mg」ではない
+        if rest.get(1..).is_some_and(|it| it.starts_with("gurai")) {
+            return 0;
+        }
+        let unit = (UNITS.iter())
+            .filter(|unit| rest.starts_with(**unit))
+            // AZIK の「km」は「かも」
+            .filter(|unit| unit.contains(|c: char| c.is_ascii_uppercase()) || !has_key(unit))
+            .filter(|unit| !unit.ends_with('a') || can_follow_unit(&rest[unit.len()..]))
+            .map(|unit| unit.len())
+            .max();
+        unit.unwrap_or_else(|| {
+            rest.find(|c: char| !c.is_ascii_uppercase())
+                .unwrap_or(rest.len())
+        })
+    }
+
+    fn is_mapped(&self, c: char) -> bool {
+        self.romkan_map.contains_key(c.to_string().as_str())
+    }
+
+    /// `key` が、標準の表のとおりの記号に割り当てられているかどうか。かな入力では、かなのキー
+    fn is_symbol(&self, key: &str, kana: &str) -> bool {
+        self.romkan_map.get(key).is_some_and(|it| it == kana)
+    }
+
+    /// `src` の末尾の文字を、かなにせずに残しているかどうか
+    fn ends_with_literal(&self, src: &str) -> bool {
+        self.literals(src)
+            .last()
+            .is_some_and(|it| it.end == src.len())
     }
 
     /// 末尾の `n` や `ny` のように、次の入力で「な」や「にゃ」に変わるかもしれない部分を切り離す。
@@ -179,6 +380,10 @@ impl RomKanConverter {
     /// `n` を「ん」に割り当てていない表（かな入力など）では切り離さない。
     pub fn split_pending_n<'a>(&self, src: &'a str) -> (&'a str, &'a str) {
         if self.romkan_map.get("n").is_none_or(|kana| kana != "ん") {
+            return (src, "");
+        }
+        // 「10km/min」の「n」
+        if self.ends_with_literal(src) {
             return (src, "");
         }
         let lower = src.to_ascii_lowercase().replace("nn", "n'");
@@ -200,6 +405,9 @@ impl RomKanConverter {
     /// `ose` は `おせ` だけ、`osew` は `おせわ` や `おせを` などになる。末尾の `n` も、`な` などに
     /// 変わりうるものとして扱う。続きがひらがなにならない入力では空になる。
     pub fn possible_prefixes(&self, src: &str) -> Vec<String> {
+        if self.ends_with_literal(src) {
+            return vec![self.to_hiragana(src)];
+        }
         let (fixed, pending_n) = self.split_pending_n(src);
         let kana = self.to_hiragana(fixed) + pending_n;
         let fixed_kana = kana.trim_end_matches(|c: char| c.is_ascii_alphabetic());
@@ -229,8 +437,10 @@ impl RomKanConverter {
     /// かなになるかもしれない末尾の文字は、残ったものとして扱わない。
     pub fn find_unconverted(&self, src: &str) -> Option<usize> {
         let lower = src.to_ascii_lowercase().replace("nn", "n'");
+        let literals = self.literals(src);
         self.romkan_pattern
             .find_iter(&lower)
+            .filter(|it| !literals.iter().any(|literal| literal.contains(&it.start())))
             .filter(|it| {
                 it.as_str().starts_with(|c: char| c.is_ascii_alphabetic())
                     && !self.romkan_map.contains_key(it.as_str())
@@ -243,6 +453,11 @@ impl RomKanConverter {
     }
 
     pub fn remove_last_char(&self, src: &str) -> String {
+        if self.ends_with_literal(src) {
+            let mut chars = src.chars();
+            chars.next_back();
+            return chars.as_str().to_string();
+        }
         self.last_char_pattern.replace(src, "").to_string()
     }
 }
@@ -484,6 +699,97 @@ mod tests {
         Ok(())
     }
 
+    /// 助詞や「(」のあとの「-」は負号にする。長音と紛らわしいところでは、今までどおり長音にする
+    #[test]
+    fn test_minus_in_sentence() -> anyhow::Result<()> {
+        let converter = RomKanConverter::default_mapping()?;
+        for (src, expected) in [
+            ("kionnha-5do", "きおんは-5ど"),
+            ("sagakuwo-500ennni", "さがくを-500えんに"),
+            ("-5kara-1made", "-5から-1まで"),
+            ("-5dokara-1do", "-5どから-1ど"),
+            ("(-3)", "(-3)"),
+            ("x=-3", "x=-3"),
+            ("kionnha-.5do", "きおんは-.5ど"),
+            ("ko-hi-3hai", "こーひー3はい"),
+            ("su-pa-3kai", "すーぱー3かい"),
+            ("kara-3", "からー3"),
+            ("hannba-ga-3ko", "はんばーがー3こ"),
+            ("sha-3", "しゃー3"),
+            ("ha-3", "はー3"),
+            ("ha-to3", "はーと3"),
+        ] {
+            assert_eq!(converter.to_hiragana(src), expected, "{src}");
+        }
+        Ok(())
+    }
+
+    /// 数字に付いた単位、指数、大文字を英字のまま残す
+    #[test]
+    fn test_letters_after_number() -> anyhow::Result<()> {
+        let converter = RomKanConverter::default_mapping()?;
+        for (src, expected) in [
+            ("6.02e23", "6.02e23"),
+            ("1e+10", "1e+10"),
+            ("1.2e-3", "1.2e-3"),
+            ("6.02E23", "6.02E23"),
+            ("100enn", "100えん"),
+            ("3e", "3え"),
+            ("3he", "3へ"),
+            ("3kmaruita", "3kmあるいた"),
+            ("10kgyaseta", "10kgやせた"),
+            ("2000kcalno", "2000kcalの"),
+            ("3kai", "3かい"),
+            ("3kyaku", "3きゃく"),
+            ("3gatsu", "3がつ"),
+            ("10mann", "10まん"),
+            ("5mAwo", "5mAを"),
+            ("1GBno", "1GBの"),
+            ("2FA", "2FA"),
+            ("3LDKni", "3LDKに"),
+            ("30%OFFno", "30%OFFの"),
+            ("10%off", "10%off"),
+            ("10%ofu", "10%おふ"),
+            ("10km/hdesu", "10km/hです"),
+            ("5m/s", "5m/s"),
+            ("10mg/kg", "10mg/kg"),
+            ("10km/hgurai", "10km/hぐらい"),
+            ("10km/hayai", "10km・はやい"),
+            ("10kai/hi", "10かい・ひ"),
+            ("10kmz/h", "10km・h"),
+            ("kg", "kg"),
+            ("3mgurai", "3mぐらい"),
+            ("3kgurai", "3kぐらい"),
+            ("64bitno", "64bitの"),
+            ("64bitto", "64びっと"),
+            ("2nd", "2nd"),
+            ("2ndesu", "2んです"),
+            ("11th", "11th"),
+            ("10tho", "10てょ"),
+        ] {
+            assert_eq!(converter.to_hiragana(src), expected, "{src}");
+        }
+        assert_eq!(converter.remove_last_char("5mA"), "5m");
+        assert_eq!(converter.remove_last_char("3km"), "3k");
+        assert_eq!(converter.remove_last_char("1e5"), "1e");
+        assert_eq!(converter.split_pending_n("10km/min"), ("10km/min", ""));
+
+        // AZIK の「km」は「かも」、かな入力の数字はかな
+        let azik = RomKanConverter::new("../romkan/azik.json")?;
+        for (src, expected) in [
+            ("3km", "3かも"),
+            ("2022nd", "2022ねん"),
+            ("10th", "10つう"),
+            ("3bit", "3びt"),
+        ] {
+            assert_eq!(azik.to_hiragana(src), expected, "{src}");
+        }
+        assert_eq!(azik.to_hiragana("10:30"), "10:30");
+        let kana = RomKanConverter::new("../romkan/kana.json")?;
+        assert_eq!(kana.to_hiragana("3e-3"), "あいほあ");
+        Ok(())
+    }
+
     /// 数字にはさまれた「/」は、日付や分数として半角のままにする
     #[test]
     fn test_slash_in_numbers() -> anyhow::Result<()> {
@@ -520,9 +826,15 @@ mod tests {
             // 句読点
             ("1.", "1。", "1."),
             ("1,", "1、", "1,"),
-            ("1.ringo", "1。りんご", "1.りんご"),
             ("desu.1", "です。1", "です.1"),
-            (".5", "。5", ".5"),
+            ("1.desu.", "1.です。", "1.です."),
+            ("mein3.ringo", "めいん3。りんご", "めいん3.りんご"),
+            ("a.5", "あ。5", "あ.5"),
+            (".", "。", "."),
+            // 0 を省いた小数と、先頭の番号
+            (".5", ".5", ".5"),
+            ("-.5", "-.5", "-.5"),
+            ("1.ringo", "1.りんご", "1.りんご"),
             ("1..2", "1。。2", "1..2"),
         ];
         for (src, japanese, western) in cases {
