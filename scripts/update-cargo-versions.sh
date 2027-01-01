@@ -24,3 +24,7 @@ done
 # --workspace を付けると、外部の依存の版は変わらない。
 echo "Updating Cargo.lock"
 cargo update --workspace
+
+# fuzz/ は別のワークスペースで、専用の Cargo.lock を持つ。そこに載っている libakaza の版もそろえる。
+echo "Updating fuzz/Cargo.lock"
+cargo update --manifest-path fuzz/Cargo.toml libakaza
