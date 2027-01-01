@@ -510,6 +510,9 @@ impl InputState {
         self.leave_suggest();
         if let Some(typed) = self.typed_input.take() {
             self.raw_input = typed;
+            // 直した読みの変換結果を、Tab で選べないようにする
+            self.segmentation_alternatives.clear();
+            self.current_segmentation = 0;
         }
         // 変換をやめるので、区切りの指定を消しても変換し直さない
         self.force_selected_clause.clear();
