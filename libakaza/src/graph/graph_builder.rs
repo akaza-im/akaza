@@ -173,6 +173,12 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         seen.insert(surface.to_string());
                     }
                 }
+                // 数字だけの読みで、辞書の先頭の候補も数字かどうか。ユーザー辞書の「110 /警察/」のように、
+                // 数字以外が先頭にあれば、打った数字より優先したままにする
+                let is_plain_number = is_number(segmented_yomi)
+                    && vec[first_node..]
+                        .first()
+                        .is_none_or(|node| node.surface().chars().all(is_numeral));
                 // ひらがな候補をリストアップする
                 let katakana = to_katakana(segmented_yomi);
                 let half_katakana = to_halfwidth(&katakana);
@@ -187,7 +193,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                     // かぎ括弧は、入力した記号そのものの頻度を言語モデルから引く。
                     // SKK-JISYO.L の「「」の項には『』などの別の括弧しかなく、
                     // 未知語扱いのままだと必ずそちらに負けてしまう。
-                    let word_id_and_score = if is_corner_bracket(surface) {
+                    // 数字も同じ。未知語扱いのままだと高くつくので、「9にいく」が「9新く」になる。
+                    let word_id_and_score = if is_corner_bracket(surface) || is_plain_number {
                         find_word(&*self.system_unigram_lm, surface, segmented_yomi)
                     } else {
                         None
@@ -333,12 +340,8 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 }
 
                 // SKK-JISYO.L には「14 /十四/フォーティーン/」のような見出しがある。コストが同じ候補は
-                // 先に並べたものが選ばれるので、数字は打ったとおりの表記を先頭にする。
-                // ユーザー辞書の「110 /警察/」のように、数字以外が先頭にあれば、そのままにする
-                if is_number(segmented_yomi)
-                    && vec[first_node..]
-                        .first()
-                        .is_some_and(|node| node.surface().chars().all(is_numeral))
+                // 先に並べたものが選ばれるので、数字は打ったとおりの表記を先頭にする
+                if is_plain_number
                     && let Some(typed) =
                         (vec[first_node..].iter()).position(|node| node.surface() == segmented_yomi)
                 {
@@ -879,6 +882,40 @@ mod tests {
         // 「千」は数の位なので残す
         let got = surfaces("2せん");
         assert!(got.contains(&"2千".to_string()), "{got:?}");
+        Ok(())
+    }
+
+    /// 打った数字の頻度を言語モデルから引く。辞書の先頭が数字以外の語なら、その語を優先する
+    #[test]
+    fn test_typed_number_uses_lm_score() -> anyhow::Result<()> {
+        let mut unigram_builder = MarisaSystemUnigramLMBuilder::default();
+        unigram_builder.set_unique_words(20).set_total_words(19);
+        unigram_builder.add("14/14", 4.0);
+        unigram_builder.add("110/110", 4.0);
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(HashMap::from([
+                ("14".to_string(), vec!["十四".to_string()]),
+                ("110".to_string(), vec!["警察".to_string()]),
+            ])),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(UserData::default())),
+            Rc::new(unigram_builder.build()?),
+            Rc::new(
+                MarisaSystemBigramLMBuilder::default()
+                    .set_default_edge_cost(20_f32)
+                    .build()?,
+            ),
+        );
+        for (yomi, expected) in [("14", Some(4.0)), ("110", None)] {
+            let got = graph_builder.construct(
+                yomi,
+                &SegmentationResult::new(BTreeMap::from([(yomi.len(), vec![yomi.to_string()])])),
+            );
+            let nodes = got.node_list(yomi.len() as i32).unwrap();
+            let node = nodes.iter().find(|it| it.surface() == yomi).unwrap();
+            let score = node.word_id_and_score.map(|(_, score)| score);
+            assert_eq!(score, expected, "{yomi}");
+        }
         Ok(())
     }
 }
