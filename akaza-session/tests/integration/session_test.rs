@@ -914,6 +914,17 @@ fn test_reject_typo_correction() {
         assert_eq!(t.screen.candidates, [typed]);
     }
 
+    // 戻したあとの Tab で、直した読みの変換結果が出てきてはいけない
+    let mut t = Harness::new();
+    t.type_text("kihsa");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "記者");
+    t.press("BackSpace");
+    t.send_key("Tab");
+    assert_eq!(t.screen.preedit, "きhさ");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "きhさ");
+
     // カタカナにするときも、打ったとおりの入力を使う
     let mut t = Harness::new();
     t.type_text(TYPO);
