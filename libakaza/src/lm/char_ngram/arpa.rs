@@ -98,7 +98,8 @@ impl Arpa {
             if order == 1 {
                 ensure!(vocab.len() <= u16::MAX as usize, "文字の種類が多すぎます");
                 key = vocab.len() as u128;
-                ids.insert(words.to_string(), key as u32);
+                let old = ids.insert(words.to_string(), key as u32);
+                ensure!(old.is_none(), "{}: {words} が 2 回あります", at());
                 vocab.push(words.to_string());
             } else {
                 for w in words.rsplit(' ') {
@@ -127,6 +128,11 @@ fn push_level(
     let mut children = vec![0u32; prev_keys.len() + 1];
     let mut parent = 0;
     for (key, prob, backoff) in entries.drain(..) {
+        ensure!(
+            keys.last() != Some(&key),
+            "同じ {}-gram が 2 回あります",
+            levels.len() + 1
+        );
         if !levels.is_empty() {
             while prev_keys.get(parent).is_some_and(|&k| k < key >> 16) {
                 parent += 1;
@@ -165,5 +171,21 @@ mod tests {
             err("\\data\\\nngram 1=2\nngram 2=1\n\n\\1-grams:\n-1\tあ\t0\n\n\\2-grams:\n")
                 .contains("見出し")
         );
+    }
+    #[test]
+    fn rejects_duplicates() {
+        let read = |words: &str, pairs: &str| {
+            let text = format!(
+                "\\data\\\nngram 1=2\nngram 2=2\n\n\\1-grams:\n{words}\n\\2-grams:\n{pairs}\n\\end\\\n"
+            );
+            Arpa::read(text.as_bytes()).map(|_| ())
+        };
+        let words = "-1\tあ\t0\n-1\tい\t0\n";
+        let pairs = "-1\tあ い\n-1\tい い\n";
+        assert!(read(words, pairs).is_ok());
+        let err = read("-1\tあ\t0\n-1\tあ\t0\n", pairs).unwrap_err();
+        assert!(err.to_string().contains("2 回"), "{err}");
+        let err = read(words, "-1\tあ い\n-1\tあ い\n").unwrap_err();
+        assert!(err.to_string().contains("2 回"), "{err}");
     }
 }

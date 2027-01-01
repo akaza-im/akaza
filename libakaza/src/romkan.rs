@@ -1643,6 +1643,13 @@ mod tests {
         assert_eq!(converter.to_hiragana("100enn"), "100えん");
         let kana = RomKanConverter::new("../romkan/kana.json")?;
         assert_eq!(kana.to_hiragana("nn"), "みみ");
+        // 「n'」だけがある表では、「nn」も「ん」にする
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("custom.json");
+        std::fs::write(&path, r#"{"mapping": {"a": "あ", "na": "な", "n'": "ん"}}"#)?;
+        let custom = RomKanConverter::new(path.to_str().unwrap())?;
+        assert_eq!(custom.to_hiragana("anna"), "あんあ");
+        assert_eq!(custom.find_unconverted("anna"), None);
         Ok(())
     }
 

@@ -1,0 +1,58 @@
+[package]
+name = "akaza-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libakaza = { path = "../libakaza" }
+libfuzzer-sys = "0.4"
+
+# 本体のワークスペースには入れない
+[workspace]
+
+[[bin]]
+name = "make_corpus"
+path = "make_corpus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ngram_table"
+path = "fuzz_targets/ngram_table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "char_ngram"
+path = "fuzz_targets/char_ngram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arpa"
+path = "fuzz_targets/arpa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "skk_dict"
+path = "fuzz_targets/skk_dict.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "user_data"
+path = "fuzz_targets/user_data.rs"
+test = false
+doc = false
+bench = false

@@ -48,20 +48,28 @@ impl BitWriter {
     }
 }
 
+// 読み出しでは、範囲外を 0 とみなす。壊れた表を読んでも落ちないようにするため
+
+#[inline]
+fn read<const N: usize>(d: &[u8], at: usize) -> [u8; N] {
+    let rest = d.get(at..).and_then(|rest| rest.first_chunk());
+    rest.copied().unwrap_or([0; N])
+}
+
 pub fn read_u16(d: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(d[at..at + 2].try_into().unwrap())
+    u16::from_le_bytes(read(d, at))
 }
 
 pub fn read_u32(d: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(d[at..at + 4].try_into().unwrap())
+    u32::from_le_bytes(read(d, at))
 }
 
 pub fn read_u64(d: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(d[at..at + 8].try_into().unwrap())
+    u64::from_le_bytes(read(d, at))
 }
 
 pub fn read_f32(d: &[u8], at: usize) -> f32 {
-    f32::from_le_bytes(d[at..at + 4].try_into().unwrap())
+    f32::from_le_bytes(read(d, at))
 }
 
 /// `base` バイト目から数えて `bit` ビット目の `n` ビット (32 以下) を読む
@@ -69,10 +77,10 @@ pub fn read_bits(d: &[u8], base: usize, bit: usize, n: u32) -> u32 {
     ((read_u64(d, base + bit / 8) >> (bit % 8)) & ((1 << n) - 1)) as u32
 }
 
-/// `*bit` ビット目から、次の 1 までの 0 の数を読む。`*bit` は 1 の次に進む
+/// `*bit` ビット目から、次の 1 までの 0 の数を読む。`*bit` は 1 の次に進む。1 がなければ末尾で止まる
 pub fn read_unary(d: &[u8], base: usize, bit: &mut usize) -> u32 {
     let mut n = 0;
-    loop {
+    while base + *bit / 8 < d.len() {
         let w = read_u64(d, base + *bit / 8) >> (*bit % 8);
         if w != 0 {
             let z = w.trailing_zeros();
@@ -83,6 +91,7 @@ pub fn read_unary(d: &[u8], base: usize, bit: &mut usize) -> u32 {
         n += rest as u32;
         *bit += rest;
     }
+    n
 }
 
 #[cfg(test)]
