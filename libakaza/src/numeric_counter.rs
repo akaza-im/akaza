@@ -333,6 +333,12 @@ pub fn to_fullwidth_digits(s: &str) -> String {
         .collect()
 }
 
+pub fn to_halfwidth_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| fullwidth_to_ascii(c).unwrap_or(c))
+        .collect()
+}
+
 fn kanji_digit_value(ch: char) -> Option<i64> {
     match ch {
         '零' | '〇' => Some(0),

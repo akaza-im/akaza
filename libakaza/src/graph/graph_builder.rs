@@ -16,7 +16,7 @@ use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
 use crate::lm::word_lookup::{find_word, normalize_surface_for_lm};
 use crate::numeric_counter::{
     counter_surfaces_for, normalize_counter_yomi, parse_kana_numeric_prefix_before_counter,
-    parse_numeric_prefix_surface, to_fullwidth_digits,
+    parse_numeric_prefix_surface, to_fullwidth_digits, to_halfwidth_digits,
 };
 use crate::user_side_data::user_data::UserData;
 use log::trace;
@@ -147,11 +147,14 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             bos.word_id_and_score = Some((word_id, 0.0));
         }
         let context_node = |word: &Candidate| {
-            let word_id_and_score = self.system_kana_kanji_dict.find_score(
-                &word.yomi,
-                &word.surface,
-                &*self.system_unigram_lm,
-            );
+            let find = |surface: &str| {
+                let lm = &*self.system_unigram_lm;
+                let dict = &self.system_kana_kanji_dict;
+                dict.find_score(&word.yomi, surface, lm)
+            };
+            // 「9月」は、言語モデルには「９月」で入っていることがある
+            let word_id_and_score =
+                find(&word.surface).or_else(|| find(&to_fullwidth_digits(&word.surface)));
             WordNode::new(0, &word.surface, &word.yomi, word_id_and_score, false)
         };
         let mut bos_for_context = None;
@@ -190,17 +193,22 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 for ScoredSurface {
                     surface,
                     word_id_and_score,
-                } in self
-                    .system_kana_kanji_dict
-                    .get_scored(segmented_yomi, &*self.system_unigram_lm)
-                {
-                    let node = WordNode::new(
+                } in with_halfwidth_digits(
+                    segmented_yomi,
+                    self.system_kana_kanji_dict
+                        .get_scored(segmented_yomi, &*self.system_unigram_lm),
+                    self.system_unigram_lm.get_cost(1),
+                ) {
+                    let mut node = WordNode::new(
                         (end_pos - segmented_yomi.len()) as i32,
                         &surface,
                         segmented_yomi,
                         word_id_and_score,
                         false,
                     );
+                    if is_fullwidth_of_kana(segmented_yomi, &surface) {
+                        node.penalty = FULLWIDTH_PENALTY;
+                    }
                     trace!("WordIDScore: {:?}", node.word_id_and_score);
                     vec.push(node);
                     seen.insert(surface);
@@ -367,6 +375,17 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                             };
 
                             for surface in [&ascii_surface, &fullwidth_surface, &kansuji_surface] {
+                                // 「3時」は、「３時」から作った候補より、数から作った候補のほうが
+                                // 安いことがある。安いほうを残す
+                                let same = (vec[first_node..].iter_mut())
+                                    .find(|it| is_kana_numeral && it.surface() == surface);
+                                if let (Some(same), Some((_, score))) = (same, word_id_and_score)
+                                    && (same.word_id_and_score)
+                                        .is_some_and(|(_, it)| score + penalty < it + same.penalty)
+                                {
+                                    same.word_id_and_score = word_id_and_score;
+                                    same.penalty = penalty;
+                                }
                                 if seen.contains(surface) {
                                     continue;
                                 }
@@ -444,6 +463,58 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 ///
 /// 珍しい数でも数字であることに変わりはないので、未知語ほど高くしない。
 const UNKNOWN_NUMBER_COST: f32 = 8.2;
+
+/// 全角の数字の候補に足すコスト。
+///
+/// 半角の候補と同じコストのままだと、表記だけが違う経路が k-best の枠を埋め、「三階」のような
+/// 別の候補との比べ方まで変わる。
+const FULLWIDTH_PENALTY: f32 = 3.0;
+
+/// かなで打った読み `yomi` に対する、「９月」のような全角の数字の候補かどうか
+fn is_fullwidth_of_kana(yomi: &str, surface: &str) -> bool {
+    let is_fullwidth = |c: char| ('０'..='９').contains(&c);
+    surface.contains(is_fullwidth)
+        && !yomi.contains(|c: char| c.is_ascii_digit() || is_fullwidth(c))
+}
+
+/// 「９月」のような全角の数字の候補を「9月」に置き換え、全角は後ろに回す。
+///
+/// システム辞書には、全角の数字で始まる語がある。「１２月」と「31日」のように、半角の候補と混ざって
+/// しまうので、全角にするのはユーザーが選んだときだけにする。学習した候補には学習データのコストを
+/// 使うので、ここで足すコストは影響しない。数字を打った読みは、別に候補を作るので対象にしない。
+///
+/// 辞書に「3時」もあるときは、安いほうのコストを使う。`unscored_cost` は、言語モデルにない候補の
+/// コスト。
+fn with_halfwidth_digits(
+    yomi: &str,
+    words: Vec<ScoredSurface>,
+    unscored_cost: f32,
+) -> Vec<ScoredSurface> {
+    if !(words.iter()).any(|it| is_fullwidth_of_kana(yomi, &it.surface)) {
+        return words;
+    }
+    let cost_of = |it: &ScoredSurface| it.word_id_and_score.map_or(unscored_cost, |(_, cost)| cost);
+    let mut result: Vec<ScoredSurface> = Vec::with_capacity(words.len() + 1);
+    for word in words {
+        let halfwidth = ScoredSurface {
+            surface: to_halfwidth_digits(&word.surface),
+            word_id_and_score: word.word_id_and_score,
+        };
+        let is_fullwidth = halfwidth.surface != word.surface;
+        match result.iter().position(|it| it.surface == halfwidth.surface) {
+            Some(index) if cost_of(&halfwidth) < cost_of(&result[index]) => {
+                result.remove(index);
+                result.push(halfwidth);
+            }
+            Some(_) => {}
+            None => result.push(halfwidth),
+        }
+        if is_fullwidth {
+            result.push(word);
+        }
+    }
+    result
+}
 
 /// 半角の数字だけでできた読みかどうか。
 pub(crate) fn is_number(yomi: &str) -> bool {
@@ -615,6 +686,37 @@ mod tests {
         let has = |surface: &str| nodes.iter().any(|it| it.surface() == surface);
         assert!(!has("２度目") && has("二度目") && has("にどめ"));
         Ok(())
+    }
+
+    /// 全角の数字の候補を半角にし、全角は後ろに回す
+    #[test]
+    fn test_halfwidth_digits_come_first() {
+        let word = |surface: &str, word_id_and_score| ScoredSurface {
+            surface: surface.to_string(),
+            word_id_and_score,
+        };
+        let words = vec![
+            word("九月", Some((1, 5.6))),
+            word("9月", None),
+            word("９月", Some((2, 6.0))),
+            word("長月", None),
+        ];
+        assert_eq!(
+            with_halfwidth_digits("くがつ", words.clone(), 6.5),
+            [
+                word("九月", Some((1, 5.6))),
+                word("9月", Some((2, 6.0))),
+                word("９月", Some((2, 6.0))),
+                word("長月", None),
+            ]
+        );
+        // 言語モデルにない「9月」のほうが安ければ、そのまま使う
+        let got = with_halfwidth_digits("くがつ", words.clone(), 5.8);
+        assert_eq!(got[1], word("9月", None));
+        // 「９月」が先に並んでいても、「9月」は重ねない
+        let reversed = vec![word("９月", Some((2, 6.0))), word("9月", None)];
+        assert_eq!(with_halfwidth_digits("くがつ", reversed, 6.5).len(), 2);
+        assert_eq!(with_halfwidth_digits("9がつ", words.clone(), 6.5), words);
     }
 
     // ひらがな、カタカナのエントリーが自動的に入るようにする。
