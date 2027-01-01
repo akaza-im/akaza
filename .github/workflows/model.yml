@@ -28,6 +28,9 @@ on:
 
 jobs:
   build:
+    # リリースの PR は Cargo.lock の版が変わるだけで、同じ確認は tag push のときに動くので省く。
+    # build を省くと、needs でつながる deb と test-deb も動かない。
+    if: ${{ !startsWith(github.head_ref, 'tagpr-from-') }}
     runs-on: ubuntu-latest
     permissions:
       # default-model/Makefile が使う unidic-mirror は draft release で、write がないと見えない
