@@ -31,7 +31,7 @@
 | `rsmarisa` | 登録した語だけが見つかる。保存しても同じ | 5,000 | 0 |
 | `rsmarisa` と C++ 版の比較 | 同じ語から作ったファイルが一致する | 3,000 | 0 |
 
-キー操作は、1 回につき最大 30 個の操作を続けて送る。変換には、決まった規則で結果を返すテスト用のエンジンを使った。そのため、本物の変換エンジンが数字を変える誤りは、このテストでは見つからない。
+キー操作は、1 回につき最大 29 個の操作を続けて送る (1 つの操作が複数のキーのこともある)。変換には、決まった規則で結果を返すテスト用のエンジンを使った。そのため、本物の変換エンジンが数字を変える誤りは、このテストでは見つからない。
 
 ### 見つかった不具合
 
@@ -99,9 +99,14 @@ mac 版のキー操作は Swift で別に作ってあり、このテストでは
 ## 再実行の手順
 
 ```bash
-# ランダムテスト。名前が random_ で始まるもの。回数は PROPTEST_CASES で変える
-PROPTEST_CASES=50000 cargo test --release -p akaza-session --test integration random_
-PROPTEST_CASES=20000 cargo test --release -p libakaza --lib random_
+# ランダムテスト。上の表と同じ回数にしてある。全機能の 20 万回は、5 万回を 4 つ同時に流した
+PROPTEST_CASES=50000 cargo test --release -p akaza-session --test integration random_keys_keep
+PROPTEST_CASES=50000 cargo test --release -p akaza-session --test integration random_keys_leave
+PROPTEST_CASES=200000 cargo test --release -p akaza-session --test integration random_keys_with
+PROPTEST_CASES=200000 cargo test --release -p libakaza --lib romkan::random_tests
+PROPTEST_CASES=20000 cargo test --release -p libakaza --lib random_user
+PROPTEST_CASES=20000 cargo test --release -p libakaza --lib random_pairs
+PROPTEST_CASES=5000 cargo test --release -p libakaza --lib random_dict
 
 # ファジング。nightly の Rust と cargo-fuzz が要る
 RUSTFLAGS="--cfg fuzzing" cargo run --manifest-path fuzz/Cargo.toml --bin make_corpus
