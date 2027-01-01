@@ -1153,3 +1153,50 @@ fn test_emoji_is_off_when_colon_is_kana() {
     assert_eq!(t.screen.preedit, "ね");
     assert!(t.screen.candidates.is_empty());
 }
+
+/// 入力の途中では、テンキーの数字と記号も読みに入る。入力していないときはアプリケーションに渡す
+#[test]
+fn test_keypad_in_composition() {
+    let mut t = Harness::new();
+    assert!(!t.send_key("KP_2"));
+    t.type_text("dai");
+    t.press("KP_2");
+    t.press("KP_Decimal");
+    t.press("KP_3");
+    assert_eq!(t.screen.preedit, "だい2.3");
+
+    // 2 回目の Space のあとは、今までどおり候補の番号になる
+    let mut t = Harness::new();
+    t.type_text("watasi");
+    t.press("space");
+    t.press("space");
+    t.press("KP_2");
+    assert_eq!(t.screen.committed, "わたし");
+}
+
+/// かな入力のキーに数字があるときは、テンキーの数字をかなにしない
+#[test]
+fn test_keypad_in_kana_layout() {
+    let mut t = Harness::with_config(|config| {
+        config.romkan = config.romkan.replace("default.json", "kana.json");
+    });
+    t.type_text("3");
+    assert_eq!(t.screen.preedit, "あ");
+    assert!(!t.send_key("KP_3"));
+    assert_eq!(t.screen.preedit, "あ");
+}
+
+/// 「A4」のような大文字と数字のあとは、かなとして変換する
+#[test]
+fn test_uppercase_code_before_kana() {
+    let mut t = Harness::new();
+    t.type_text("A4saizu");
+    assert_eq!(t.screen.preedit, "A4さいず");
+    t.press("space");
+    assert!(t.screen.preedit.starts_with("A4"), "{}", t.screen.preedit);
+
+    let mut t = Harness::new();
+    t.type_text("A4");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "A4");
+}

@@ -68,6 +68,18 @@ const WORDS_AFTER_UNIT: [&str; 19] = [
     "ika", "gurai", "kurai", "hodo", "nara",
 ];
 
+/// 「A4」「PS5」のような、大文字と数字の並びの長さ。なければ 0
+fn uppercase_code_len(src: &str) -> usize {
+    let digits = src.trim_start_matches(|c: char| c.is_ascii_uppercase());
+    if digits.len() == src.len() || !starts_with_digit(digits) {
+        return 0;
+    }
+    src.len()
+        - digits
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .len()
+}
+
 fn starts_with_digit(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_digit())
 }
@@ -260,6 +272,8 @@ impl RomKanConverter {
             '/' if self.is_symbol("/", "・") => ends_with_digit(head) && starts_with_digit(tail),
             // AZIK では「:」で長音を入れる
             ':' if self.is_symbol(":", "ー") => ends_with_digit(head) && starts_with_digit(tail),
+            // 「A4」「PS5」
+            'A'..='Z' if self.is_romaji() && uppercase_code_len(rest) > 0 => true,
             'a'..='z' | 'A'..='Z' if self.is_romaji() => return self.literal_letters(head, rest),
             _ => false,
         };
@@ -365,6 +379,21 @@ impl RomKanConverter {
     /// `key` が、標準の表のとおりの記号に割り当てられているかどうか。かな入力では、かなのキー
     fn is_symbol(&self, key: &str, kana: &str) -> bool {
         self.romkan_map.get(key).is_some_and(|it| it == kana)
+    }
+
+    /// 大文字で始まり、全体を英字のまま入力するローマ字かどうか。
+    ///
+    /// 「IME」や「Android」はそのまま入力し、「A4saizu」は「A4」のあとをかなにする。
+    /// 「K8s」「I18n」のように、母音がなければかなではない
+    pub fn is_latin_input(&self, src: &str) -> bool {
+        let code_len = uppercase_code_len(src);
+        let is_code_with_kana = code_len > 0
+            && self.is_romaji()
+            && src[code_len..]
+                .split(|c: char| !c.is_ascii_lowercase())
+                .next()
+                .is_some_and(|it| it.contains(['a', 'i', 'u', 'e', 'o']));
+        src.starts_with(|c: char| c.is_ascii_uppercase()) && !is_code_with_kana
     }
 
     /// `src` の末尾の文字を、かなにせずに残しているかどうか
@@ -739,6 +768,10 @@ mod tests {
             ("3kmaruita", "3kmあるいた"),
             ("10kgyaseta", "10kgやせた"),
             ("2000kcalno", "2000kcalの"),
+            ("A4saizu", "A4さいず"),
+            ("kamihaB5de", "かみはB5で"),
+            ("PS5wo", "PS5を"),
+            ("Kyou3ji", "きょう3じ"),
             ("3kai", "3かい"),
             ("3kyaku", "3きゃく"),
             ("3gatsu", "3がつ"),
@@ -773,6 +806,20 @@ mod tests {
         assert_eq!(converter.remove_last_char("3km"), "3k");
         assert_eq!(converter.remove_last_char("1e5"), "1e");
         assert_eq!(converter.split_pending_n("10km/min"), ("10km/min", ""));
+
+        for (src, expected) in [
+            ("IME", true),
+            ("Android", true),
+            ("A4", true),
+            ("H2O", true),
+            ("A4s", true),
+            ("A4sa", false),
+            ("I18n", true),
+            ("K8s", true),
+            ("a4", false),
+        ] {
+            assert_eq!(converter.is_latin_input(src), expected, "{src}");
+        }
 
         // AZIK の「km」は「かも」、かな入力の数字はかな
         let azik = RomKanConverter::new("../romkan/azik.json")?;

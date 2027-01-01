@@ -420,9 +420,7 @@ impl InputState {
             let yomi = self.get_raw_input().to_string();
 
             // 先頭が大文字なケースと、URL っぽい文字列のときは変換処理を実施しない。
-            if (!yomi.is_empty()
-                && yomi.starts_with(|c: char| c.is_ascii_uppercase())
-                && self.force_selected_clause.is_empty())
+            if (self.romkan.is_latin_input(&yomi) && self.force_selected_clause.is_empty())
                 || yomi.starts_with("https://")
                 || yomi.starts_with("http://")
             {
@@ -970,7 +968,7 @@ impl InputState {
     pub fn precomposition_text(&self) -> String {
         // 先頭文字が大文字な場合は、そのまま返す。
         // "IME" などと入力された場合は、それをそのまま返すようにする。
-        if self.raw_input.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if self.romkan.is_latin_input(&self.raw_input) {
             return self.raw_input.clone();
         }
         self.to_kana_in_input_mode(&self.raw_input)
@@ -981,7 +979,7 @@ impl InputState {
     /// hogen と入力された場合は "ほげn" と表示する。hogena となったら "ほげな"、
     /// hogenn となったら "ほげん" になるので、先に「ん」と表示すると、あとで変わって気持ち悪く感じる。
     fn precomposition_preedit(&self) -> String {
-        if self.raw_input.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if self.romkan.is_latin_input(&self.raw_input) {
             return self.raw_input.clone();
         }
         let (fixed, pending) = self.romkan.split_pending_n(&self.raw_input);

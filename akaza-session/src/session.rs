@@ -217,6 +217,17 @@ impl Session {
                     return false;
                 }
 
+                // 入力の途中では、テンキーの数字と記号も読みに入れる。アプリケーションに渡すと、
+                // 確定していない文字より前に入ってしまう
+                let keyval = match keypad_char(keyval) {
+                    Some(ch)
+                        if !self.state.get_raw_input().is_empty()
+                            && self.state.romkan.to_hiragana("3") == "3" =>
+                    {
+                        ch as u32
+                    }
+                    _ => keyval,
+                };
                 if ('!' as u32) <= keyval && keyval <= ('~' as u32) {
                     trace!(
                         "Insert new character to preedit: '{}'",
@@ -777,6 +788,14 @@ fn is_modifier_key(keyval: u32) -> bool {
         // Mode_switch と Num_Lock
         | 0xff7e | 0xff7f
     )
+}
+
+/// テンキーの数字と記号 (KP_Multiply から KP_9 までと KP_Equal)
+fn keypad_char(keyval: u32) -> Option<char> {
+    match keyval {
+        0xffaa..=0xffb9 | 0xffbd => char::from_u32(keyval - 0xff80),
+        _ => None,
+    }
 }
 
 /// keyval を char に安全に変換する
