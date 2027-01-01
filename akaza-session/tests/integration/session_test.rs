@@ -178,11 +178,76 @@ fn test_candidates_follow_segmentation() {
     assert_eq!(t.screen.candidates, ["木"]);
 }
 
+/// 変換した直後の数字は、候補の番号ではなく、続きの文字として入力する
+#[test]
+fn test_number_after_conversion() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.press("2");
+    assert_eq!(t.screen.committed, "記者");
+    assert_eq!(t.screen.preedit, "2");
+
+    // テンキーの数字は、アプリケーションが確定した文字の後ろに入力する
+    const KP_2: u32 = 0xffb2;
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    assert!(!t.session.process_key_event(&mut t.screen, KP_2, 0, 0));
+    assert_eq!(t.screen.committed, "記者");
+    assert_eq!(t.screen.preedit, "");
+
+    // Space を離したときや、Shift だけを押したときも、変換した直後のまま
+    const RELEASE: u32 = 1 << 30;
+    const SHIFT_L: u32 = 0xffe1;
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.session.process_key_event(&mut t.screen, 0x20, 0, RELEASE);
+    t.session.process_key_event(&mut t.screen, SHIFT_L, 0, 0);
+    t.press("2");
+    assert_eq!(t.screen.committed, "記者");
+}
+
+/// 候補を選ぶ操作をしたあとは、数字で候補を選べる
+#[test]
+fn test_select_candidate_by_number() {
+    for key in ["space", "Down", "Up"] {
+        let mut t = Harness::new();
+        t.type_text("kisya");
+        t.press("space");
+        t.press(key);
+        t.press("2");
+        assert_eq!(t.screen.committed, "", "{key}");
+        assert_eq!(t.screen.preedit, "汽車", "{key}");
+    }
+
+    // 候補の一覧のボタンでページを送ったときも同じ
+    let mut t = Harness::new();
+    t.type_text("kazu");
+    t.press("space");
+    t.session.page_down(&mut t.screen);
+    t.press("2");
+    assert_eq!(t.screen.committed, "");
+    assert_eq!(t.screen.preedit, "千");
+
+    // 打ち直して変換すると、また文字の入力になる
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.press("space");
+    t.press("BackSpace");
+    t.press("space");
+    t.press("2");
+    assert_eq!(t.screen.committed, "記者");
+}
+
 /// 候補が 1 ページに収まらないときの選択
 #[test]
 fn test_candidate_pages() {
     let mut t = Harness::new();
     t.type_text("kazu");
+    t.press("space");
     t.press("space");
     t.press("3");
     assert_eq!(t.screen.preedit, "三");
