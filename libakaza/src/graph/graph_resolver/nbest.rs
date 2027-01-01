@@ -95,8 +95,8 @@ impl Limit {
     }
 }
 
-/// 入力した数字 `typed` が、`surface` に順番どおり残っているか。全角でもよい
-fn keeps_digits(surface: &str, typed: &[char]) -> bool {
+/// 入力した文字 `typed` が、`surface` に順番どおり残っているか。全角でもよい
+fn keeps_typed(surface: &str, typed: &[char]) -> bool {
     let mut rest = typed.iter();
     let mut next = rest.next();
     for c in normalize(surface).chars() {
@@ -105,6 +105,17 @@ fn keeps_digits(surface: &str, typed: &[char]) -> bool {
         }
     }
     next.is_none()
+}
+
+/// 読みにある数字と記号のうち、選び直しで変えてはいけないもの。
+///
+/// 数字と記号は別々に確かめる。「19-18」が「十九-十八」になっていても、「-」は守る。
+fn chars_to_keep(first: &str, yomi: &str) -> Vec<Vec<char>> {
+    [char::is_ascii_digit, char::is_ascii_punctuation]
+        .into_iter()
+        .map(|is_target: fn(&char) -> bool| yomi.chars().filter(is_target).collect())
+        .filter(|typed: &Vec<char>| keeps_typed(first, typed))
+        .collect()
 }
 
 /// 経路上のノードと、その終了位置のノードの一覧
@@ -149,11 +160,10 @@ impl<'a> Search<'a> {
         }
         found.sort_by(|a, b| a.0.rerank_cost.total_cmp(&b.0.rerank_cost));
 
-        let typed_digits: Vec<char> = (found.first()?.1.iter())
-            .flat_map(|step| step.node.yomi().chars())
-            .filter(char::is_ascii_digit)
+        let yomi: String = (found.first()?.1.iter())
+            .map(|step| step.node.yomi())
             .collect();
-        let first_keeps_digits = keeps_digits(&first, &typed_digits);
+        let kept = chars_to_keep(&first, &yomi);
 
         let mut candidates: Vec<RescoringPath> = Vec::with_capacity(MAX_CANDIDATES);
         let mut indexes = Vec::with_capacity(MAX_CANDIDATES);
@@ -165,8 +175,8 @@ impl<'a> Search<'a> {
             let is_first = surface == first;
             if candidates.iter().any(|it| it.surface == surface)
                 || (indexes.len() >= MAX_CANDIDATES && !is_first)
-                // 「007」を「七」にするような、打った数字が消える候補には変えない
-                || (first_keeps_digits && !keeps_digits(&surface, &typed_digits))
+                // 「007」を「七」に、「3.5」を「3・5」にするような、打った数字や記号が消える候補には変えない
+                || !kept.iter().all(|typed| keeps_typed(&surface, typed))
             {
                 continue;
             }
@@ -376,12 +386,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typed_digits_must_remain_in_order() {
+    fn typed_must_remain_in_order() {
         let typed = ['0', '7'];
-        assert!(keeps_digits("07号", &typed));
-        assert!(keeps_digits("０７号", &typed));
-        assert!(!keeps_digits("七号", &typed));
-        assert!(!keeps_digits("70号", &typed));
-        assert!(keeps_digits("七号", &[]));
+        assert!(keeps_typed("07号", &typed));
+        assert!(keeps_typed("０７号", &typed));
+        assert!(!keeps_typed("七号", &typed));
+        assert!(!keeps_typed("70号", &typed));
+        assert!(keeps_typed("七号", &[]));
+    }
+
+    #[test]
+    fn digits_and_symbols_are_kept_separately() {
+        let none: Vec<char> = vec![];
+        assert_eq!(
+            chars_to_keep("3.5倍", "3.5ばい"),
+            [vec!['3', '5'], vec!['.']]
+        );
+        assert_eq!(chars_to_keep("十九-十八", "19-18"), [vec!['-',]]);
+        assert_eq!(chars_to_keep("19～18", "19-18"), [vec!['1', '9', '1', '8']]);
+        assert_eq!(chars_to_keep("記者", "きしゃ"), [none.clone(), none]);
     }
 }
