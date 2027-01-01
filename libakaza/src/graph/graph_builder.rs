@@ -527,8 +527,18 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 let is_symbol = match segmented_yomi.as_str() {
                     "(" | ")" => is_numeric_parenthesis(yomi, start),
                     "+" | "-" | "." | "," => {
+                        // 「-.5」の「-」も数字に付いたものとみなす
+                        let next = &yomi[*end_pos..];
                         yomi[..start].ends_with(|c: char| c.is_ascii_digit())
-                            || yomi[*end_pos..].starts_with(|c: char| c.is_ascii_digit())
+                            || next.starts_with(|c: char| c.is_ascii_digit())
+                            || next
+                                .strip_prefix('.')
+                                .is_some_and(|it| it.starts_with(|c: char| c.is_ascii_digit()))
+                    }
+                    // 「12/31」「10km/h」
+                    "/" => {
+                        yomi[..start].ends_with(|c: char| c.is_ascii_alphanumeric())
+                            && yomi[*end_pos..].starts_with(|c: char| c.is_ascii_alphanumeric())
                     }
                     _ => false,
                 };
@@ -800,6 +810,7 @@ mod tests {
         let graph_builder = GraphBuilder::new(
             HashmapVecKanaKanjiDict::new(HashMap::from([
                 ("(".to_string(), vec!["（".to_string()]),
+                ("/".to_string(), vec!["・".to_string()]),
                 (")".to_string(), vec!["）".to_string()]),
                 (".".to_string(), vec!["．".to_string(), ".".to_string()]),
             ])),
@@ -820,6 +831,8 @@ mod tests {
             ("1)", ")", true),
             ("にん)", ")", false),
             ("(1にん)", "(", false),
+            ("km/h", "/", true),
+            ("あ/い", "/", false),
             ("3.1", ".", true),
             ("(あ", "(", false),
             ("あ.", ".", false),
