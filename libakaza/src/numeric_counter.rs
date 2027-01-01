@@ -672,6 +672,92 @@ fn parse_kana_number_exact(s: &str) -> Option<i64> {
     i64::try_from(total).ok()
 }
 
+/// 小数点のあとの 1 桁ずつの読み。「れい」と「ろく」のように、先に一致したものを使う
+const KANA_DIGITS: [(&str, char); 15] = [
+    ("きゅう", '9'),
+    ("れい", '0'),
+    ("ぜろ", '0'),
+    ("いち", '1'),
+    ("さん", '3'),
+    ("よん", '4'),
+    ("ろく", '6'),
+    ("なな", '7'),
+    ("しち", '7'),
+    ("はち", '8'),
+    ("まる", '0'),
+    ("に", '2'),
+    ("し", '4'),
+    ("ご", '5'),
+    ("く", '9'),
+];
+/// 小数に続く語。「れいてんごう」のような、数ではない読みを小数にしないために確かめる
+const WORDS_AFTER_DECIMAL: [&str; 28] = [
+    "の",
+    "を",
+    "は",
+    "が",
+    "に",
+    "で",
+    "と",
+    "も",
+    "や",
+    "から",
+    "まで",
+    "より",
+    "くらい",
+    "ぐらい",
+    "ぱーせんと",
+    "びょう",
+    "じかん",
+    "めーとる",
+    "せんち",
+    "みり",
+    "きろ",
+    "ぐらむ",
+    "りっとる",
+    "ど",
+    "ばい",
+    "かける",
+    "たす",
+    "です",
+];
+
+/// 「れいてんご」(0.5) や「さんてんいちよん」(3.14) のような、かなで打った小数を `yomi` の先頭から探す。
+///
+/// 読みの長さと、算用数字の表記を返す。`head` は `yomi` の前の読み。「3点になった」の「さんてんに」
+/// のように、助詞と区別できないものは小数にしない。
+pub fn parse_kana_decimal(head: &str, yomi: &str) -> Option<(usize, String)> {
+    let is_start = head.is_empty()
+        || head.ends_with([
+            'は', 'が', 'を', 'の', 'に', 'で', 'と', 'や', 'も', '、', '。', '(',
+        ])
+        || head.ends_with("やく");
+    if !is_start {
+        return None;
+    }
+    let (integer, tail) = yomi.split_once("てん")?;
+    let value = match integer {
+        "れい" | "ぜろ" => 0,
+        // 「視点後」「句点後」「発展後」
+        "し" | "く" | "はっ" => return None,
+        "いっ" => 1,
+        _ => parse_kana_number_exact(integer)?,
+    };
+
+    let mut digits = String::new();
+    let mut rest = tail;
+    while let Some((kana, digit)) = KANA_DIGITS.iter().find(|(kana, _)| rest.starts_with(kana)) {
+        digits.push(*digit);
+        rest = &rest[kana.len()..];
+    }
+    let is_ambiguous = value != 0
+        && matches!(digits.as_str(), "2" | "4" | "9")
+        && tail.chars().count() - rest.chars().count() == 1;
+    let is_end = rest.is_empty() || WORDS_AFTER_DECIMAL.iter().any(|it| rest.starts_with(it));
+    (!digits.is_empty() && !is_ambiguous && is_end)
+        .then(|| (yomi.len() - rest.len(), format!("{value}.{digits}")))
+}
+
 pub fn parse_numeric_prefix_surface(s: &str) -> Option<NumericPrefix> {
     parse_ascii_or_fullwidth_digits_prefix(s).or_else(|| parse_kanji_number_prefix(s))
 }
@@ -815,6 +901,33 @@ pub fn normalize_counter_key_for_user_stats(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_kana_decimal() {
+        for (head, yomi, expected) in [
+            ("", "れいてんご", Some("0.5")),
+            ("", "ぜろてんれいご", Some("0.05")),
+            ("", "れいてんごぜろ", Some("0.50")),
+            ("", "さんてんいちよん", Some("3.14")),
+            ("", "いってんごばい", Some("1.5")),
+            ("", "じゅってんご", Some("10.5")),
+            ("", "れいてんにの", Some("0.2")),
+            ("しりょくは", "いってんにの", None),
+            ("しりょくは", "いってんごです", Some("1.5")),
+            ("えんしゅうりつは", "さんてんいちよん", Some("3.14")),
+            ("", "さんてんに", None),
+            ("", "さんてんになった", None),
+            ("", "さんてんせっと", None),
+            ("", "ひゃくてんまんてん", None),
+            ("", "さんてんいか", None),
+            ("", "れいてんごう", None),
+            ("", "してんご", None),
+            ("てい", "れいてんご", None),
+        ] {
+            let got = parse_kana_decimal(head, yomi).map(|(_, surface)| surface);
+            assert_eq!(got.as_deref(), expected, "{head} {yomi}");
+        }
+    }
 
     #[test]
     fn test_parse_numeric_prefix_surface() {
