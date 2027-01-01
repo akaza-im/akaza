@@ -126,7 +126,11 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
     let ichidan = [
         "ru", "ta", "te", "ma", "na", "re", "ra", "ro", "yo", "sa", "tu", "tsu", "zu",
     ];
-    // 「10mgaru」「10mgamaru」(ある、余る) のあと。「100mgaru-to」は「100m がルート」
+    // 「ルート」「累計」「留守」のほかは、「ru」で始まれば「ある」とみなす。「ruiha」は「あるいは」
+    let is_aru = rest.starts_with("ru")
+        && !["ru-", "rui", "rusu"].iter().any(|it| rest.starts_with(it))
+        || rest.starts_with("ruiha");
+    // 「10mgari」「10mgamaru」(あり、余る) のあと。「100mgari-do」は「100m がリード」
     let is_end = |rest: &str| {
         !rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
             || [
@@ -135,12 +139,13 @@ fn starts_with_verb_without_a(rest: &str) -> bool {
             .iter()
             .any(|next| rest.starts_with(next))
     };
-    [
-        "rima", "rina", "risou", "rieru", "reba", "rou", "tta", "tte", "wase",
-    ]
-    .iter()
-    .any(|it| rest.starts_with(it))
-        || ["ru", "ri", "maru"]
+    is_aru
+        || [
+            "rima", "rina", "risou", "rieru", "reba", "rou", "tta", "tte", "wase",
+        ]
+        .iter()
+        .any(|it| rest.starts_with(it))
+        || ["ri", "maru"]
             .iter()
             .filter_map(|it| rest.strip_prefix(it))
             .any(is_end)
@@ -1051,6 +1056,10 @@ mod tests {
             ("100mgari-do", "100mがりーど"),
             ("100mgarekidai", "100mがれきだい"),
             ("100mgari", "100mgあり"),
+            ("10mgarunndesu", "10mgあるんです"),
+            ("10mgaruiha", "10mgあるいは"),
+            ("100mgaru-to", "100mがるーと"),
+            ("100mgaruikei", "100mがるいけい"),
             ("100mgarimasu", "100mgあります"),
             ("1mgatari", "1mgあたり"),
             // 母音で始まる語の前の単位
