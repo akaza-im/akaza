@@ -1200,3 +1200,112 @@ fn test_uppercase_code_before_kana() {
     t.press("space");
     assert_eq!(t.screen.preedit, "A4");
 }
+
+/// 入力モードを切り替えたら、表示しているとおりに確定する。選んでいないサジェストは使わない
+#[test]
+fn test_change_input_mode_commits_preedit() {
+    for (typed, expected) in [("kisya", "きしゃ"), ("ki", "き")] {
+        let mut t = Harness::new();
+        t.type_text(typed);
+        t.press("Muhenkan");
+        assert_eq!(t.screen.committed, expected);
+        assert_eq!(t.screen.preedit, "");
+        assert!(t.learned().is_empty());
+    }
+
+    // 変換していれば、変換結果を確定する
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.press("Muhenkan");
+    assert_eq!(t.screen.committed, "記者");
+    assert_eq!(t.learned(), ["記者"]);
+}
+
+/// サジェストを選んでから文節の長さや位置を変えたら、その文節の候補を選べる
+#[test]
+fn test_edit_clauses_of_selected_suggestion() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("Tab");
+    assert_eq!(t.screen.preedit, "木社");
+    t.press("S-Right");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("きし"));
+    assert_eq!(t.screen.candidates, ["きし"]);
+    // 空白がアプリケーションに渡ると、確定していない文字より前に入る
+    t.press("space");
+    assert_eq!(t.screen.preedit, "きしゃ");
+
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("Tab");
+    t.press("Right");
+    assert_eq!(t.screen.preedit, "木社");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("しゃ"));
+    assert_eq!(t.screen.candidates, ["社"]);
+}
+
+/// 文節の長さを変えたあとも、Escape と BackSpace を 1 回押せば読みに戻る
+#[test]
+fn test_cancel_after_changing_clause_length() {
+    for key in ["Escape", "BackSpace"] {
+        let mut t = Harness::new();
+        t.type_text("watasino");
+        t.press("space");
+        t.press("S-Left");
+        t.press(key);
+        assert_eq!(t.screen.preedit, "わたしの");
+        assert!(t.screen.candidates.is_empty());
+        t.press("Return");
+        assert_eq!(t.screen.committed, "わたしの");
+        assert!(t.learned().is_empty());
+    }
+}
+
+/// ほかの文節に移って戻ったら、選んでいた候補から続ける
+#[test]
+fn test_return_to_clause_with_selected_candidate() {
+    let mut t = Harness::new();
+    t.type_text("watasino");
+    t.press("space");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "渡しの");
+    t.press("Right");
+    assert_eq!(t.screen.cursor_pos, 0);
+    t.press("Left");
+    assert_eq!(t.screen.cursor_pos, 1);
+    t.press("space");
+    assert_eq!(t.screen.preedit, "わたしの");
+}
+
+/// 数字で候補を選んだら、一覧のカーソルも動く
+#[test]
+fn test_number_moves_cursor() {
+    let mut t = Harness::new();
+    t.type_text("kisya");
+    t.press("space");
+    t.press("space");
+    t.press("1");
+    assert_eq!(t.screen.preedit, "記者");
+    assert_eq!(t.screen.cursor_pos, 0);
+}
+
+/// 変換結果が変わらない n を打ったときも、一覧の読みを preedit に合わせる
+#[test]
+fn test_auxiliary_text_follows_pending_n() {
+    let mut t = Harness::new();
+    t.type_text("honn");
+    assert_eq!(t.screen.preedit, "ほん");
+    assert_eq!(t.screen.auxiliary_text.as_deref(), Some("ほん"));
+}
+
+/// カタカナモードで、サジェストがひらがなだけのときも、F6 でひらがなになる
+#[test]
+fn test_convert_to_hiragana_in_katakana_mode() {
+    let mut t = Harness::new();
+    t.press("C-S-k");
+    t.type_text("sora");
+    assert_eq!(t.screen.preedit, "ソラ");
+    t.press("F6");
+    assert_eq!(t.screen.preedit, "そら");
+}

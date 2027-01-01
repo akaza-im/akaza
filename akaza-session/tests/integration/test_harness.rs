@@ -296,6 +296,7 @@ fn keyval_from_name(name: &str) -> Option<u32> {
         "KP_2" => 0xffb2,
         "KP_3" => 0xffb3,
         "KP_Decimal" => 0xffae,
+        "F6" => 0xffc3,
         "F7" => 0xffc4,
         "F10" => 0xffc7,
         "Muhenkan" => 0xff22,
