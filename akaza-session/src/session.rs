@@ -106,6 +106,8 @@ impl Session {
         }
         self.state
             .select_candidate(ui, self.state.candidates.cursor_pos());
+        // 候補の一覧 の表示を更新する
+        self.state.update_candidates(ui, true);
 
         true
     }
@@ -341,8 +343,9 @@ impl Session {
     pub fn set_input_mode(&mut self, ui: &mut dyn Frontend, input_mode: &InputMode) {
         info!("Changing input mode to : {:?}", input_mode);
 
-        // 変換候補をいったんコミットする。
-        self.commit_candidate(ui);
+        // 入力中の内容を、表示しているとおりに確定する。
+        // サジェストの表示中は、選んでいない候補が `clauses` に入っている
+        self.commit(ui);
 
         ui.update_input_mode(input_mode);
 
@@ -706,6 +709,8 @@ impl Session {
         self.state.clear_force_selected_clause(ui);
         self.state
             .set_clauses(ui, vec![Vec::from([candidate.clone()])]);
+        // 変換結果が変わらなくても、カタカナなどで表示していた読みを変換結果にする
+        self.state.update_preedit(ui);
 
         // 補助テキストに読みを設定
         self.state.set_auxiliary_text(ui, &candidate.yomi);

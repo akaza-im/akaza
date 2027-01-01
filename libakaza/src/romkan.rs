@@ -590,7 +590,6 @@ fn can_precede_minus(head: &str) -> bool {
 pub struct RomKanConverter {
     romkan_pattern: Regex,
     romkan_map: HashMap<String, String>,
-    last_char_pattern: Regex,
 }
 
 impl RomKanConverter {
@@ -659,12 +658,10 @@ impl RomKanConverter {
         pattern += ".)";
 
         let romkan_pattern = Regex::new(&pattern).unwrap();
-        let last_char_pattern = Regex::new(&(pattern + "$")).unwrap();
 
         Ok(RomKanConverter {
             romkan_pattern,
             romkan_map,
-            last_char_pattern,
         })
     }
 
@@ -1015,12 +1012,17 @@ impl RomKanConverter {
     }
 
     pub fn remove_last_char(&self, src: &str) -> String {
-        if self.ends_with_literal(src) {
+        if self.is_latin_input(src) || self.ends_with_literal(src) {
             let mut chars = src.chars();
             chars.next_back();
             return chars.as_str().to_string();
         }
-        self.last_char_pattern.replace(src, "").to_string()
+        // 末尾だけを見て探すと、AZIK の「bka」(びんあ) の「ka」のように、前のかなの一部まで消してしまう
+        let start = self.literals(src).last().map_or(0, |it| it.end);
+        let lower = self.normalize(&src[start..]);
+        let last = self.romkan_pattern.find_iter(&lower).last();
+        let end = last.map_or(src.len(), |it| start + it.start());
+        src[..end].to_string()
     }
 }
 
@@ -1649,5 +1651,169 @@ mod tests {
         assert_eq!(custom.to_hiragana("anna"), "あんあ");
         assert_eq!(custom.find_unconverted("anna"), None);
         Ok(())
+    }
+
+    /// 末尾の 1 文字だけを消し、前の文字を崩さない
+    #[test]
+    fn test_remove_last_char_keeps_previous_kana() -> anyhow::Result<()> {
+        let path = detect_resource_path("romkan", "azik.json")?;
+        let azik = RomKanConverter::new(&path)?;
+        // 「bk」は「びん」。「ka」を消して「b」を残してはいけない
+        assert_eq!(azik.to_hiragana("bka"), "びんあ");
+        assert_eq!(azik.remove_last_char("bka"), "bk");
+
+        // 「nn」は「ん」なので、2 文字まとめて消す
+        assert_eq!(azik.to_hiragana("kann"), "かん");
+        assert_eq!(azik.remove_last_char("kann"), "ka");
+
+        // 「nn」は「ん」なので、「na」を消して「n」を残してはいけない
+        let default = RomKanConverter::default_mapping()?;
+        assert_eq!(default.to_hiragana("honna"), "ほんあ");
+        assert_eq!(default.remove_last_char("honna"), "honn");
+
+        // 英字のまま入力しているときは、「ご」とはみなさず 1 文字ずつ消す
+        assert_eq!(default.remove_last_char("Go"), "G");
+        assert_eq!(default.remove_last_char("iPhone"), "iPhon");
+        // 「A4」のあとは、かなとして消す
+        assert_eq!(default.remove_last_char("A4saizu"), "A4sai");
+        Ok(())
+    }
+}
+
+/// どんな入力でも成り立つはずの性質を、ランダムな入力で確かめる
+#[cfg(test)]
+mod random_tests {
+    use std::sync::LazyLock;
+
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
+    use super::*;
+
+    static TABLES: LazyLock<Vec<(&str, RomKanConverter)>> = LazyLock::new(|| {
+        ["default", "azik", "atok", "kana", "tut"]
+            .map(|name| {
+                let path = format!("{}/../romkan/{name}.json", env!("CARGO_MANIFEST_DIR"));
+                (name, RomKanConverter::new(&path).unwrap())
+            })
+            .into()
+    });
+
+    fn table() -> impl Strategy<Value = &'static (&'static str, RomKanConverter)> {
+        (0..TABLES.len()).prop_map(|index| &TABLES[index])
+    }
+
+    fn romaji_table() -> impl Strategy<Value = &'static (&'static str, RomKanConverter)> {
+        let tables: Vec<_> = TABLES.iter().filter(|it| it.1.is_romaji()).collect();
+        select(tables)
+    }
+
+    /// 単位や式の規則にかかりやすい文字の並び
+    fn typed() -> impl Strategy<Value = String> {
+        let word = select(
+            &[
+                "ka", "nn", "n", "sha", "tte", "ga", "ha", "kara", "kg", "mm", "km/h", "mA", "x",
+                "=", "<", "ann", "1", "20", "300", "-", ".", ",", "/", ":", "(", ")", "+", "%",
+                "A", "PS", "i", "e", "th", "bit", "'", "[", " ",
+            ][..],
+        );
+        prop_oneof![
+            3 => prop::collection::vec(word, 0..8).prop_map(|it| it.concat()),
+            1 => "[ -~]{0,12}",
+            1 => "[a-z0-9あ漢ー😀]{0,8}",
+        ]
+    }
+
+    fn digits(text: &str) -> String {
+        text.chars().filter(char::is_ascii_digit).collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// 打った数字は、増えも減りもせず、順番も変わらない
+        #[test]
+        fn random_input_keeps_digits((name, romkan) in romaji_table(), src in typed()) {
+            prop_assert_eq!(digits(&romkan.to_hiragana(&src)), digits(&src), "{} {}", name, src);
+        }
+
+        /// 語にはさまれた数は、桁区切りや小数点も含めて、打ったとおりに残る
+        #[test]
+        fn random_number_is_kept_as_typed(
+            (name, romkan) in romaji_table(),
+            before in "|(ka|no|shi|sann|tte){1,3}",
+            number in "[1-9][0-9]{0,2}(,[0-9]{3}){0,2}(\\.[0-9]{1,3})?|[0-9]{1,2}[:/-][0-9]{1,2}",
+            after in "|(no|wo|kara|tte|ko|nn){1,2}",
+        ) {
+            let src = format!("{before}{number}{after}");
+            let hiragana = romkan.to_hiragana(&src);
+            prop_assert!(hiragana.contains(&number), "{} {} {}", name, src, hiragana);
+        }
+
+        /// かなになるローマ字をつなげると、それぞれのかなをつなげたものになる
+        #[test]
+        fn random_syllables_are_converted_one_by_one(
+            (name, romkan) in romaji_table(),
+            indexes in prop::collection::vec(any::<prop::sample::Index>(), 0..8),
+        ) {
+            let mut syllables: Vec<_> = (romkan.romkan_map.iter())
+                .filter(|(romaji, _)| romaji.bytes().all(|c| c.is_ascii_lowercase()))
+                // 「nn」や「nyo」のように、つなげると別の読み方になるものを除く
+                .filter(|(romaji, _)| romaji.ends_with(is_vowel) && *romaji != "n")
+                .collect();
+            syllables.sort();
+            let chosen: Vec<_> = indexes.iter().map(|it| *it.get(&syllables)).collect();
+            let romaji: String = chosen.iter().map(|it| it.0.as_str()).collect();
+            let kana: String = chosen.iter().map(|it| it.1.as_str()).collect();
+            prop_assert_eq!(romkan.to_hiragana(&romaji), kana, "{} {}", name, romaji);
+        }
+
+        /// BackSpace は末尾だけを消し、続ければ必ず空になる
+        #[test]
+        fn random_backspace_removes_only_the_end((name, romkan) in table(), src in typed()) {
+            let mut rest = src.clone();
+            while !rest.is_empty() {
+                let next = romkan.remove_last_char(&rest);
+                prop_assert!(next.len() < rest.len() && rest.starts_with(&next),
+                    "{} {} {} {}", name, src, rest, next);
+                rest = next;
+            }
+        }
+
+        /// BackSpace で消えるのは、表示しているかなの末尾だけで、残りのかなは変わらない
+        #[test]
+        fn random_backspace_keeps_the_rest(
+            (name, romkan) in romaji_table(),
+            src in "([a-z]{1,2}|ka|kya|sha|nn|tsu|tta|-){1,6}",
+        ) {
+            let shown = romkan.to_hiragana(&src);
+            let rest = romkan.to_hiragana(&romkan.remove_last_char(&src));
+            prop_assert!(shown.starts_with(&rest) && shown != rest, "{} {} {} {}", name, src, shown, rest);
+        }
+
+        /// 英字のまま表示しているときの BackSpace は、かなになる並びでも 1 文字だけ消す
+        #[test]
+        fn random_backspace_in_latin_input(
+            (name, romkan) in romaji_table(),
+            src in "[A-Z]([a-z]{0,4}|[ksthmgrn][aiueo]|[A-Z0-9]){1,3}|(i|e)[BCDFGKPT][a-z]{1,5}",
+        ) {
+            // 「Aka」のように、2 文字目からがかなになるものを除く
+            if romkan.is_latin_input(&src) {
+                prop_assert_eq!(romkan.remove_last_char(&src), &src[..src.len() - 1], "{} {}", name, src);
+            }
+        }
+
+        /// ほかの関数も、どんな入力でも落ちず、結果が入力と食い違わない
+        #[test]
+        fn random_input_is_split_consistently((name, romkan) in table(), src in typed()) {
+            let (fixed, pending) = romkan.split_pending_n(&src);
+            prop_assert_eq!(format!("{fixed}{pending}"), src.clone());
+            romkan.is_latin_input(&src);
+            romkan.possible_prefixes(&src);
+            if let Some(position) = romkan.find_unconverted(&src) {
+                prop_assert!(src.get(position..).is_some_and(|it| !it.is_empty()),
+                    "{} {} {}", name, src, position);
+            }
+        }
     }
 }

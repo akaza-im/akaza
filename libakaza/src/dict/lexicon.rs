@@ -803,4 +803,54 @@ mod tests {
         other_version[7] += 1;
         assert!(Lexicon::from_bytes(other_version).is_err());
     }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// 索引にしても、候補とその順番、言語モデルのコスト、読みの検索結果が変わらない
+        #[test]
+        fn random_dict_is_kept_in_lexicon(
+            dict in prop::collection::hash_map(
+                "[あいかが0-9]{1,4}",
+                prop::collection::vec("[あいアイ亜回a1]{1,3}", 1..5),
+                0..80,
+            ),
+            words in prop::collection::btree_map(
+                "[あいアイ亜回a1]{1,3}/[あいかが0-9]{1,4}|<NUM>回/<NUM>[あかが]",
+                0.0..10.0f32,
+                0..40,
+            ),
+            query in "[あいかが0-9]{0,6}",
+        ) {
+            let words: Vec<_> = words.iter().map(|(key, cost)| (key.as_str(), *cost)).collect();
+            let lm = lm(&words);
+            let lexicon = lexicon(dict.clone(), &words);
+            for (yomi, surfaces) in &dict {
+                let mut expected: Vec<_> = vec![];
+                for surface in surfaces {
+                    let item = (surface.clone(), find_word(&lm, surface, yomi));
+                    if !expected.contains(&item) {
+                        expected.push(item);
+                    }
+                }
+                let found = lexicon.get_scored(yomi, &Unreachable).into_iter();
+                let found: Vec<_> = found.map(|it| (it.surface, it.word_id_and_score)).collect();
+                prop_assert_eq!(found, expected, "{}", yomi);
+            }
+            for (word, _) in &words {
+                let expected = lm.find(word).filter(|_| is_common_word(word));
+                prop_assert_eq!(lexicon.find_common_word(word), expected, "{}", word);
+            }
+            let expected: Vec<_> = (query.char_indices())
+                .map(|(i, c)| query[..i + c.len_utf8()].to_string())
+                .filter(|it| dict.contains_key(it))
+                .collect();
+            prop_assert_eq!(lexicon.common_prefix_search(&query), expected);
+            if !dict.contains_key(&query) {
+                prop_assert!(lexicon.get_scored(&query, &Unreachable).is_empty());
+            }
+        }
+    }
 }

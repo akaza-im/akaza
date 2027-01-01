@@ -362,8 +362,8 @@ impl UserData {
         let mut yomis = unigram_user_stats
             .word_count
             .keys()
-            .filter_map(|it| it.split_once('/'))
-            .map(|(_, yomi)| yomi.to_string())
+            .flat_map(|it| possible_yomis(it))
+            .map(str::to_string)
             .collect::<Vec<_>>();
         // ユーザー辞書の内容も追加
         dict.keys().for_each(|yomi| yomis.push(yomi.to_string()));
@@ -543,7 +543,7 @@ impl UserData {
                 .unigram_user_stats
                 .word_count
                 .keys()
-                .any(|key| key.split_once('/').is_some_and(|(_, it)| it == yomi));
+                .any(|key| possible_yomis(key).any(|it| it == yomi));
         if !is_used {
             self.kana_trie.lock().unwrap().remove(yomi);
         }
@@ -647,6 +647,18 @@ impl UserData {
         self.skip_bigram_user_stats
             .get_cost(words1.skip_bigram, words2.skip_bigram)
     }
+}
+
+/// 学習データのキー「表記/読み」の、読みかもしれない部分をすべて返す。
+///
+/// 「TCP/IP/てぃーしーぴー」と「大晦日/12/31」のように、「/」は表記にも読みにも入るので、キーだけでは
+/// 区切りが決まらない。読みは文節を区切る手がかりに使うだけで、余分にあっても変換の候補は増えないので、
+/// 1 つに決めない。
+fn possible_yomis(key: &str) -> impl Iterator<Item = &str> {
+    (key.match_indices('/'))
+        .filter(|(i, _)| *i > 0)
+        .map(|(i, _)| &key[i + 1..])
+        .filter(|it| !it.is_empty())
 }
 
 #[cfg(test)]
@@ -1329,5 +1341,224 @@ mod tests {
             Some(&vec!["ご情報".to_string()]),
             "旧 SKK-JISYO.user からマイグレーションされるべき"
         );
+    }
+
+    /// 空白や「/」を含む語を覚えても、読み直せる。暗号化しないときも同じ
+    #[test]
+    fn test_words_with_space_and_slash() {
+        for key in [None, Some(&[7u8; 32][..])] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+            let load = || {
+                UserData::load(
+                    &path("unigram.v1.txt"),
+                    &path("bigram.v1.txt"),
+                    &path("skip_bigram.v1.txt"),
+                    &path("compound_dict.v1.txt"),
+                    &path(UNIGRAM_V2_FILE),
+                    &path(BIGRAM_V2_FILE),
+                    &path(SKIP_BIGRAM_V2_FILE),
+                    &path(COMPOUND_DICT_V2_FILE),
+                    key,
+                )
+            };
+            let words = [
+                Candidate::new("にゅーよーく", "New York", 0.0),
+                Candidate::new("てぃーしーぴー", "TCP/IP", 0.0),
+                Candidate::new("くうはく", "\u{3000}", 0.0),
+                // 読みだけ、または表記と読みの両方に「/」がある
+                Candidate::new("12/31", "大晦日", 0.0),
+                Candidate::new("1/2", "1/2", 0.0),
+                Candidate::new("/", "/", 0.0),
+            ];
+            let mut user_data = load();
+            user_data.record_entries(&words);
+            user_data.add_word("あんどおあ", "and/or");
+            user_data.write_user_files().unwrap();
+
+            let loaded = load();
+            for word in &words {
+                let node = WordNode::new(0, &word.surface, &word.yomi, None, false);
+                assert!(loaded.get_unigram_cost(&node).is_some(), "{word:?}");
+                assert!(loaded.kana_trie.lock().unwrap().contains(&word.yomi));
+            }
+            assert_eq!(loaded.dict["あんどおあ"], ["and/or"]);
+
+            // 登録を消しても、学習した語の読みは残る。どちらもなくなれば消える
+            let mut loaded = loaded;
+            loaded.add_word("12/31", "年末");
+            loaded.remove_word("12/31", "年末");
+            assert!(loaded.kana_trie.lock().unwrap().contains("12/31"));
+            loaded.forget(&words[3]);
+            assert!(!loaded.kana_trie.lock().unwrap().contains("12/31"));
+        }
+    }
+}
+
+/// 学習と保存を、ランダムな順番で繰り返して確かめる
+#[cfg(test)]
+mod random_tests {
+    use std::collections::BTreeSet;
+
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
+    use super::*;
+
+    #[derive(Clone, Debug)]
+    enum Operation {
+        Learn(Vec<Candidate>, Vec<Candidate>),
+        LearnPhrase(Vec<Candidate>),
+        Forget(Candidate),
+        ForgetPhrase(Vec<Candidate>),
+        AddWord(String, String),
+        RemoveWord(String, String),
+        SaveAndLoad,
+    }
+
+    fn word() -> impl Strategy<Value = Candidate> {
+        let words = [
+            ("きょう", "今日"),
+            ("きょう", "京"),
+            ("は", "は"),
+            ("わたしの", "私の"),
+            ("3かい", "3回"),
+            ("4かい", "四階"),
+            ("3", "３"),
+            ("。", "。"),
+            ("にゅーよーく", "New York"),
+            ("くうはく", "\u{3000}"),
+            ("てぃーしーぴー", "TCP/IP"),
+            ("かお", "(;_;)"),
+            ("12/31", "大晦日"),
+            ("1/2", "1/2"),
+            ("ひくいち", "C#\"\\"),
+        ];
+        (select(words.to_vec()), prop::bool::weighted(0.2)).prop_map(
+            |((yomi, surface), compound)| Candidate {
+                compound_word: compound,
+                ..Candidate::new(yomi, surface, 0.0)
+            },
+        )
+    }
+
+    fn words() -> impl Strategy<Value = Vec<Candidate>> {
+        prop::collection::vec(word(), 0..5)
+    }
+
+    fn operation() -> impl Strategy<Value = Operation> {
+        prop_oneof![
+            4 => (words(), words()).prop_map(|(words, context)| Operation::Learn(words, context)),
+            2 => words().prop_map(Operation::LearnPhrase),
+            2 => word().prop_map(Operation::Forget),
+            1 => words().prop_map(Operation::ForgetPhrase),
+            1 => word().prop_map(|it| Operation::AddWord(it.yomi, it.surface)),
+            1 => word().prop_map(|it| Operation::RemoveWord(it.yomi, it.surface)),
+            1 => Just(Operation::SaveAndLoad),
+        ]
+    }
+
+    fn load(dir: &Path, key: Option<&[u8]>) -> UserData {
+        let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        let mut user_data = UserData::load(
+            &path("unigram.v1.txt"),
+            &path("bigram.v1.txt"),
+            &path("skip_bigram.v1.txt"),
+            &path("compound_dict.v1.txt"),
+            &path(UNIGRAM_V2_FILE),
+            &path(BIGRAM_V2_FILE),
+            &path(SKIP_BIGRAM_V2_FILE),
+            &path(COMPOUND_DICT_V2_FILE),
+            key,
+        );
+        user_data.load_phrase_history(&path(PHRASE_HISTORY_V2_FILE));
+        user_data
+    }
+
+    /// 覚えている内容を、比べられる形にする
+    fn contents(user_data: &UserData, has_phrases: bool) -> Vec<String> {
+        let counts = |name: &str, counts: &FxHashMap<String, u32>| {
+            let mut lines: Vec<_> = (counts.iter())
+                .map(|(key, count)| format!("{name} {key:?} {count}"))
+                .collect();
+            lines.sort();
+            lines
+        };
+        let mut lines = counts("unigram", &user_data.unigram_user_stats.word_count);
+        lines.extend(counts("bigram", &user_data.bigram_user_stats.word_count));
+        lines.extend(counts("skip", &user_data.skip_bigram_user_stats.word_count));
+        let dict: BTreeSet<_> = (user_data.dict.iter())
+            .flat_map(|(yomi, surfaces)| surfaces.iter().map(move |it| format!("{yomi} {it:?}")))
+            .collect();
+        lines.extend(dict);
+        if has_phrases {
+            lines.extend(
+                (user_data.phrase_history.entries().iter()).map(|it| format!("phrase {it:?}")),
+            );
+        }
+        // 学習した語と登録した語は、どれも読みで区切れる。「3かい」のような数の読みは、
+        // 学習データがなくても区切れるので、比べない
+        let kana_trie = user_data.kana_trie.lock().unwrap();
+        for yomi in [
+            "きょう",
+            "にゅーよーく",
+            "くうはく",
+            "てぃーしーぴー",
+            "12/31",
+            "1/2",
+        ] {
+            lines.push(format!("{yomi} {}", kana_trie.contains(yomi)));
+        }
+        // 変換に使うコストは、回数の合計から計算する
+        for (surface, yomi) in [("今日", "きょう"), ("3回", "3かい")] {
+            let node = WordNode::new(0, surface, yomi, None, false);
+            lines.push(format!("{:?}", user_data.get_unigram_cost(&node)));
+            lines.push(format!("{:?}", user_data.get_bigram_cost(&node, &node)));
+        }
+        lines
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// 保存して読み直しても、覚えている内容は変わらない。暗号化しないときも同じ
+        #[test]
+        fn random_user_data_survives_save_and_load(
+            operations in prop::collection::vec(operation(), 0..12),
+            encrypted: bool,
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let key = encrypted.then_some(&[7u8; 32][..]);
+            let mut user_data = load(dir.path(), key);
+            for operation in operations.into_iter().chain([Operation::SaveAndLoad]) {
+                match operation {
+                    Operation::Learn(words, context) => {
+                        user_data.record_entries_with_context(&words, &LeftContext::new(&context));
+                    }
+                    Operation::LearnPhrase(words) => user_data.record_phrase(&words),
+                    Operation::Forget(word) => {
+                        user_data.forget(&word);
+                        prop_assert!(!user_data.forget(&word), "忘れた語が残っている: {:?}", word);
+                    }
+                    Operation::ForgetPhrase(words) => {
+                        user_data.forget_phrase(&words);
+                    }
+                    Operation::AddWord(yomi, surface) => {
+                        user_data.add_word(&yomi, &surface);
+                    }
+                    Operation::RemoveWord(yomi, surface) => {
+                        user_data.remove_word(&yomi, &surface);
+                    }
+                    Operation::SaveAndLoad => {
+                        let expected = contents(&user_data, encrypted);
+                        user_data.write_user_files().unwrap();
+                        prop_assert_eq!(&contents(&user_data, encrypted), &expected);
+                        // 暗号化しないときは、予測に使う語句を保存しない
+                        user_data = load(dir.path(), key);
+                        prop_assert_eq!(&contents(&user_data, encrypted), &expected);
+                    }
+                }
+            }
+        }
     }
 }

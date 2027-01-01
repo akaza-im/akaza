@@ -394,8 +394,11 @@ impl InputState {
                 .drain(1..=self.prediction_count);
             self.prediction_count = 0;
         }
-        self.suggest_active = false;
         self.suggest_candidate_selected = false;
+        if std::mem::take(&mut self.suggest_active) {
+            // 一覧に並ぶものが、入力全体の変換結果から、文節の候補に変わる
+            self.render_candidates_for_conversion();
+        }
     }
 
     /// ローマ字を、今の文節の区切りの指定と文脈で変換する
@@ -507,7 +510,12 @@ impl InputState {
         self.leave_suggest();
         if let Some(typed) = self.typed_input.take() {
             self.raw_input = typed;
+            // 直した読みの変換結果を、Tab で選べないようにする
+            self.segmentation_alternatives.clear();
+            self.current_segmentation = 0;
         }
+        // 変換をやめるので、区切りの指定を消しても変換し直さない
+        self.force_selected_clause.clear();
         if !self.clauses.is_empty() {
             self.clauses.clear();
             self.on_clauses_change(ui);
@@ -517,7 +525,6 @@ impl InputState {
         }
         self.clear_current_clause(ui);
         self.clear_node_selected(ui);
-        self.clear_force_selected_clause(ui);
     }
 
     /**
@@ -561,6 +568,10 @@ impl InputState {
             .map(|clause| clause.iter().map(|it| it.surface_with_dynamic()).collect())
             .unwrap_or_default();
         self.candidates.set(candidates);
+        // ほかの文節に移って戻ったときも、選んでいた候補から続ける
+        let selected = self.node_selected.get(&self.current_clause);
+        self.candidates
+            .set_cursor_pos(selected.copied().unwrap_or(0));
     }
 
     pub fn get_first_candidates(&self) -> Vec<Candidate> {
@@ -612,28 +623,28 @@ impl InputState {
         Ok(())
     }
 
-    /// 一個右の文節を選択する
-    pub fn select_right_clause(&mut self, ui: &mut dyn Frontend) {
-        if self.clauses.is_empty() {
+    fn select_next_clause(&mut self, ui: &mut dyn Frontend, dir: i32) {
+        if self.clauses.is_empty() || !self.start_editing_clauses(ui) {
             return;
         }
-        let next = next_clause_index(self.current_clause, self.clauses.len(), 1);
+        let next = next_clause_index(self.current_clause, self.clauses.len(), dir);
         if next != self.current_clause {
             self.current_clause = next;
             self.on_current_clause_change(ui);
+        } else {
+            self.update_auxiliary_text(ui);
+            self.refresh_visible_candidates(ui);
         }
+    }
+
+    /// 一個右の文節を選択する
+    pub fn select_right_clause(&mut self, ui: &mut dyn Frontend) {
+        self.select_next_clause(ui, 1);
     }
 
     /// 一個左の文節を選択する
     pub fn select_left_clause(&mut self, ui: &mut dyn Frontend) {
-        if self.clauses.is_empty() {
-            return;
-        }
-        let next = next_clause_index(self.current_clause, self.clauses.len(), -1);
-        if next != self.current_clause {
-            self.current_clause = next;
-            self.on_current_clause_change(ui);
-        }
+        self.select_next_clause(ui, -1);
     }
 
     pub fn adjust_current_clause(&mut self, ui: &mut dyn Frontend) {
@@ -672,7 +683,7 @@ impl InputState {
             // 変換していない入力は、文節が 1 つだけなので、右には伸ばせない
             return;
         }
-        self.convert_correction(ui);
+        self.start_editing_clauses(ui);
         self.current_segmentation = 0;
         self.force_selected_clause = extend_right(&self.clauses, self.current_clause);
         self.on_force_selected_clause_change(ui);
@@ -683,7 +694,6 @@ impl InputState {
         if self.is_prediction_selected() || self.is_emoji_current() {
             return;
         }
-        self.convert_correction(ui);
         let force_selected_clause = if self.is_unconverted_input() {
             // 縮める操作は、ひらがなとして変換し直す指示とみなす。
             // NHK のようにひらがなにならないものと、1 文字で縮められないものは、そのままにする
@@ -691,8 +701,10 @@ impl InputState {
             if yomi.contains(|c: char| c.is_ascii_alphabetic()) || yomi.chars().count() <= 1 {
                 return;
             }
+            self.start_editing_clauses(ui);
             extend_left(&[vec![Candidate::new(&yomi, &yomi, 0_f32)]], 0)
         } else {
+            self.start_editing_clauses(ui);
             extend_left(&self.clauses, self.current_clause)
         };
         self.current_segmentation = 0;
@@ -701,13 +713,22 @@ impl InputState {
         self.refresh_visible_candidates(ui);
     }
 
-    /// 打ち間違いを直した変換結果を選んでいたら、文節を伸縮する前に、直したローマ字の変換に移る
-    fn convert_correction(&mut self, ui: &mut dyn Frontend) {
-        if self.accept_correction()
-            && let Err(e) = self.henkan(ui)
-        {
-            error!("convert_correction: henkan failed: {}", e);
+    /// サジェストから選んだ変換結果を、文節ごとに候補を選んだり伸縮したりできるようにする。
+    ///
+    /// 打ち間違いを直したものは、直したローマ字の変換に移る。予測は、文節が入力した読みの範囲と
+    /// 合わないので何もせず、`false` を返す
+    fn start_editing_clauses(&mut self, ui: &mut dyn Frontend) -> bool {
+        if self.is_prediction_selected() {
+            return false;
         }
+        if self.accept_correction() {
+            if let Err(e) = self.henkan(ui) {
+                error!("start_editing_clauses: henkan failed: {}", e);
+            }
+            self.render_candidates_for_conversion();
+        }
+        self.leave_suggest();
+        true
     }
 
     /// サジェストの `index` 番目の変換結果を選ぶ
@@ -728,7 +749,8 @@ impl InputState {
     /// サジェスト中に次の k-best パターンを選択する
     pub fn suggest_select_next(&mut self, ui: &mut dyn Frontend) -> bool {
         if self.segmentation_alternatives.len() <= 1 {
-            return false;
+            // 選んでいるときは確定していない文字があるので、キーをアプリケーションに渡さない
+            return self.suggest_candidate_selected;
         }
         if self.candidates.cursor_down() {
             self.select_suggestion(ui, self.candidates.cursor_pos());
@@ -739,7 +761,8 @@ impl InputState {
     /// サジェスト中に前の k-best パターンを選択する
     pub fn suggest_select_prev(&mut self, ui: &mut dyn Frontend) -> bool {
         if self.segmentation_alternatives.len() <= 1 {
-            return false;
+            // 選んでいるときは確定していない文字があるので、キーをアプリケーションに渡さない
+            return self.suggest_candidate_selected;
         }
         if self.candidates.cursor_up() {
             self.select_suggestion(ui, self.candidates.cursor_pos());
@@ -826,6 +849,8 @@ impl InputState {
         self.clear_node_selected(ui);
 
         self.update_preedit(ui);
+        // 「にほn」と「にほん」のように、変換結果が同じでも読みの表示は変わることがある
+        self.update_auxiliary_text(ui);
 
         let visible = !self.live_conversion && !self.candidates.is_empty();
         self.update_candidates(ui, visible);
