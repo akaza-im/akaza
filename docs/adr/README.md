@@ -40,3 +40,4 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0026](0026-slash-to-middle-dot.md) | 標準のローマ字テーブルで「/」キーを「・」にする | Accepted |
 | [0027](0027-common-words-in-lexicon.md) | 変換のたびに引く unigram を、辞書の索引にも入れる | Accepted |
 | [0028](0028-slash-between-digits.md) | 数字にはさまれた「/」を「・」にしない | Accepted |
+| [0030](0030-learn-number-style.md) | 数の表記 (半角・全角・漢数字) の選択を、ほかの数にも使う | Accepted |

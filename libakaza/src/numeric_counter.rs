@@ -703,6 +703,11 @@ pub fn normalize_counter_key_for_lm(key: &str) -> Option<String> {
 /// 「2台/にだい」を一度確定しただけで「せんだい→1000台」「ごかい→5回」のように、
 /// 同音の一般語（仙台・誤解）を押しのけて全ての数詞候補が最上位に来てしまう。
 /// 数字で入力された読みは数値表記を明示的に望んでいるので、汎化しても競合が起きない。
+///
+/// 数の表記 (半角、全角、漢数字) の選択も覚えるため、全角と漢数字には別のキーを使う
+/// (`docs/adr/0030-learn-number-style.md`)。漢数字をほかの数にも使うのは
+/// 2〜10 だけにし、「三年」を選んだあとの「2024ねん」を「二千二十四年」に、「一度」を選んだ
+/// あとの「5ど」を「五度」にしない。
 pub fn normalize_counter_key_for_user_stats(key: &str) -> Option<String> {
     let slash_pos = key.find('/')?;
     let reading = &key[slash_pos + 1..];
@@ -710,8 +715,22 @@ pub fn normalize_counter_key_for_user_stats(key: &str) -> Option<String> {
     if !(first.is_ascii_digit() || ('０'..='９').contains(&first)) {
         return None;
     }
-    normalize_counter_key_for_lm(key)
+    let normalized = normalize_counter_key_for_lm(key)?;
+    let style = match key.chars().next()? {
+        '0'..='9' => return Some(normalized),
+        '０'..='９' => FULLWIDTH_NUMBER,
+        _ if (2..=10).contains(&parse_numeric_prefix_surface(&key[..slash_pos])?.value) => {
+            KANJI_NUMBER
+        }
+        _ => return None,
+    };
+    Some(normalized.replacen("<NUM>", style, 1))
 }
+
+/// 学習のキーで、全角の数を表すもの。`<全角>人/<NUM>にん`
+const FULLWIDTH_NUMBER: &str = "<全角>";
+/// 学習のキーで、漢数字の数を表すもの
+const KANJI_NUMBER: &str = "<漢数字>";
 
 #[cfg(test)]
 mod tests {
@@ -745,8 +764,16 @@ mod tests {
         );
         assert_eq!(
             normalize_counter_key_for_user_stats("３台/３だい"),
-            Some("<NUM>台/<NUM>だい".to_string())
+            Some("<全角>台/<NUM>だい".to_string())
         );
+        assert_eq!(
+            normalize_counter_key_for_user_stats("三台/3だい"),
+            Some("<漢数字>台/<NUM>だい".to_string())
+        );
+        // 「2024年」を「二千二十四年」にしない。「一度」は数を表すとは限らない
+        for key in ["二十五年/25ねん", "一度/1ど"] {
+            assert_eq!(normalize_counter_key_for_user_stats(key), None);
+        }
         // かな数詞の読みは正規化しない
         assert_eq!(
             normalize_counter_key_for_user_stats("1000台/せんだい"),
