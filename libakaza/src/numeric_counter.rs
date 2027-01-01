@@ -376,18 +376,19 @@ pub struct ApproximateNumber {
 /// `yomi` の先頭から、「にさんにち」(二、三日) のような、おおよその数を表す語を探す。
 ///
 /// 「23日」は「にじゅうさんにち」と読むので、かなで打った「にさんにち」は「23日」にしない。
-/// `head` は `yomi` の前の読み。「週に3回」の「に」のような、助詞かもしれない場所では探さない。
+/// `head` は `yomi` の前の読み。「週に3回」「これまでに3回」の「に」のような、助詞かもしれない
+/// 場所では探さない。
 pub fn parse_approximate_numbers(head: &str, yomi: &str) -> Vec<ApproximateNumber> {
     let is_start = head.is_empty()
         || head.ends_with(['は', 'を', 'が', 'も', 'の', 'で', '、', '。'])
         || ["あと", "やく", "ここ", "まだ", "もう"]
             .iter()
             .any(|it| head.ends_with(it));
-    if !is_start {
+    if !is_start || head.ends_with("まで") {
         return vec![];
     }
     let mut result = vec![];
-    for (number, kanji, digits) in NEIGHBOR_NUMBERS {
+    for (number, kanji, digits) in &NEIGHBOR_NUMBERS {
         let Some(rest) = yomi.strip_prefix(number) else {
             continue;
         };
@@ -404,6 +405,18 @@ pub fn parse_approximate_numbers(head: &str, yomi: &str) -> Vec<ApproximateNumbe
             let Some(rest) = rest.strip_prefix(scale) else {
                 continue;
             };
+            // 「二、三年生」は「二、三年」+「せい」より長いので、別に作る
+            if rest.starts_with("ねんせい") {
+                let digits = scale.is_empty().then(|| format!("{digits}年生"));
+                result.push(ApproximateNumber {
+                    len: yomi.len() - rest.len() + "ねんせい".len(),
+                    surfaces: std::iter::once(format!("{kanji}{scale_kanji}年生"))
+                        .chain(digits)
+                        .collect(),
+                    lm_keys: vec!["<NUM>年生/<NUM>ねんせい".to_string()],
+                });
+                continue;
+            }
             for alias in counter_yomi_aliases() {
                 let Some(next) = rest.strip_prefix(alias) else {
                     continue;
@@ -415,8 +428,17 @@ pub fn parse_approximate_numbers(head: &str, yomi: &str) -> Vec<ApproximateNumbe
                             || next.starts_with(['の', 'を', 'は', 'も', 'し', 'か'])
                             || ["あり", "くだ"].iter().any(|it| next.starts_with(it))
                     }
-                    // 「会議」「会社」
-                    "かい" if next.starts_with('ぎ') || next.starts_with("しゃ") => false,
+                    // 「会議」「会社」「会場」
+                    "かい"
+                        if ["ぎ", "しゃ", "じょう"]
+                            .iter()
+                            .any(|it| next.starts_with(it)) =>
+                    {
+                        false
+                    }
+                    // 「三姉妹」「サンシモン」「語録集」
+                    "まい" | "もん" if *number == "さんし" && scale.is_empty() => false,
+                    "しゅう" if *number == "ごろく" && scale.is_empty() => false,
                     _ => alias.chars().count() >= MIN_COUNTER_LEN_FOR_KANA_NUMERIC,
                 };
                 let Some(canonical) = normalize_counter_yomi(alias).filter(|_| is_word) else {
@@ -955,6 +977,17 @@ const AMBIGUOUS_NUMERAL_COUNTERS: &[(&str, &str)] =
 /// かな数詞との組み合わせでは除外する。ASCII/全角数字との組み合わせでは有効。
 const MIN_COUNTER_LEN_FOR_KANA_NUMERIC: usize = 2;
 
+/// かなの数 `number` のあとの `rest` が、続きの語があっても助数詞 `counter` で始まると言い切れるか。
+///
+/// 「ごじゅっ」「ひゃっ」のように詰まる読みは、あとに助数詞が来る。「パーセント」はほかの語にならない。
+pub fn is_certain_kana_counter(number: &str, rest: &str, counter: &str) -> bool {
+    rest.starts_with(counter)
+        && (counter == "ぱーせんと"
+            || ["じゅっ", "ひゃっ", "びゃっ", "ぴゃっ"]
+                .iter()
+                .any(|it| number.ends_with(it)))
+}
+
 pub fn parse_kana_numeric_prefix_before_counter(s: &str) -> Option<NumericPrefix> {
     let mut best: Option<NumericPrefix> = None;
     for (split, _) in s.char_indices().skip(1) {
@@ -962,9 +995,10 @@ pub fn parse_kana_numeric_prefix_before_counter(s: &str) -> Option<NumericPrefix
         let suffix = &s[split..];
         // 助数詞が suffix に完全一致するケースのみマッチする。
         // starts_with だと「じょう」が「じ」(時) にマッチするような誤爆が起きる。
-        let matched_counter = counter_yomi_aliases()
-            .iter()
-            .any(|a| suffix == *a && a.chars().count() >= MIN_COUNTER_LEN_FOR_KANA_NUMERIC);
+        let matched_counter = counter_yomi_aliases().iter().any(|a| {
+            (suffix == *a || is_certain_kana_counter(prefix, suffix, a))
+                && a.chars().count() >= MIN_COUNTER_LEN_FOR_KANA_NUMERIC
+        });
         if !matched_counter {
             continue;
         }
@@ -1076,6 +1110,16 @@ mod tests {
             ("", "ごろくじゅうにん", vec!["五、六十人"]),
             ("", "にさんこの", vec!["二、三個", "2、3個"]),
             ("その", "にさんどう", vec![]),
+            ("", "にさんねんせいの", vec!["二、三年生", "2、3年生"]),
+            ("", "にさんかいの", vec!["二、三回"]),
+            ("", "にさんかいじょう", vec![]),
+            ("これまで", "にさんかい", vec![]),
+            ("で", "にさんかい", vec!["二、三回"]),
+            ("", "さんしまい", vec![]),
+            ("", "さんしもん", vec![]),
+            ("", "さんしにん", vec!["三、四人"]),
+            ("", "ごろくしゅう", vec![]),
+            ("", "ごろくしゅうかん", vec!["五、六週間"]),
             ("しゅう", "にさんかい", vec![]),
             ("", "さんにち", vec![]),
             ("", "にじゅうさんにち", vec![]),
@@ -1087,6 +1131,22 @@ mod tests {
                 assert!(got.iter().any(|it| it == surface), "{yomi} {got:?}");
             }
             assert_eq!(got.is_empty(), expected.is_empty(), "{head} {yomi} {got:?}");
+        }
+    }
+
+    #[test]
+    fn test_kana_number_before_certain_counter() {
+        for (yomi, expected) in [
+            ("ごじゅっきろの", Some(50)),
+            ("ひゃっかいめの", Some(100)),
+            ("さんじゅっぱーせんとの", Some(30)),
+            ("ごじゅうぱーせんとを", Some(50)),
+            // ほかの語かもしれないので、続きがあるときは数にしない
+            ("はっけんした", None),
+            ("じゅうにんの", None),
+        ] {
+            let got = parse_kana_numeric_prefix_before_counter(yomi).map(|it| it.value);
+            assert_eq!(got, expected, "{yomi}");
         }
     }
 

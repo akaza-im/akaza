@@ -8,8 +8,8 @@ use log::{debug, info, trace, warn};
 
 use crate::kana_trie::base::KanaTrie;
 use crate::numeric_counter::{
-    counter_yomi_aliases, number_words, parse_approximate_numbers, parse_kana_decimals,
-    parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface,
+    counter_yomi_aliases, is_certain_kana_counter, number_words, parse_approximate_numbers,
+    parse_kana_decimals, parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface,
 };
 
 #[derive(PartialEq, Debug)]
@@ -181,7 +181,9 @@ impl Segmenter {
                             continue;
                         }
                         if require_exact {
-                            if after_num == *counter_yomi {
+                            if after_num == *counter_yomi
+                                || is_certain_kana_counter(s, after_num, counter_yomi)
+                            {
                                 candidates.insert(format!("{s}{counter_yomi}"));
                             }
                         } else if after_num.starts_with(counter_yomi) {

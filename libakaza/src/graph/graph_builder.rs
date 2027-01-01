@@ -318,9 +318,10 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                                 lowest,
                                 false,
                             );
-                            // おおよその数は、ふつう漢数字で書く (「公用文作成の考え方」)
+                            // おおよその数は、ふつう漢数字で書く (「公用文作成の考え方」)。
+                            // 候補の選び直しでも、算用数字にしない
                             if surface.starts_with(is_ascii_digit) {
-                                node.penalty = UNKNOWN_BIGRAM_COST;
+                                node.penalty = 2.0 * UNKNOWN_BIGRAM_COST;
                             }
                             vec.push(node);
                         }
