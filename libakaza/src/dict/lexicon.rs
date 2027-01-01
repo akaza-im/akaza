@@ -159,6 +159,7 @@ impl Lexicon {
         Self::parse(Bytes::Owned(bytes))
     }
 
+    /// 壊れていればエラーにする。検索は、ここで確かめたことを前提にする。
     fn parse(bytes: Bytes) -> Result<Self> {
         ensure!(bytes.len() >= HEADER_LEN, "file is too short");
         ensure!(bytes[..8] == MAGIC, "not a lexicon of this version");
@@ -186,6 +187,7 @@ impl Lexicon {
                 unsafe { std::slice::from_raw_parts(bytes[range.clone()].as_ptr(), range.len()) };
             let mut trie = Trie::new();
             trie.map(data)?;
+            trie.validate()?;
             Ok(trie)
         };
         let yomi_trie = load_trie(yomi_trie)?;
@@ -203,7 +205,7 @@ impl Lexicon {
             word_id: bytes[13] as usize,
             cost: bytes[14] as usize,
         };
-        Ok(Self::new(Arc::new(Data {
+        let data = Data {
             yomi_trie,
             surface_trie,
             common_words,
@@ -214,7 +216,9 @@ impl Lexicon {
             row_offsets,
             rows,
             bytes,
-        })))
+        };
+        data.validate_rows()?;
+        Ok(Self::new(Arc::new(data)))
     }
 
     pub(crate) fn source_key(&self) -> &[u8] {
@@ -246,7 +250,7 @@ impl Lexicon {
         if !self.data.common_words.predictive_search(&mut agent) {
             return None;
         }
-        let value: &[u8; 8] = agent.key().as_bytes()[query.len()..].first_chunk()?;
+        let value: &[u8; 8] = agent.key().as_bytes().get(query.len()..)?.first_chunk()?;
         let value = u64::from_le_bytes(*value);
         Some(((value >> 32) as i32, f32::from_bits(value as u32)))
     }
@@ -307,6 +311,41 @@ impl Lexicon {
 }
 
 impl Data {
+    /// すべての行を順に読み、行の位置と、候補が指す番号を確かめる。
+    fn validate_rows(&self) -> Result<()> {
+        let num_bits = self.rows.len() * 8;
+        let num_surfaces = self.surface_trie.num_keys();
+        let num_costs = self.costs.len() / 4;
+        let (offsets, _) = self.bytes[self.row_offsets.clone()].as_chunks();
+        let mut offsets = offsets.iter().map(|it| u32::from_le_bytes(*it) as usize);
+        let mut pos = 0;
+        for row in 0..self.num_rows {
+            if row % ROWS_PER_BLOCK == 0 {
+                ensure!(offsets.next() == Some(pos), "broken row offset");
+            }
+            loop {
+                ensure!(pos < num_bits, "broken row");
+                let (entry, is_last) = self.read_entry(&mut pos);
+                ensure!(entry.kind <= KIND_SURFACE, "broken kind");
+                ensure!(
+                    entry.kind != KIND_SURFACE || (entry.surface_id as usize) < num_surfaces,
+                    "broken surface id"
+                );
+                ensure!(
+                    entry
+                        .word
+                        .is_none_or(|(_, cost)| (cost as usize) < num_costs),
+                    "broken cost"
+                );
+                if is_last {
+                    break;
+                }
+            }
+        }
+        ensure!(pos.div_ceil(8) * 8 == num_bits, "broken rows");
+        Ok(())
+    }
+
     /// `pos` の候補と、それが行の最後かどうかを返す。`pos` は次の候補へ進める。
     fn read_entry(&self, pos: &mut usize) -> (Entry, bool) {
         let rows = &self.bytes[self.rows.clone()];
@@ -326,9 +365,7 @@ impl Data {
             },
             word: (flags >> 3 == 1).then(|| (read(self.widths.word_id), read(self.widths.cost))),
         };
-        // 壊れたデータでも止まるように、末尾に達したら行の終わりとみなす
-        let is_last = flags & 1 == 1 || *pos >= rows.len() * 8;
-        (entry, is_last)
+        (entry, flags & 1 == 1)
     }
 
     fn cost(&self, index: u32) -> f32 {
@@ -375,7 +412,10 @@ impl KanaTrie for Lexicon {
         agent.set_query_str(query);
         let mut found = Vec::new();
         while self.data.yomi_trie.common_prefix_search(&mut agent) {
-            found.push(query[..agent.key().length()].to_string());
+            // 読みの文字が化けていると、文字の途中で終わることがある
+            if let Some(yomi) = query.get(..agent.key().length()) {
+                found.push(yomi.to_string());
+            }
         }
         found
     }

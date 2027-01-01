@@ -9,7 +9,7 @@ nightly の Rust と `cargo install cargo-fuzz` が要る。
 RUSTFLAGS="--cfg fuzzing" cargo run --manifest-path fuzz/Cargo.toml --bin make_corpus
 
 # 問題が見つかるまで動かす。-max_total_time=秒数 で時間を区切れる
-cargo +nightly fuzz run char_ngram -- -max_len=4096 -timeout=5
+cargo +nightly fuzz run char_ngram -- -timeout=5
 ```
 
 | 対象 | 読ませるもの |
@@ -18,6 +18,7 @@ cargo +nightly fuzz run char_ngram -- -max_len=4096 -timeout=5
 | `char_ngram` | `char_ngram.model` |
 | `arpa` | `char_ngram.model` の元になる ARPA 形式のテキスト |
 | `skk_dict` | SKK 辞書 (EUC-JP と UTF-8) |
+| `lexicon` | 辞書キャッシュ (`lexicon.cache`) |
 | `user_data` | 学習データ (復号したあとの中身) |
 
 中身は `libakaza/src/broken_data.rs` にある。対象を増やすときは、そこの `TARGETS` と、ここの

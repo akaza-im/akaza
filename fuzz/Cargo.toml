@@ -56,3 +56,10 @@ path = "fuzz_targets/user_data.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "lexicon"
+path = "fuzz_targets/lexicon.rs"
+test = false
+doc = false
+bench = false
