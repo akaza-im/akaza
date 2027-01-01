@@ -61,4 +61,7 @@
 	calendarVersioning = true
 	# immutable releases 対応: draft で作り、tag push で動く workflow がアセット添付後に publish する
 	release = draft
-	command = scripts/update-cargo-versions.sh
+	# tagpr は、手元にあるファイルの内容を、その時点で最新の main の上にコミットする。
+	# ジョブの checkout のあとに main が進んでいると、進んだ分を取り消すコミットになるので、
+	# 書き換える前に最新の main に合わせる。command はリリースのタグを付けるときには動かない。
+	command = git fetch origin main && git reset --hard FETCH_HEAD && scripts/update-cargo-versions.sh
