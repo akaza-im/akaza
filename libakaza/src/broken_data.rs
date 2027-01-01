@@ -125,7 +125,7 @@ fn lexicon(data: &[u8]) {
     let Ok(lexicon) = Lexicon::from_bytes(data.to_vec()) else {
         return;
     };
-    let lm = OnMemorySystemUnigramLM::new(Default::default(), 1, 1);
+    let lm = OnMemorySystemUnigramLM::new(Default::default());
     for yomi in ["たこ", "かい", "かいそう", "よみ1", "よみ7です", "", "1"] {
         lexicon.get(yomi);
         lexicon.get_scored(yomi, &lm);
