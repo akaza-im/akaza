@@ -85,7 +85,11 @@ jobs:
       run: RUSTFLAGS="--cfg fuzzing" cargo +nightly run --manifest-path fuzz/Cargo.toml --bin make_corpus
     - name: Fuzz each target for a short time
       run: |
-        for target in $(cargo +nightly fuzz list | grep -v make_corpus); do
+        # 一覧を取れないときや空のときに、何も動かさずに成功しないように、先に代入する
+        list=$(cargo +nightly fuzz list)
+        targets=$(grep -v make_corpus <<< "$list")
+        test -n "$targets"
+        for target in $targets; do
           cargo +nightly fuzz run "$target" -- -max_total_time=30 -timeout=5
         done
       timeout-minutes: 15
