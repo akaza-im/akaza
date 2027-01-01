@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use log::{error, trace};
 
+use crate::graph::graph_builder::is_number;
 use crate::graph::word_node::{BOS_TOKEN_KEY, EOS_TOKEN_KEY, WordNode};
 use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
 use crate::user_side_data::user_data::UserData;
@@ -180,10 +181,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM> LatticeGraph<U, B> {
         if let Some((_, system_unigram_cost)) = node.word_id_and_score {
             trace!("HIT!: {}, {}", node.key(), system_unigram_cost);
             system_unigram_cost + node.penalty
-        } else if node.surface().len() < node.yomi().len() {
+        } else if node.surface().len() < node.yomi().len() && !is_number(node.yomi()) {
             // 労働者災害補償保険法 のように、システム辞書には wikipedia から採録されているが,
             // 言語モデルには採録されていない場合,漢字候補を先頭に持ってくる。
             // つまり、変換後のほうが短くなるもののほうをコストを安くしておく。
+            // 数字は「0001」が「一」になってしまうので、対象にしない。
             self.system_unigram_lm.get_cost(1)
         } else {
             self.system_unigram_lm.get_cost(0)

@@ -127,6 +127,7 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
         for (end_pos, segmented_yomis) in words_ends_at.iter() {
             for segmented_yomi in segmented_yomis {
                 let vec = graph.entry(*end_pos as i32).or_default();
+                let first_node = vec.len();
 
                 seen.clear();
 
@@ -325,6 +326,19 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         vec.push(node);
                     }
                 }
+
+                // SKK-JISYO.L には「14 /十四/フォーティーン/」のような見出しがある。コストが同じ候補は
+                // 先に並べたものが選ばれるので、数字は打ったとおりの表記を先頭にする。
+                // ユーザー辞書の「110 /警察/」のように、数字以外が先頭にあれば、そのままにする
+                if is_number(segmented_yomi)
+                    && vec[first_node..]
+                        .first()
+                        .is_some_and(|node| node.surface().chars().all(is_numeral))
+                    && let Some(typed) =
+                        (vec[first_node..].iter()).position(|node| node.surface() == segmented_yomi)
+                {
+                    vec[first_node..=first_node + typed].rotate_right(1);
+                }
             }
         }
         LatticeGraph {
@@ -338,6 +352,16 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             bos_for_context,
         }
     }
+}
+
+/// 半角の数字だけでできた読みかどうか。
+pub(crate) fn is_number(yomi: &str) -> bool {
+    yomi.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// 全角の数字か漢数字かどうか。
+fn is_numeral(c: char) -> bool {
+    matches!(c, '０'..='９') || "〇零一二三四五六七八九十百千".contains(c)
 }
 
 /// 日本語入力中にそのまま打てるかぎ括弧かどうか。
@@ -392,6 +416,51 @@ mod tests {
                 "🍣".to_string()
             ]
         );
+        Ok(())
+    }
+
+    /// 辞書に「14 /十四/」があっても、打った数字を先に並べる
+    #[test]
+    fn test_typed_number_comes_first() -> anyhow::Result<()> {
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(HashMap::from([
+                (
+                    "14".to_string(),
+                    vec!["十四".to_string(), "fourteen".to_string()],
+                ),
+                ("110".to_string(), vec!["警察".to_string()]),
+            ])),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(UserData::default())),
+            Rc::new(
+                MarisaSystemUnigramLMBuilder::default()
+                    .set_unique_words(20)
+                    .set_total_words(19)
+                    .build()?,
+            ),
+            Rc::new(
+                MarisaSystemBigramLMBuilder::default()
+                    .set_default_edge_cost(20_f32)
+                    .build()?,
+            ),
+        );
+        for (yomi, expected) in [
+            ("14", vec!["14", "十四", "fourteen", "１４"]),
+            // ユーザー辞書などの、数字以外の語は優先したままにする
+            ("110", vec!["警察", "110", "１１０", "百十"]),
+            // 漢数字のほうが短くなっても、優先しない
+            ("0001", vec!["0001", "０００１", "一"]),
+        ] {
+            let got = graph_builder.construct(
+                yomi,
+                &SegmentationResult::new(BTreeMap::from([(yomi.len(), vec![yomi.to_string()])])),
+            );
+            let nodes = got.node_list(yomi.len() as i32).unwrap();
+            let surfaces: Vec<_> = nodes.iter().map(|it| it.surface()).collect();
+            assert_eq!(surfaces, expected);
+            let costs: Vec<_> = nodes.iter().map(|it| got.get_node_cost(it)).collect();
+            assert!(costs.iter().all(|it| *it == costs[0]), "{yomi} {costs:?}");
+        }
         Ok(())
     }
 
