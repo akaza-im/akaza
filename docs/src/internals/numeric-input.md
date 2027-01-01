@@ -31,6 +31,7 @@
 | 助数詞の表 | `libakaza/src/numeric_counter.rs` | 助数詞の読みと表記、「3日」(みっか) や「10つ目」のような語、かなの数と小数の解釈 |
 | 候補とコスト | `libakaza/src/graph/graph_builder.rs` | 半角、全角、漢数字の候補を作る。言語モデルは `<NUM>回` のように数をまとめて引く。助詞と同じ読みの漢字と、言語モデルにない「数+語」には、その数が現れる確率の分のコストを足す |
 | 候補の選び直し | `libakaza/src/graph/graph_resolver/nbest.rs` | 打った数字と記号が変わる候補は選ばない |
+| 候補の並べ直し | `libakaza/src/graph/graph_resolver.rs` | かなで打った数の先頭が全角なら、同じ語の半角を先頭にする。全角を選んで覚えさせた語は変えない |
 | 学習 | `libakaza/src/user_side_data/`、`libakaza/src/graph/lattice_graph.rs` | 助数詞の表にある語は、数をまとめて、半角、全角、漢数字の表記ごとに覚える ([ADR 0030](https://github.com/akaza-im/akaza/blob/main/docs/adr/0030-learn-number-style.md))。数字だけの語の学習は、効く範囲を絞る |
 | 変換中の数字キー (Linux) | `akaza-session/src/session.rs` | 変換した直後は文字として入力し、候補や文節を選ぶ操作のあとは候補の番号にする。入力の途中では、テンキーの数字も読みに入れる |
 | モデル作成 | `akaza-data/src/utils.rs` | 数と助数詞の語を `<NUM>` にまとめて数える。全角の数字はまとめない |
