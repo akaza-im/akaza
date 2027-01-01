@@ -142,7 +142,7 @@ impl RomKanConverter {
         let retval = self.romkan_pattern.replace_all(&src, |caps: &Captures| {
             let matched = caps.get(1).unwrap();
             let rom = matched.as_str();
-            if rom == "-" && self.is_hyphen(&src, matched.start()) {
+            if self.is_part_of_number(&src, matched.start(), rom) {
                 rom.to_string()
             } else if let Some(e) = self.romkan_map.get(rom) {
                 e.to_string()
@@ -153,16 +153,22 @@ impl RomKanConverter {
         retval.into_owned()
     }
 
-    /// `src` の `position` にある「-」が、長音ではなく「03-1234」や「-5度」のハイフンかどうか。
+    /// `src` の `position` にある記号 `key` が、「03-1234」「3.14」「2,798」のような、数字の一部かどうか。
     ///
-    /// 数字にはさまれているか、先頭にあって数字が続くときだけハイフンとみなす。かな入力のように
-    /// 数字や「-」をほかの文字に割り当てている表では `false` になる。
-    fn is_hyphen(&self, src: &str, position: usize) -> bool {
+    /// 数字にはさまれているか、「-5度」のように先頭の「-」に数字が続くときだけ、数字の一部とみなす。
+    /// かな入力のように、数字や記号をほかの文字に割り当てている表では `false` になる。
+    fn is_part_of_number(&self, src: &str, position: usize, key: &str) -> bool {
+        let symbol = match key {
+            "-" => "ー",
+            "." => "。",
+            "," => "、",
+            _ => return false,
+        };
         let is_digit =
             |c: char| c.is_ascii_digit() && !self.romkan_map.contains_key(c.to_string().as_str());
         let (head, tail) = (&src[..position], &src[position + 1..]);
-        self.romkan_map.get("-").is_some_and(|kana| kana == "ー")
-            && (head.is_empty() || head.ends_with(is_digit))
+        self.romkan_map.get(key).is_some_and(|kana| kana == symbol)
+            && (head.ends_with(is_digit) || (head.is_empty() && key == "-"))
             && tail.starts_with(is_digit)
     }
 
@@ -474,6 +480,41 @@ mod tests {
             // 通常のかな変換には影響しない。
             assert_eq!(converter.to_hiragana("aiu"), "あいう");
         }
+        Ok(())
+    }
+
+    /// 数字にはさまれた「.」「,」は、小数点や桁区切りとして半角のままにする
+    #[test]
+    fn test_decimal_point_and_thousands_separator() -> anyhow::Result<()> {
+        let path = detect_resource_path("romkan", "default.json")?;
+        let cases = [
+            ("3.14", "3.14", "3.14"),
+            ("2,798enn", "2,798えん", "2,798えん"),
+            ("2,3niti", "2,3にち", "2,3にち"),
+            ("1,234,567.8", "1,234,567.8", "1,234,567.8"),
+            // 句読点
+            ("1.", "1。", "1."),
+            ("1,", "1、", "1,"),
+            ("1.ringo", "1。りんご", "1.りんご"),
+            ("desu.1", "です。1", "です.1"),
+            (".5", "。5", ".5"),
+            ("1..2", "1。。2", "1..2"),
+        ];
+        for (src, japanese, western) in cases {
+            for (style, expected) in [
+                (PunctuationStyle::TableDefault, japanese),
+                (PunctuationStyle::Japanese, japanese),
+                (PunctuationStyle::Western, western),
+            ] {
+                let converter =
+                    RomKanConverter::new_with_styles(&path, style, SymbolStyle::TableDefault)?;
+                assert_eq!(converter.to_hiragana(src), expected, "{style:?} {src}");
+            }
+        }
+
+        // かな入力の「.」は、かなのキー
+        let kana = RomKanConverter::new("../romkan/kana.json")?;
+        assert_eq!(kana.to_hiragana("3.3"), "あるあ");
         Ok(())
     }
 
