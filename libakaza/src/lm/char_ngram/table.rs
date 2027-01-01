@@ -479,7 +479,7 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
         }) - 1;
         let mut rest = n.saturating_sub(read_u32(d, ranks + 4 * group) as usize);
         let mut word = group * RANK_WORDS;
-        while level.sections[3] + 8 * word < d.len() {
+        while word < (group + 1) * RANK_WORDS {
             let mut w = read_u64(d, level.sections[3] + 8 * word);
             let ones = w.count_ones() as usize;
             if rest < ones {
@@ -491,7 +491,7 @@ impl<D: AsRef<[u8]>> CharNgram<D> {
             rest -= ones;
             word += 1;
         }
-        // 壊れた表で、1 が足りないとき
+        // 壊れた表で、1 が足りないとき。先まで探すと、変換が終わらないほど遅くなる
         word * 64
     }
 
