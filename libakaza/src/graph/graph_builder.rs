@@ -257,6 +257,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 
                         let mut seen_kanji: FxHashSet<String> = FxHashSet::default();
                         for kanji in kanjis {
+                            // SKK-JISYO.L の「に」には「2」や「二」もある。「9に」を「92」のような
+                            // 別の数にしない
+                            if kanji.chars().all(is_single_digit) {
+                                continue;
+                            }
                             if !seen_kanji.insert(kanji.clone()) {
                                 continue;
                             }
@@ -367,6 +372,11 @@ fn is_numeral(c: char) -> bool {
 /// 日本語入力中にそのまま打てるかぎ括弧かどうか。
 fn is_corner_bracket(surface: &str) -> bool {
     matches!(surface, "「" | "」" | "『" | "』")
+}
+
+/// 0 から 9 までの 1 桁の数字かどうか。「十」や「千」のような位は含まない。
+fn is_single_digit(c: char) -> bool {
+    matches!(c, '0'..='9' | '０'..='９') || "〇零一二三四五六七八九".contains(c)
 }
 
 #[cfg(test)]
@@ -821,6 +831,54 @@ mod tests {
             "Expected <NUM> fallback score 3.5, got {}",
             score
         );
+        Ok(())
+    }
+
+    /// 数字のあとのかなを数字にして、別の数を作らない
+    #[test]
+    fn test_number_is_not_joined_with_digit() -> anyhow::Result<()> {
+        let dict = |yomi: &str, surfaces: &[&str]| {
+            let surfaces = surfaces.iter().map(|it| it.to_string()).collect();
+            (yomi.to_string(), surfaces)
+        };
+        let graph_builder = GraphBuilder::new(
+            HashmapVecKanaKanjiDict::new(HashMap::from([
+                dict("に", &["二", "荷", "２", "2"]),
+                dict("せん", &["千", "線"]),
+            ])),
+            HashmapVecKanaKanjiDict::new(HashMap::new()),
+            Arc::new(Mutex::new(UserData::default())),
+            Rc::new(
+                MarisaSystemUnigramLMBuilder::default()
+                    .set_unique_words(20)
+                    .set_total_words(19)
+                    .build()?,
+            ),
+            Rc::new(
+                MarisaSystemBigramLMBuilder::default()
+                    .set_default_edge_cost(20_f32)
+                    .build()?,
+            ),
+        );
+        let surfaces = |yomi: &str| {
+            let got = graph_builder.construct(
+                yomi,
+                &SegmentationResult::new(BTreeMap::from([(yomi.len(), vec![yomi.to_string()])])),
+            );
+            let nodes = got.node_list(yomi.len() as i32).unwrap();
+            nodes
+                .iter()
+                .map(|it| it.surface().to_string())
+                .collect::<Vec<_>>()
+        };
+        let got = surfaces("9に");
+        assert!(got.contains(&"9荷".to_string()), "{got:?}");
+        for wrong in ["92", "9２", "９2", "９２", "9二", "九二"] {
+            assert!(!got.contains(&wrong.to_string()), "{wrong} {got:?}");
+        }
+        // 「千」は数の位なので残す
+        let got = surfaces("2せん");
+        assert!(got.contains(&"2千".to_string()), "{got:?}");
         Ok(())
     }
 }
