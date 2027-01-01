@@ -1,36 +1,43 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
 use crate::cost::calc_cost;
 use crate::lm::base::SystemBigramLM;
+use crate::lm::on_memory::word_stats;
 
 pub struct OnMemorySystemBigramLM {
-    // (word_id, word_id) -> cost
+    // (word_id, word_id) -> 件数
     map: Rc<RefCell<FxHashMap<(i32, i32), u32>>>,
-    default_edge_cost: f32,
-    pub total_words: u32,
-    pub unique_words: u32,
+    /// 件数の合計。`update` のたびに直すので、学習中も map と一致する。
+    total: Cell<u64>,
 }
 
 impl OnMemorySystemBigramLM {
-    pub fn new(
-        map: Rc<RefCell<FxHashMap<(i32, i32), u32>>>,
-        default_edge_cost: f32,
-        c: u32,
-        v: u32,
-    ) -> Self {
+    pub fn new(map: Rc<RefCell<FxHashMap<(i32, i32), u32>>>) -> Self {
+        let total = map.borrow().values().map(|cnt| u64::from(*cnt)).sum();
         OnMemorySystemBigramLM {
             map,
-            default_edge_cost,
-            total_words: c,
-            unique_words: v,
+            total: Cell::new(total),
         }
     }
 
     pub fn update(&self, word_id1: i32, word_id2: i32, cnt: u32) {
-        self.map.borrow_mut().insert((word_id1, word_id2), cnt);
+        let old = self
+            .map
+            .borrow_mut()
+            .insert((word_id1, word_id2), cnt)
+            .unwrap_or(0);
+        self.total
+            .set(self.total.get() - u64::from(old) + u64::from(cnt));
+    }
+
+    /// 今の map の (total_words, unique_words)。
+    ///
+    /// コストの計算には、学習中も保存時もこの値を使う。
+    pub fn word_stats(&self) -> (u32, u32) {
+        word_stats(self.total.get(), self.map.borrow().len())
     }
 
     pub fn get_edge_cnt(&self, word_id1: i32, word_id2: i32) -> Option<u32> {
@@ -41,26 +48,50 @@ impl OnMemorySystemBigramLM {
 impl SystemBigramLM for OnMemorySystemBigramLM {
     #[inline]
     fn get_default_edge_cost(&self) -> f32 {
-        self.default_edge_cost
+        let (total_words, unique_words) = self.word_stats();
+        calc_cost(0, total_words, unique_words)
     }
 
     fn get_edge_cost(&self, word_id1: i32, word_id2: i32) -> Option<f32> {
+        let (total_words, unique_words) = self.word_stats();
         self.map
             .borrow()
             .get(&(word_id1, word_id2))
-            .map(|f| calc_cost(*f, self.total_words, self.unique_words))
+            .map(|f| calc_cost(*f, total_words, unique_words))
     }
 
     fn as_hash_map(&self) -> FxHashMap<(i32, i32), f32> {
+        let (total_words, unique_words) = self.word_stats();
         self.map
             .borrow()
             .iter()
-            .map(|((id1, id2), cnt)| {
-                (
-                    (*id1, *id2),
-                    calc_cost(*cnt, self.total_words, self.unique_words),
-                )
-            })
+            .map(|((id1, id2), cnt)| ((*id1, *id2), calc_cost(*cnt, total_words, unique_words)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn costs_follow_updates() {
+        let map = Rc::new(RefCell::new(FxHashMap::from_iter([
+            ((1, 2), 3),
+            ((2, 3), 7),
+        ])));
+        let lm = OnMemorySystemBigramLM::new(map);
+        assert_eq!(lm.word_stats(), (10, 2));
+
+        // 件数を増やす
+        lm.update(1, 2, 8);
+        assert_eq!(lm.word_stats(), (15, 2));
+        // 新しい並びが増える
+        lm.update(3, 4, 5);
+        assert_eq!(lm.word_stats(), (20, 3));
+
+        assert_eq!(lm.get_edge_cost(2, 3), Some(calc_cost(7, 20, 3)));
+        assert_eq!(lm.as_hash_map()[&(1, 2)], calc_cost(8, 20, 3));
+        assert_eq!(lm.get_default_edge_cost(), calc_cost(0, 20, 3));
     }
 }

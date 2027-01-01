@@ -78,30 +78,22 @@ impl LearningService {
                 }
             }
         }
-        let system_unigram_lm = Rc::new(OnMemorySystemUnigramLM::new(
-            Rc::new(RefCell::new(unigram_map)),
-            src_system_unigram_lm.total_words,
-            src_system_unigram_lm.unique_words,
-        ));
+        let system_unigram_lm = Rc::new(OnMemorySystemUnigramLM::new(Rc::new(RefCell::new(
+            unigram_map,
+        ))));
 
         info!("bigram source file: {}", src_bigram);
         let src_system_bigram_lm = WordcntBigram::load(src_bigram)?;
-        let system_bigram_lm = Rc::new(OnMemorySystemBigramLM::new(
-            Rc::new(RefCell::new(src_system_bigram_lm.to_cnt_map())),
-            src_system_bigram_lm.get_default_edge_cost(),
-            src_system_bigram_lm.total_words,
-            src_system_bigram_lm.unique_words,
-        ));
+        let system_bigram_lm = Rc::new(OnMemorySystemBigramLM::new(Rc::new(RefCell::new(
+            src_system_bigram_lm.to_cnt_map(),
+        ))));
 
         let system_skip_bigram_lm = if let Some(skip_bigram_path) = src_skip_bigram {
             info!("skip-bigram source file: {}", skip_bigram_path);
             let src_skip_bigram_lm = WordcntSkipBigram::load(skip_bigram_path)?;
-            Some(Rc::new(OnMemorySystemSkipBigramLM::new(
-                Rc::new(RefCell::new(src_skip_bigram_lm.to_cnt_map())),
-                src_skip_bigram_lm.get_default_skip_cost(),
-                src_skip_bigram_lm.total_words,
-                src_skip_bigram_lm.unique_words,
-            )))
+            Some(Rc::new(OnMemorySystemSkipBigramLM::new(Rc::new(
+                RefCell::new(src_skip_bigram_lm.to_cnt_map()),
+            ))))
         } else {
             None
         };
@@ -368,8 +360,6 @@ impl LearningService {
             };
             bigram_builder.add(new_word_id1, new_word_id2, cost);
         }
-        // ↓本来なら現在のデータで再調整すべきだが、一旦元のものを使う。
-        // TODO あとで整理する
         bigram_builder.set_default_edge_cost(self.system_bigram_lm.get_default_edge_cost());
         info!("Save bigram to {}", dst_bigram);
         bigram_builder.save(dst_bigram)?;
@@ -423,9 +413,8 @@ pub fn learn_corpus(
 
 /// unigram LM を保存する。
 ///
-/// 学習で件数が更新され、コーパス中の未知語も追加されているため、
-/// total_words / unique_words は現在のデータから再計算する。
-/// 保存するコストも再計算後の値で求め直し、メタデータと一致させる。
+/// total_words / unique_words とコストは、学習中の変換で使ったものと同じ
+/// (コーパスから足した語と、学習で増えた件数を含む) になる。
 fn save_unigram_lm(
     system_unigram_lm: &OnMemorySystemUnigramLM,
     dst_unigram: &str,
@@ -439,7 +428,10 @@ fn save_unigram_lm(
     unigram_builder.set_unique_words(unique_words);
     unigram_builder.set_total_words(total_words);
     unigram_builder.set_metadata(metadata);
-    info!("Save unigram to {}", dst_unigram);
+    info!(
+        "Save unigram to {} (total_words={}, unique_words={})",
+        dst_unigram, total_words, unique_words
+    );
     unigram_builder.save(dst_unigram)?;
     Ok(())
 }
@@ -450,14 +442,14 @@ mod tests {
 
     #[test]
     fn saved_unigram_reloads_with_recomputed_counts_and_costs() {
-        // 構築時の total_words / unique_words が古い値 (999) でも、
-        // 保存・再ロード後の件数とコストは現在の map から再計算された
-        // 値 (total=45, unique=2) で一致する。
+        // 学習で件数が変わったあとに保存しても、読み込み直した件数とコストが
+        // 今の map から計算した値 (total=45, unique=2) と一致する。
         let map = Rc::new(RefCell::new(FxHashMap::from_iter([
-            ("私/わたし".to_string(), (0_i32, 3_u32)),
+            ("私/わたし".to_string(), (0_i32, 1_u32)),
             ("彼/かれ".to_string(), (1_i32, 42_u32)),
         ])));
-        let lm = OnMemorySystemUnigramLM::new(map, 999, 999);
+        let lm = OnMemorySystemUnigramLM::new(map);
+        lm.update("私/わたし", 3);
 
         let tmpfile = tempfile::NamedTempFile::new().unwrap();
         let path = tmpfile.path().to_str().unwrap().to_string();

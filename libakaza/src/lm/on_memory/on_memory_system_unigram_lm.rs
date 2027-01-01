@@ -1,40 +1,37 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
 use crate::cost::calc_cost;
 use crate::lm::base::SystemUnigramLM;
+use crate::lm::on_memory::word_stats;
 
 pub struct OnMemorySystemUnigramLM {
-    // word -> (word_id, cost)
+    // word -> (word_id, 件数)
     map: Rc<RefCell<FxHashMap<String, (i32, u32)>>>,
-    pub total_words: u32,
-    pub unique_words: u32,
+    /// 件数の合計。`update` のたびに直すので、学習中も map と一致する。
+    total: Cell<u64>,
 }
 
 impl OnMemorySystemUnigramLM {
-    pub fn new(
-        map: Rc<RefCell<FxHashMap<String, (i32, u32)>>>,
-        total_words: u32,
-        unique_words: u32,
-    ) -> Self {
+    pub fn new(map: Rc<RefCell<FxHashMap<String, (i32, u32)>>>) -> Self {
+        let total = map.borrow().values().map(|(_, cnt)| u64::from(*cnt)).sum();
         OnMemorySystemUnigramLM {
             map,
-            total_words,
-            unique_words,
+            total: Cell::new(total),
         }
     }
 
     pub fn update(&self, word: &str, cnt: u32) {
-        let Some((word_id, _)) = self.find(word) else {
+        let mut map = self.map.borrow_mut();
+        let Some((_, current)) = map.get_mut(word) else {
             // 登録されてない単語は無視。
             return;
         };
-
-        self.map
-            .borrow_mut()
-            .insert(word.to_string(), (word_id, cnt));
+        self.total
+            .set(self.total.get() - u64::from(*current) + u64::from(cnt));
+        *current = cnt;
     }
 
     pub fn reverse_lookup(&self, word_id: i32) -> Option<String> {
@@ -60,43 +57,36 @@ impl OnMemorySystemUnigramLM {
         }
     }
 
-    /// 現在の map の内容から (total_words, unique_words) を再計算する。
+    /// 今の map の (total_words, unique_words)。
     ///
-    /// 学習で件数が更新されたり、コーパス中の未知語が追加されたりすると、
-    /// 構築時に渡された total_words / unique_words は古くなるため、
-    /// 保存時などにこちらで求め直す。
+    /// コストの計算には、学習中も保存時もこの値を使う。
     pub fn word_stats(&self) -> (u32, u32) {
-        let map = self.map.borrow();
-        let total_words = map
-            .values()
-            .map(|(_, cnt)| u64::from(*cnt))
-            .sum::<u64>()
-            .min(u64::from(u32::MAX)) as u32;
-        let unique_words = map.len().min(u32::MAX as usize) as u32;
-        (total_words, unique_words)
+        word_stats(self.total.get(), self.map.borrow().len())
     }
 }
 
 impl SystemUnigramLM for OnMemorySystemUnigramLM {
     fn get_cost(&self, wordcnt: u32) -> f32 {
-        calc_cost(wordcnt, self.total_words, self.unique_words)
+        let (total_words, unique_words) = self.word_stats();
+        calc_cost(wordcnt, total_words, unique_words)
     }
 
     fn find(&self, word: &str) -> Option<(i32, f32)> {
         self.map
             .borrow()
             .get(word)
-            .map(|(id, cnt)| (*id, calc_cost(*cnt, self.total_words, self.unique_words)))
+            .map(|(id, cnt)| (*id, self.get_cost(*cnt)))
     }
 
     fn as_hash_map(&self) -> FxHashMap<String, (i32, f32)> {
+        let (total_words, unique_words) = self.word_stats();
         self.map
             .borrow()
             .iter()
             .map(|(key, (id, cnt))| {
                 (
                     key.to_string(),
-                    (*id, calc_cost(*cnt, self.total_words, self.unique_words)),
+                    (*id, calc_cost(*cnt, total_words, unique_words)),
                 )
             })
             .collect()
@@ -108,19 +98,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn word_stats_recomputes_from_current_map() {
-        // 構築時の total_words / unique_words が古い値でも、
-        // 現在の map（学習後の件数・追加された語）から再計算される。
+    fn word_stats_follow_updates() {
         let map = Rc::new(RefCell::new(FxHashMap::from_iter([
             ("私/わたし".to_string(), (0_i32, 3_u32)),
             ("彼/かれ".to_string(), (1_i32, 42_u32)),
         ])));
-        let lm = OnMemorySystemUnigramLM::new(map, 999, 999);
+        let lm = OnMemorySystemUnigramLM::new(map);
         assert_eq!(lm.word_stats(), (45, 2));
 
-        // 学習で件数が変わった場合も追随する。
+        // 件数を変えると、合計と、ほかの語のコストにもすぐ反映される。
         lm.update("私/わたし", 8);
         assert_eq!(lm.word_stats(), (50, 2));
+        assert_eq!(lm.find("彼/かれ"), Some((1, calc_cost(42, 50, 2))));
+
+        // 登録されていない語は無視する。
+        lm.update("誰/だれ", 100);
+        assert_eq!(lm.word_stats(), (50, 2));
+    }
+
+    #[test]
+    fn total_words_saturates() {
+        let map = Rc::new(RefCell::new(FxHashMap::from_iter([
+            ("私/わたし".to_string(), (0_i32, u32::MAX)),
+            ("彼/かれ".to_string(), (1_i32, 1_u32)),
+        ])));
+        let lm = OnMemorySystemUnigramLM::new(map);
+        assert_eq!(lm.word_stats(), (u32::MAX, 2));
+        lm.update("私/わたし", 1);
+        assert_eq!(lm.word_stats(), (2, 2));
     }
 
     #[test]
@@ -129,7 +134,7 @@ mod tests {
             ("私/わたし".to_string(), (0_i32, 3_u32)),
             ("彼/かれ".to_string(), (1_i32, 42_u32)),
         ])));
-        let lm = OnMemorySystemUnigramLM::new(map, 999, 999);
+        let lm = OnMemorySystemUnigramLM::new(map);
         let mut seen = Vec::new();
         lm.for_each_count(|key, cnt| seen.push((key.to_string(), cnt)));
         seen.sort();
