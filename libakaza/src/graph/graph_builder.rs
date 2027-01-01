@@ -328,8 +328,12 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                 }
 
                 // SKK-JISYO.L には「14 /十四/フォーティーン/」のような見出しがある。コストが同じ候補は
-                // 先に並べたものが選ばれるので、数字は打ったとおりの表記を先頭にする
+                // 先に並べたものが選ばれるので、数字は打ったとおりの表記を先頭にする。
+                // ユーザー辞書の「110 /警察/」のように、数字以外が先頭にあれば、そのままにする
                 if is_number(segmented_yomi)
+                    && vec[first_node..]
+                        .first()
+                        .is_some_and(|node| node.surface().chars().all(is_numeral))
                     && let Some(typed) =
                         (vec[first_node..].iter()).position(|node| node.surface() == segmented_yomi)
                 {
@@ -353,6 +357,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
 /// 半角の数字だけでできた読みかどうか。
 pub(crate) fn is_number(yomi: &str) -> bool {
     yomi.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// 全角の数字か漢数字かどうか。
+fn is_numeral(c: char) -> bool {
+    matches!(c, '０'..='９') || "〇零一二三四五六七八九十百千".contains(c)
 }
 
 /// 日本語入力中にそのまま打てるかぎ括弧かどうか。
@@ -414,10 +423,13 @@ mod tests {
     #[test]
     fn test_typed_number_comes_first() -> anyhow::Result<()> {
         let graph_builder = GraphBuilder::new(
-            HashmapVecKanaKanjiDict::new(HashMap::from([(
-                "14".to_string(),
-                vec!["十四".to_string(), "fourteen".to_string()],
-            )])),
+            HashmapVecKanaKanjiDict::new(HashMap::from([
+                (
+                    "14".to_string(),
+                    vec!["十四".to_string(), "fourteen".to_string()],
+                ),
+                ("110".to_string(), vec!["警察".to_string()]),
+            ])),
             HashmapVecKanaKanjiDict::new(HashMap::new()),
             Arc::new(Mutex::new(UserData::default())),
             Rc::new(
@@ -434,6 +446,8 @@ mod tests {
         );
         for (yomi, expected) in [
             ("14", vec!["14", "十四", "fourteen", "１４"]),
+            // ユーザー辞書などの、数字以外の語は優先したままにする
+            ("110", vec!["警察", "110", "１１０", "百十"]),
             // 漢数字のほうが短くなっても、優先しない
             ("0001", vec!["0001", "０００１", "一"]),
         ] {
