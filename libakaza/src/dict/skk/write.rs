@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(unix)]
 use std::fs::Permissions;
@@ -58,10 +59,24 @@ fn write_to(
     for yomi in keys {
         let kanjis = merged_dict.get(yomi).unwrap();
         assert!(!yomi.is_empty(), "yomi must not be empty: {kanjis:?}");
+        let kanjis: Vec<_> = kanjis.iter().map(|it| escape(it)).collect();
         let kanjis = kanjis.join("/");
         wfp.write_fmt(format_args!("{yomi} /{kanjis}/\n"))?;
     }
     Ok(())
+}
+
+/// 候補の区切りの `/` や、注釈の始まりの `;` を含む表記を、SKK と同じ `(concat "TCP\057IP")` の形にする
+fn escape(surface: &str) -> Cow<'_, str> {
+    if !surface.contains(['/', ';']) && !surface.starts_with("(concat \"") {
+        return Cow::Borrowed(surface);
+    }
+    let escaped = surface
+        .replace('\\', r"\\")
+        .replace('"', r#"\""#)
+        .replace('/', r"\057")
+        .replace(';', r"\073");
+    Cow::Owned(format!("(concat \"{escaped}\")"))
 }
 
 #[cfg(all(test, unix))]
@@ -82,6 +97,27 @@ mod tests {
                 std::fs::metadata(&path)?.permissions().mode() & 0o777,
                 0o600
             );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+    use crate::dict::skk::read::parse_skkdict;
+
+    /// 区切り文字を含む表記は、SKK と同じ書き方にする
+    #[test]
+    fn escape_separators() -> anyhow::Result<()> {
+        for (surface, expected) in [
+            ("TCP/IP", r#"(concat "TCP\057IP")"#),
+            (r#"a;b"\"#, r#"(concat "a\073b\"\\")"#),
+            (r#"C#"\"#, r#"C#"\"#),
+        ] {
+            assert_eq!(escape(surface), expected);
+            let src = format!(";; okuri-nasi entries.\nよみ /候補/{expected};注釈/\n");
+            assert_eq!(parse_skkdict(&src)?["よみ"], ["候補", surface]);
         }
         Ok(())
     }
