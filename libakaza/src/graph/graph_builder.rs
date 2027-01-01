@@ -15,7 +15,7 @@ use crate::left_context::LeftContext;
 use crate::lm::base::{SystemBigramLM, SystemUnigramLM};
 use crate::lm::word_lookup::{find_word, normalize_surface_for_lm};
 use crate::numeric_counter::{
-    counter_surfaces_for, normalize_counter_yomi, number_words,
+    counter_surfaces_for, normalize_counter_yomi, number_words, parse_kana_decimals,
     parse_kana_numeric_prefix_before_counter, parse_numeric_prefix_surface, to_fullwidth_digits,
     to_halfwidth_digits,
 };
@@ -298,6 +298,22 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         node.penalty = self.number_word_penalty(segmented_yomi);
                     }
                     vec.push(node);
+                }
+
+                // 「れいてんご」を「0.5」にする
+                let start = end_pos - segmented_yomi.len();
+                let decimal = (parse_kana_decimals(&yomi[..start], &yomi[start..]).into_iter())
+                    .find(|it| it.len == segmented_yomi.len());
+                if let Some(decimal) = decimal {
+                    let mut node =
+                        WordNode::new(start as i32, &decimal.surface, segmented_yomi, None, true);
+                    node.unknown_cost = Some(UNKNOWN_NUMBER_COST);
+                    if decimal.may_end_with_particle {
+                        // 「0.52」より「0.5に」を優先する
+                        node.unknown_cost = Some(UNKNOWN_NUMBER_COST + 2.0 * UNKNOWN_BIGRAM_COST);
+                    }
+                    vec.insert(first_node, node);
+                    seen.insert(decimal.surface);
                 }
 
                 // 数字トークン: 数値表記候補（半角/全角/漢数字）を補完する
