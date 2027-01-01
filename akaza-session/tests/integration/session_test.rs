@@ -1200,3 +1200,13 @@ fn test_uppercase_code_before_kana() {
     t.press("space");
     assert_eq!(t.screen.preedit, "A4");
 }
+
+/// 英字のまま入力しているときの BackSpace は、1 文字ずつ消す
+#[test]
+fn test_backspace_in_latin_input() {
+    let mut t = Harness::new();
+    t.type_text("Go");
+    assert_eq!(t.screen.preedit, "Go");
+    t.press("BackSpace");
+    assert_eq!(t.screen.preedit, "G");
+}

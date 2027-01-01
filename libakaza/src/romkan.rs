@@ -1012,7 +1012,7 @@ impl RomKanConverter {
     }
 
     pub fn remove_last_char(&self, src: &str) -> String {
-        if self.ends_with_literal(src) {
+        if self.is_latin_input(src) || self.ends_with_literal(src) {
             let mut chars = src.chars();
             chars.next_back();
             return chars.as_str().to_string();
@@ -1663,6 +1663,12 @@ mod tests {
         let default = RomKanConverter::default_mapping()?;
         assert_eq!(default.to_hiragana("honna"), "ほんあ");
         assert_eq!(default.remove_last_char("honna"), "honn");
+
+        // 英字のまま入力しているときは、「ご」とはみなさず 1 文字ずつ消す
+        assert_eq!(default.remove_last_char("Go"), "G");
+        assert_eq!(default.remove_last_char("iPhone"), "iPhon");
+        // 「A4」のあとは、かなとして消す
+        assert_eq!(default.remove_last_char("A4saizu"), "A4sai");
         Ok(())
     }
 }
