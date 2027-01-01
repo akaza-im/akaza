@@ -4,18 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 
 use log::{info, warn};
 
-/// Check if a string contains at least one Japanese character
-/// (hiragana, katakana, CJK unified ideographs, or CJK extension A).
-fn contains_japanese(s: &str) -> bool {
-    s.chars().any(|c| {
-        matches!(c,
-            '\u{3040}'..='\u{309F}'   // Hiragana
-            | '\u{30A0}'..='\u{30FF}' // Katakana
-            | '\u{4E00}'..='\u{9FFF}' // CJK Unified Ideographs
-            | '\u{3400}'..='\u{4DBF}' // CJK Unified Ideographs Extension A
-        )
-    })
-}
+use crate::utils::contains_japanese;
 
 /// 小文字かな（拗音・促音）で始まるかどうかを判定する。
 /// vibrato の分節ミスで生まれる不正なトークンを弾くために使う。

@@ -8,6 +8,7 @@ use log::{info, warn};
 use rsmarisa::{Agent, Keyset, Trie};
 
 use crate::cost::calc_cost;
+use crate::dict::lexicon::{Lexicon, is_common_word};
 use crate::lm::base::SystemUnigramLM;
 use crate::lm::model_metadata::{ModelMetadata, add_metadata_to_keyset, read_metadata_from_trie};
 
@@ -95,6 +96,7 @@ impl MarisaSystemUnigramLMBuilder {
             total_words: total_words as u32,
             unique_words: unique_words as u32,
             agent: RefCell::new(Agent::new()),
+            common_words: None,
         })
     }
 }
@@ -105,6 +107,8 @@ pub struct MarisaSystemUnigramLM {
     unique_words: u32,
     /// 検索用 Agent の再利用（毎回のアロケーションを避ける）
     agent: RefCell<Agent>,
+    /// 変換のたびに引く語。あれば、その種類の語は `trie` ではなくこちらから引く
+    common_words: Option<Lexicon>,
 }
 
 impl MarisaSystemUnigramLM {
@@ -117,6 +121,15 @@ impl MarisaSystemUnigramLM {
     /// @return Some((word_id, score)) if found, None otherwise.
     pub fn lookup(&self, word: &str) -> Option<(i32, f32)> {
         self.find(word)
+    }
+
+    /// 変換のたびに引く語を `lexicon` から引くようにする。
+    ///
+    /// `trie` は引くたびに離れたページを読むので、引く回数が少なくても、使ううちにほぼ全部が
+    /// メモリに載る。`lexicon` は、このモデルから作ったものであること。
+    pub(crate) fn with_common_words(mut self, lexicon: Lexicon) -> Self {
+        self.common_words = Some(lexicon);
+        self
     }
 
     pub fn metadata(&self) -> ModelMetadata {
@@ -138,6 +151,7 @@ impl MarisaSystemUnigramLM {
             total_words: total_words as u32,
             unique_words: unique_words as u32,
             agent: RefCell::new(Agent::new()),
+            common_words: None,
         })
     }
 
@@ -177,6 +191,12 @@ impl SystemUnigramLM for MarisaSystemUnigramLM {
     fn find(&self, word: &str) -> Option<(i32, f32)> {
         assert!(!word.is_empty());
 
+        if let Some(lexicon) = &self.common_words
+            && is_common_word(word)
+        {
+            return lexicon.find_common_word(word);
+        }
+
         let mut key = word.as_bytes().to_vec();
         key.push(0xff);
         let mut agent = self.agent.borrow_mut();
@@ -201,9 +221,13 @@ impl SystemUnigramLM for MarisaSystemUnigramLM {
     }
 
     fn as_hash_map(&self) -> FxHashMap<String, (i32, f32)> {
-        let mut map = FxHashMap::default();
+        FxHashMap::from_iter(self.find_by_prefix(""))
+    }
+
+    fn find_by_prefix(&self, prefix: &str) -> Vec<(String, (i32, f32))> {
+        let mut words = Vec::new();
         let mut agent = Agent::new();
-        agent.set_query_str("");
+        agent.set_query_str(prefix);
 
         while self.trie.predictive_search(&mut agent) {
             let word = agent.key().as_bytes();
@@ -218,11 +242,11 @@ impl SystemUnigramLM for MarisaSystemUnigramLM {
                     };
                     let word_str = String::from_utf8_lossy(&word[0..idx]);
                     let cost = f32::from_le_bytes(bytes);
-                    map.insert(word_str.to_string(), (id as i32, cost));
+                    words.push((word_str.to_string(), (id as i32, cost)));
                 }
             }
         }
-        map
+        words
     }
 }
 

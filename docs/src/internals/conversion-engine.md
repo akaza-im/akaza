@@ -72,7 +72,7 @@ BOS → [わたし: 私, 渡し, ...] → [は: は, 葉, ...] → [がっこう
 | `word_id` | 言語モデル内の単語 ID |
 | `unigram_cost` | ユニグラムコスト |
 
-システム辞書の候補の単語 ID とコストは、[辞書の索引](#システム辞書の索引)に候補と一緒に入っている。それ以外の候補は、`unigram.model` を引いて求める。
+システム辞書の候補の単語 ID とコストは、[辞書の索引](#システム辞書の索引)に候補と一緒に入っている。数字と助数詞の候補やかぎ括弧も、索引だけから求める。ユーザー辞書の語と直前に確定した語は、先に索引で探し、そこになければ `unigram.model` を引く。
 
 **実装**: `libakaza/src/graph/graph_builder.rs` — `GraphBuilder::construct()`
 
@@ -134,6 +134,8 @@ skip_bigram_cost(w_{n-2}, w_n)
 
 バイグラムだけでは捉えられない、やや離れた文脈の整合性を補完する。
 
+文頭からの 1 語飛ばしの並びは集計していないので、2 語目のコストは 0 とする。
+
 ### K-Best ビタビ
 
 標準のビタビでは各ノードに最小コストの前ノードを 1 つだけ記録するが、K-Best ビタビでは**上位 k 個のエントリ**を保持する。各エントリは以下を記録する:
@@ -190,6 +192,8 @@ rerank_cost = 1.0 × Σ unigram_cost
 | `single_token_unk_discount` | 1.0 | 1 語だけの候補で、文頭と文末へのつながりが両方とも未知のときの割引率 | 未知バイグラムのコストが約 14.3 だったころは 0.5 にしていた。3.0 に下げたので割引をやめた（ADR 0016） |
 | `skip_bigram_weight` | 0.2 | スキップバイグラムの重み | 隣接 bigram より疎な信号のため控えめな重み。Viterbi DP に統合後のグリッドサーチで決定 ([#437](https://github.com/akaza-im/akaza/pull/437), [#440](https://github.com/akaza-im/akaza/pull/440)) |
 
+トークン数の重みと skip-bigram の重みは、[Anthy コーパスを使わずに決め直して](notes/retune-without-anthy-2026-12.md)、変えなくてよいことを確かめた。
+
 `unigram_weight` は基準スケールとして **1.0 に固定**し、他の重みを相対的に探索する設計になっている。これにより探索空間を 1 次元減らし、グリッドサーチが安定する。
 
 ### 設計意図
@@ -202,6 +206,26 @@ rerank_cost = 1.0 × Σ unigram_cost
 
 **実装**: `libakaza/src/graph/reranking.rs` — `ReRankingWeights::rerank()`
 
+## 6. 文字 n-gram での選び直し
+
+モデルに `char_ngram.model` があれば、リランキングのあとに第 1 候補を選び直す。単語 bigram では選べない同音異義語を、文字の並びの出やすさで選ぶためである。
+
+前向き DP の結果を見積もりに使い、文末から A* で安い経路を 80 本取り出す。表記の違うもの 20 個までを、次の手がかりの重み付きの和で比べる。
+
+- リランキング後のコスト
+- 文字 4-gram の確率と、表にない文字の数
+- 今の第 1 候補かどうか
+- 学習コーパスにある単語の並びの数（`corpus_pairs.model`）
+- ユーザーが確定したことのある並びの数
+
+今の第 1 候補が、すべてユーザーの確定したことのある並びでできていれば、選び直さない。打った数字が消える候補にも変えない。
+
+選んだ経路は先頭に置く。`rerank_cost` は選び直しの前の値のままなので、先頭の経路が一番安いとは限らない。
+
+設計の理由は [ADR 0024](https://github.com/akaza-im/akaza/blob/main/docs/adr/0024-rescore-with-char-ngram.md)、実験の結果は[開発メモ](notes/reranking-features-2026-12.md)を参照。
+
+**実装**: `libakaza/src/graph/rescoring.rs`、`libakaza/src/graph/graph_resolver/nbest.rs`
+
 ## 言語モデル
 
 unigram は MARISA Trie 形式、bigram と skip-bigram は前単語ごとに後続語をまとめた専用形式（n-gram テーブル）で格納される。どちらも mmap で読み込む。
@@ -211,6 +235,8 @@ unigram は MARISA Trie 形式、bigram と skip-bigram は前単語ごとに後
 | `unigram.model` | MARISA Trie: `{surface}/{yomi}\xff{score}` | 単語出現コスト |
 | `bigram.model` | n-gram テーブル: word_id1 → (word_id2, 8bit score) の列 | 単語間遷移コスト |
 | `skip_bigram.model` | n-gram テーブル: 同上 | 1語スキップ遷移コスト |
+| `char_ngram.model` | 独自の形式（[ADR 0022](https://github.com/akaza-im/akaza/blob/main/docs/adr/0022-char-ngram-table.md)） | 文字 4-gram の確率 |
+| `corpus_pairs.model` | テキスト | 学習コーパスにある単語の並び |
 
 n-gram テーブルのファイルフォーマットは `libakaza/src/lm/ngram_table.rs`、採用の経緯は [ADR 0005](https://github.com/akaza-im/akaza/blob/main/docs/adr/0005-row-oriented-ngram-table.md) と [ADR 0008](https://github.com/akaza-im/akaza/blob/main/docs/adr/0008-compact-ngram-blocks.md) を参照。v2026.1219.0 以前のモデル（MARISA Trie と `.scores` の組）も読み込める。
 
@@ -228,6 +254,8 @@ SKK 形式の辞書ファイルは、そのままでは検索できない。起�
 | `single_term_lexicon.cache` | 変換範囲の全体と一致するときだけ使う辞書の索引 |
 
 索引は、読みごとに候補と、その単語 ID とユニグラムコストをまとめて持つ。1 回の検索で、読みの共通接頭辞、候補、コストのすべてが得られる。
+
+辞書の候補ではないが変換のたびに引く語（文頭と文末、数字で始まる語、かぎ括弧）も、索引に入れておく。変換中に `unigram.model` を引くのは、ユーザー辞書の語や直前に確定した語が索引にないときだけになる（[ADR 0027](https://github.com/akaza-im/akaza/blob/main/docs/adr/0027-common-words-in-lexicon.md)）。
 
 辞書やモデルのファイル、辞書の設定、akaza のバージョンのどれかが変わると、キャッシュを作り直す。作成中は一時的に数百 MB のメモリを使うため、子プロセスで行い、IME のプロセスにメモリが残らないようにしている。ibus-akaza は完成を待たずに IBus へ登録し、準備ができるまではキー入力をそのままアプリケーションに渡す（[ADR 0011](https://github.com/akaza-im/akaza/blob/main/docs/adr/0011-register-before-dict-cache.md)）。
 

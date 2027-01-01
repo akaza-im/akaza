@@ -33,3 +33,9 @@ akaza の設計判断を記録するディレクトリ。「なぜそうした�
 | [0019](0019-store-key-in-secret-service.md) | Linux 版の暗号鍵を Secret Service (GNOME Keyring / KWallet) に預けられるようにする | Accepted |
 | [0020](0020-correct-romaji-typos.md) | 変換結果の確からしさを見て、ローマ字の打ち間違いを直す | Accepted |
 | [0021](0021-emoji-shortcodes.md) | `:eyes` のようなショートコードで絵文字を入力する | Accepted |
+| [0022](0022-char-ngram-table.md) | 文字 n-gram の表を独自の形式で作る | Accepted |
+| [0023](0023-split-readings-in-tokenizer.md) | 分かち書きで、複数の読みを割合に従って振り分ける | Proposed |
+| [0024](0024-rescore-with-char-ngram.md) | 変換の第 1 候補を文字 4-gram で選び直す | Accepted |
+| [0025](0025-estimate-char-ngram-in-rust.md) | 文字 n-gram の確率を Rust で計算する | Accepted |
+| [0026](0026-slash-to-middle-dot.md) | 標準のローマ字テーブルで「/」キーを「・」にする | Accepted |
+| [0027](0027-common-words-in-lexicon.md) | 変換のたびに引く unigram を、辞書の索引にも入れる | Accepted |

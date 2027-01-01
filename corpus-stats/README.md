@@ -12,6 +12,8 @@
 | `dist/stats-vibrato-unigram.wordcnt.trie` | Unigram wordcnt (marisa-trie) | ~28MB |
 | `dist/stats-vibrato-bigram.wordcnt.trie` | Bigram wordcnt (marisa-trie) | ~186MB |
 | `dist/vibrato-ipadic.vocab` | 語彙リスト (頻度閾値=16) | ~55MB |
+| `dist/BUILD_INFO` | 作成条件 | |
+| `dist-full/char-ngram.arpa` | 文字 4-gram の確率 (ARPA 形式) | ~210MB |
 
 ## ビルド
 
@@ -28,6 +30,13 @@
 make          # フルビルド (初回は Wikipedia ダンプのダウンロードに時間がかかる)
 make dist     # dist/ に成果物を出力
 ```
+
+### 作り直すとき
+
+抽出スクリプトや `akaza-data` を変えても、`work/` にある前回の抽出結果と分かち書きの結果は自動では作り直されません。そのまま `make dist` すると、`BUILD_INFO` には新しいコミットが残るのに、中身は古いままになることがあります。変えたあとは、次の順に消してから作り直してください。
+
+1. 抽出スクリプトを変えた場合は、`work/jawiki/extracted/` と `work/cc100/extracted/` を消す
+2. `make clean-tokenized` で、分かち書き以降のファイルを消す
 
 ## データソース
 
@@ -49,6 +58,34 @@ make dist     # dist/ に成果物を出力
 - `scripts/extract-cc100.py` で `<doc>` 形式に変換
 - `CC100_LIMIT` 変数で処理文書数を制限可能 (デフォルト 0 = 無制限)
 
+## 前処理
+
+`akaza-data tokenize` は、コーパスを読むときに次の処理をします。
+
+- 行を「。」で文に分ける (Wikipedia は 1 記事が 1 行、青空文庫は 1 段落が 1 行なので、分けないと文頭・文末の統計が取れない)
+- 日本語を含まない文 (英数字や記号だけの文) を捨てる
+
+`scripts/extract-cc100.py` は NFKC で正規化しますが、「！？（）」などの全角の記号と「…」はそのまま残します。Wikipedia と青空文庫は正規化しないので、半角にすると同じ記号が別の語として数えられるためです。
+
+## 文字 n-gram
+
+`dist-full/` には、変換候補の選び直しに使う文字 4-gram の確率も入れます。経緯と形式は [ADR 0022](../docs/adr/0022-char-ngram-table.md) を参照してください。
+
+```bash
+make char-ngram                        # work/char-ngram.arpa を作る
+make -C ../default-model data/char_ngram.model \
+  CHAR_NGRAM_ARPA=../corpus-stats/work/char-ngram.arpa   # 小さい表 (data/char_ngram.model) に詰める
+```
+
+1. `akaza-data char-ngram-text` が、CC-100 の抽出結果の先頭 `CHAR_NGRAM_DOCUMENTS` 文書を NFKC で正規化し、1 文字ずつに分ける。評価データ (anthy-corpus、AJIMEE-Bench) と学習コーパス (training-corpus) の文と 12 文字以上重なる行は除く
+2. `akaza-data estimate-char-ngram` が数えて確率を計算する。`CHAR_NGRAM_PRUNE` の回数以下の n-gram は捨てる
+
+2 の処理には、100 万文書ほどのとき 4 コアのマシンで約 8 分、メモリは約 7GB かかります。コアが多いと、使うメモリも増えます (1 コアあたり 1GB 弱)。足りないときは `RAYON_NUM_THREADS` で減らせます。結果は変わりません。計算の方法は [ADR 0025](../docs/adr/0025-estimate-char-ngram-in-rust.md) を参照してください。
+
+## 作成条件の記録
+
+`dist/` と `dist-full/` の `BUILD_INFO` に、使った akaza のコミット、Wikipedia のダンプの日付、取得したファイルの SHA256、CC-100 の件数と重みなどを `KEY=value` の形で書き出します。
+
 ## 数字トークンの `<NUM>` 正規化
 
 `akaza-data` の unigram/bigram 生成時に、数字プレフィックスを持つトークンを `<NUM>` に正規化してカウントを集約します。
@@ -68,6 +105,8 @@ make dist     # dist/ に成果物を出力
 ### スクリプト・設定ファイル
 
 このリポジトリ内のスクリプトおよび設定ファイル (`scripts/`, `Makefile`, `mecab-user-dict.csv` 等) は MIT License で提供されます。詳細は [LICENSE](LICENSE) を参照してください。
+
+`reading-table.tsv` は mecab-ipadic から作ったもので、[mecab-ipadic のライセンス](https://github.com/taku910/mecab/blob/master/mecab-ipadic/COPYING)に従います。
 
 ### 生成データ
 

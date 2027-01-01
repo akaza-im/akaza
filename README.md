@@ -123,6 +123,9 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
   リランキング
       │
       ▼
+  候補の選び直し ◀── char_ngram.model / corpus_pairs.model
+      │          ◀── ユーザーの学習データ（bigram）
+      ▼
   変換結果
 ```
 
@@ -132,6 +135,8 @@ Akaza は **単語 bigram モデルに基づく統計的かな漢字変換** を
 - `unigram.model`: 各単語の出現コスト。MARISA Trie に `(単語ID 24bit, スコア f32)` を格納。
 - `bigram.model`: 単語間の遷移コスト。前の単語ごとに後続の単語 ID とスコア (8bit) をまとめた専用形式で格納（[ADR 0005](docs/adr/0005-row-oriented-ngram-table.md)、[ADR 0008](docs/adr/0008-compact-ngram-blocks.md)）。スコアは `-log10(確率)` で表現。
 - `skip_bigram.model`: 1 語飛ばした単語ペアのコスト。形式は `bigram.model` と同じ。
+- `char_ngram.model`: 文字 4-gram の確率。変換の第 1 候補を選び直すのに使う（[ADR 0024](docs/adr/0024-rescore-with-char-ngram.md)）。
+- `corpus_pairs.model`: 学習コーパスにある単語の並びの一覧。例文で直した変換が、選び直しで戻らないようにする。
 - 学習コーパスは日本語 Wikipedia・青空文庫・CC-100 Japanese を [Vibrato](https://github.com/daac-tools/vibrato) で形態素解析して構築。
 - 加法スムージング（α=0.00001）でゼロ頻度問題に対応。
 
@@ -324,6 +329,8 @@ akaza-conf
 IBus のメニューの「設定」からも起動できます。
 ローマ字テーブル（標準、ATOK、AZIK、かな入力、TUT-code）、句読点・記号・空白の種類、ライブ変換、キーマップ、言語モデルの選択と、SKK 辞書の追加ができます。
 
+標準のローマ字テーブルでは、「/」キーで「・」が入ります。「/」を入力したいときは、「基本設定」の「記号」で `「」/` か `[]/` を選んでください。
+
 #### ユーザー辞書
 
 1. `akaza-conf` の「辞書」タブにある「ユーザー辞書の追加」で、名前を付けて辞書を作り、「OK」で保存します
@@ -456,6 +463,8 @@ Model は複数のファイルからなります：
 - `unigram.model`
 - `bigram.model`
 - `skip_bigram.model`（なくても動作します）
+- `char_ngram.model`（なくても動作します）
+- `corpus_pairs.model`（なくても動作します）
 - `SKK-JISYO.akaza`
 
 `engine.model` に、これらを置いたディレクトリのパスを書きます。省略したときは `~/.local/share/akaza/model/default/` を探し、なければ keymap, romkan と同様に `XDG_DATA_DIRS` から探します。

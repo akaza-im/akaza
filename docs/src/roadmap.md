@@ -105,19 +105,19 @@ IBus 版は、GNOME の標準なので続ける。
 
 ### 4. 変換精度をさらに上げる
 
-候補を選び直す方法は、一度試して見送った。同じ実験を繰り返さないよう、始める前に[試作の記録](internals/notes/jasmine-gap-2026-12.md)を読むこと。
+第 1 候補を文字 4-gram で選び直す仕組みは、変換エンジンに組み込んだ。v2026.1229.0 の次の Release から有効になる ([ADR 0024](https://github.com/akaza-im/akaza/blob/main/docs/adr/0024-rescore-with-char-ngram.md))。同じ実験を繰り返さないよう、始める前に[選び直しの記録](internals/notes/reranking-features-2026-12.md)と、それより前の[試作の記録](internals/notes/jasmine-gap-2026-12.md)を読むこと。
 
 **分かっていること**
 
 - Jasmine との差は、主に統計の種類の多さ（長い並び、離れた語との意味の近さ）から来ている。決定木を使うこと自体は、ほとんど効いていない
 - 今あるコストだけで選び直しても、伸びは誤差の範囲だった
-- CC-100 約 9 億語の単語 3-gram は、2-gram だけの場合と差がなかった
-- word2vec は AJIMEE-Bench では伸びたが、Anthy では伸びなかった
+- 単語 3-gram での選び直しも、文字 4-gram と同じくらい伸びる (CC-100 の確認用の文で 66.2% → 68.2%、表は 31 MB)。文字 4-gram を上回らず、変換のたびに分かち書きが要るので、文字を選んだ。古い 2-gram の計算式の上では、CC-100 約 9 億語の 2-gram に 3-gram を足しても、差がなかった
+- 自作の word2vec は、文字 4-gram に足しても、はっきりした伸びがなかった
 
 **次に試す価値があること**
 
 - **退行の修正**: 新しい計算式で、`should.txt` の正解率が 98.0% から 96.7% に下がった。悪化した 18 件を見直す
-- **新しい計算式の上での比べ直し**: 上の試作は、どれも古い計算式の上で測った。word2vec などの効き方が変わっている可能性がある
+- **質の高い word2vec**: 新しい計算式の上で測り直したのは、自作の word2vec だけである。Jasmine の大きな word2vec は、古い計算式の上で AJIMEE-Bench だけが伸びた。文字 4-gram に足した場合は測っていない
 - **口語に強いコーパス**: FineWeb-2 などを加える。GitHub Actions で処理できる量には限りがある
 - **調整に使っていないデータでの評価**: `training-corpus` は Anthy コーパスの誤変換を見ながら育ててきたので、Anthy の値は実力より高めに出ている可能性がある
 
@@ -134,7 +134,7 @@ IBus 版は、GNOME の標準なので続ける。
 - **クラウド変換**（[#118](https://github.com/akaza-im/akaza/issues/118) の Google CGI API を含む）: 入力した内容を外に送ることになる
 - **アプリ側の文章を文脈に使うこと**（surrounding text、[#254](https://github.com/akaza-im/akaza/issues/254)）: IME が覚えている直前の確定内容を使う
 - **音声入力、LLM による文章の書き換え**: 変換エンジンとは別の道具で実現でき、少人数で保守するには大きすぎる
-- **単語 3-gram の追加**: 今のコーパスの量では効果がなく、表が倍以上になる
+- **単語 3-gram の追加**: 選び直しに使えば伸びるが、文字 4-gram を上回らず、変換のたびに分かち書きが要り、表も大きい
 - **ニューラルモデルの標準搭載**: 上の「ニューラルモデルの扱い」のとおり
 
 ## 既存の文書にある案の扱い
@@ -142,7 +142,7 @@ IBus 版は、GNOME の標準なので続ける。
 | 案 | 書かれている場所 | 扱い |
 |---|---|---|
 | ニューラル言語モデル | [README](https://github.com/akaza-im/akaza#今後の改善案) | 4 のとおり、任意の機能としてだけ考える |
-| skip-gram 埋め込み | [リランキング](internals/notes/reranking.md) | word2vec として試作し、見送った。4 で比べ直す候補 |
+| skip-gram 埋め込み | [リランキング](internals/notes/reranking.md) | word2vec として試作し、見送った。文字 4-gram に足しても、はっきりした伸びはなかった |
 | 重みの自動調整、ルールによる減点 | リランキング、[評価レポート](internals/notes/reranking-evaluation-report.md) | 今あるコストの重みを学習しても、伸びは誤差の範囲だった |
 | 構造化パーセプトロンの改良 | [評価レポート](internals/notes/structured-perceptron-evaluation.md) | 進めない |
 | 文節区切りの改善 | README | 辞書とコーパスで直す |

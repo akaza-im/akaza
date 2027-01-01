@@ -96,6 +96,10 @@ impl SystemSkipBigramLM for MarisaSystemSkipBigramLM {
     fn get_default_skip_cost(&self) -> f32 {
         self.default_skip_cost
     }
+
+    fn min_skip_cost(&self) -> Option<f32> {
+        Some(self.costs.min_cost()?.min(self.default_skip_cost))
+    }
 }
 
 #[cfg(test)]

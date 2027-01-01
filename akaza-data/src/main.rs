@@ -11,6 +11,9 @@ enum OutputFormat {
 use libakaza::graph::reranking::ReRankingWeights;
 
 use crate::subcmd::bench::{BenchOptions, bench};
+use crate::subcmd::char_ngram::{
+    CharNgramTextOptions, char_ngram_score, char_ngram_text, estimate_char_ngram, make_char_ngram,
+};
 use crate::subcmd::check::{CheckOptions, check};
 use crate::subcmd::convert_skip_bigram_model::convert_skip_bigram_model;
 use crate::subcmd::dump_bigram_dict::dump_bigram_dict;
@@ -18,6 +21,7 @@ use crate::subcmd::dump_unigram_dict::dump_unigram_dict;
 use crate::subcmd::evaluate::evaluate;
 use crate::subcmd::evaluate_ajimee::{EvaluateAjimeeOptions, evaluate_ajimee};
 use crate::subcmd::learn_corpus::learn_corpus;
+use crate::subcmd::make_corpus_pairs::make_corpus_pairs;
 use crate::subcmd::make_dict::make_system_dict;
 use crate::subcmd::make_stats_system_bigram_lm::make_stats_system_bigram_lm;
 use crate::subcmd::make_stats_system_skip_bigram_lm::make_stats_system_skip_bigram_lm;
@@ -28,6 +32,8 @@ use crate::subcmd::tokenize_line::tokenize_line;
 use crate::subcmd::vocab::vocab;
 use crate::subcmd::wfreq::wfreq;
 
+mod char_ngram_estimate;
+mod char_ngram_text;
 mod corpus_reader;
 mod subcmd;
 mod tokenizer;
@@ -89,6 +95,83 @@ enum Commands {
     /// モデルファイルのメタデータを表示する
     #[clap(arg_required_else_help = true)]
     ModelInfo(ModelInfoArgs),
+
+    #[clap(arg_required_else_help = true)]
+    CharNgramText(CharNgramTextArgs),
+    #[clap(arg_required_else_help = true)]
+    MakeCharNgram(MakeCharNgramArgs),
+    #[clap(arg_required_else_help = true)]
+    EstimateCharNgram(EstimateCharNgramArgs),
+    #[clap(arg_required_else_help = true)]
+    CharNgramScore(CharNgramScoreArgs),
+    #[clap(arg_required_else_help = true)]
+    MakeCorpusPairs(MakeCorpusPairsArgs),
+}
+
+/// 文字 n-gram を数えて確率を計算し、ARPA 形式で書く
+#[derive(Debug, clap::Args)]
+struct EstimateCharNgramArgs {
+    /// 長さごとに、この回数以下の n-gram を捨てる。長さの最大は、並べた数になる (4 まで)
+    #[arg(long, value_delimiter = ' ', default_value = "0 4 16 32")]
+    prune: Vec<u32>,
+    /// 入力: char-ngram-text で作った文章
+    src: String,
+    /// 出力: ARPA ファイル
+    dst: String,
+}
+
+/// 学習コーパスで隣り合う 2 語の一覧を作る。変換候補の選び直しで使う
+#[derive(Debug, clap::Args)]
+struct MakeCorpusPairsArgs {
+    /// 学習コーパス。複数指定できる
+    #[arg(long, required = true)]
+    corpus: Vec<String>,
+    /// 出力ファイル
+    dst: String,
+}
+
+/// 抽出済みのコーパスを、文字 n-gram を数えるための形 (1 文字ずつ空白で区切る) に直す
+#[derive(Debug, clap::Args)]
+struct CharNgramTextArgs {
+    /// 先頭から使う文書の数。0 なら全部
+    #[arg(long, default_value_t = 0)]
+    max_documents: usize,
+    /// 学習データから除く文: anthy-corpus 形式。複数指定できる
+    #[arg(long)]
+    exclude_anthy: Vec<String>,
+    /// 学習データから除く文: training-corpus 形式。複数指定できる
+    #[arg(long)]
+    exclude_training: Vec<String>,
+    /// 学習データから除く文: AJIMEE-Bench の evaluation_items.json
+    #[arg(long)]
+    exclude_ajimee: Option<String>,
+    /// <doc> 形式の wiki_* ファイルが入ったディレクトリ
+    src_dir: String,
+    /// 出力ファイル
+    dst: String,
+}
+
+/// ARPA 形式の文字 n-gram から、変換で使う小さい表を作る
+#[derive(Debug, clap::Args)]
+struct MakeCharNgramArgs {
+    /// 確率を何ビットの代表値に丸めるか (1〜8)
+    #[arg(long, default_value_t = 5)]
+    prob_bits: u32,
+    /// backoff を何ビットの代表値に丸めるか (1〜8)
+    #[arg(long, default_value_t = 3)]
+    backoff_bits: u32,
+    /// 入力: ARPA ファイル
+    src: String,
+    /// 出力: 文字 n-gram の表
+    dst: String,
+}
+
+/// 標準入力の各行を文字 n-gram の表で採点する。
+/// 「表にある文字の確率 (log10) の合計、表にない文字の数、文末の確率 (log10)、入力」をタブ区切りで出す
+#[derive(Debug, clap::Args)]
+struct CharNgramScoreArgs {
+    /// make-char-ngram で作った表
+    model: String,
 }
 
 /// コーパスを形態素解析機でトーカナイズする
@@ -102,6 +185,9 @@ struct TokenizeArgs {
     system_dict: String,
     #[arg(long)]
     kana_preferred: bool,
+    /// 複数の読みがある語について、読みごとの割合を書いたファイル
+    #[arg(long)]
+    reading_table: Option<String>,
     src_dir: String,
     dst_dir: String,
 }
@@ -115,6 +201,9 @@ struct TokenizeLineArgs {
     system_dict: String,
     #[arg(long)]
     kana_preferred: bool,
+    /// 複数の読みがある語について、読みごとの割合を書いたファイル
+    #[arg(long)]
+    reading_table: Option<String>,
     text: Option<String>,
 }
 
@@ -407,6 +496,7 @@ fn main() -> anyhow::Result<()> {
             opt.system_dict,
             opt.user_dict,
             opt.kana_preferred,
+            opt.reading_table,
             opt.src_dir.as_str(),
             opt.dst_dir.as_str(),
         ),
@@ -414,6 +504,7 @@ fn main() -> anyhow::Result<()> {
             opt.system_dict.as_str(),
             opt.user_dict,
             opt.kana_preferred,
+            opt.reading_table,
             opt.text,
         ),
         Commands::Wfreq(opt) => wfreq(&opt.src_dir, opt.dst_file.as_str()),
@@ -524,5 +615,19 @@ fn main() -> anyhow::Result<()> {
             opt.dst.as_str(),
         ),
         Commands::ModelInfo(opt) => model_info(opt.file.as_str()),
+        Commands::CharNgramText(opt) => char_ngram_text(CharNgramTextOptions {
+            src_dir: &opt.src_dir,
+            dst: &opt.dst,
+            max_documents: opt.max_documents,
+            exclude_anthy: &opt.exclude_anthy,
+            exclude_training: &opt.exclude_training,
+            exclude_ajimee: opt.exclude_ajimee.as_deref(),
+        }),
+        Commands::EstimateCharNgram(opt) => estimate_char_ngram(&opt.src, &opt.dst, &opt.prune),
+        Commands::MakeCharNgram(opt) => {
+            make_char_ngram(&opt.src, &opt.dst, opt.prob_bits, opt.backoff_bits)
+        }
+        Commands::CharNgramScore(opt) => char_ngram_score(&opt.model),
+        Commands::MakeCorpusPairs(opt) => make_corpus_pairs(&opt.corpus, &opt.dst),
     }
 }

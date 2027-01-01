@@ -447,8 +447,12 @@ impl InputState {
                     && self.emojis.is_empty()
                 {
                     self.insert_predictions();
-                    let cost = self.segmentation_alternatives.first();
-                    if let Some(cost) = cost.map(|it| it.rerank_cost)
+                    // 選び直した第 1 候補ではなく、一番安い候補のコストで自然さを比べる
+                    let costs = self
+                        .segmentation_alternatives
+                        .iter()
+                        .map(|it| it.rerank_cost);
+                    if let Some(cost) = costs.reduce(f32::min)
                         && self.prediction_count == 0
                     {
                         self.insert_correction(cost);

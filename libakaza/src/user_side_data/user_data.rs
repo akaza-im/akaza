@@ -201,6 +201,18 @@ pub(crate) struct PairWords {
     skip_bigram: PairWord,
 }
 
+impl PairWords {
+    /// 学習データに、この語を含む並びがあるか
+    pub(crate) fn has_bigram(&self) -> bool {
+        self.bigram.is_known()
+    }
+
+    /// 学習データに、この語を含む 1 語飛ばしの並びがあるか
+    pub(crate) fn has_skip_bigram(&self) -> bool {
+        self.skip_bigram.is_known()
+    }
+}
+
 impl UserData {
     pub fn load_from_default_path(key: Option<&[u8]>) -> Result<Self> {
         let basedir = crate::xdg_dirs::BaseDirectories::with_prefix("akaza")?;

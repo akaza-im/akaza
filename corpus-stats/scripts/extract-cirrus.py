@@ -41,6 +41,10 @@ def main():
     input_path = sys.argv[1]
     output_dir = sys.argv[2]
 
+    # Leftover files from a previous run would be counted together with the new ones.
+    if os.path.isdir(output_dir) and os.listdir(output_dir):
+        sys.exit(f"{output_dir} is not empty. Remove it (and the tokenized output) first.")
+
     subdir_iter = _subdir_names()
     current_subdir = next(subdir_iter)
     file_index = 0
@@ -59,7 +63,7 @@ def main():
         dir_path = os.path.join(output_dir, current_subdir)
         os.makedirs(dir_path, exist_ok=True)
         file_path = os.path.join(dir_path, f"wiki_{file_index:02d}")
-        out_file = open(file_path, "a", encoding="utf-8")
+        out_file = open(file_path, "w", encoding="utf-8")
         return out_file
 
     out_file = open_next_file()

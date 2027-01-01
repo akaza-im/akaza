@@ -294,6 +294,7 @@ fn keyval_from_name(name: &str) -> Option<u32> {
         "Page_Up" => 0xff55,
         "Page_Down" => 0xff56,
         "F7" => 0xffc4,
+        "F10" => 0xffc7,
         "Muhenkan" => 0xff22,
         "Henkan" => 0xff23,
         "Delete" => 0xffff,

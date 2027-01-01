@@ -96,6 +96,24 @@ cargo clippy --all-targets --all-features
   - 関連する Issue があれば記載（例: `Related: #354`）
 - コメントも日本語で記述する
 
+### PR のラベル
+
+リリースノートは、PR のラベルで分類される（`.github/release.yml`）。PR を作ったら、次のどれか 1 つを必ず付けること。ラベルがない PR は「その他」に載る。
+
+| ラベル | 付ける PR |
+|---|---|
+| `enhancement` | 使う人から見て、できることが増える・使い勝手が変わる |
+| `bug` | 不具合を直す |
+| `accuracy` | 変換結果をよくする（モデル、辞書、学習コーパス、スコアリング） |
+| `performance` | 速度やメモリ使用量を改善する |
+| `documentation` | ドキュメント、調査や実験の記録だけを変える |
+| `internal` | 使う人には影響しない（CI、テスト、リファクタリング、開発用ツール、開発のルール） |
+| `dependencies` | 依存関係を更新する（Dependabot の PR には自動で付く） |
+
+迷ったら、使う人にとって一番大きい変化で選ぶ。複数付けた場合は、`.github/release.yml` で先に書いてある分類に載る。
+
+外部の人はラベルを付けられないので、外部の人の PR にはマージする人が付ける。
+
 ## 開発フロー
 
 1. main ブランチから最新版を取得: `git checkout main && git pull`
@@ -105,7 +123,7 @@ cargo clippy --all-targets --all-features
 5. テストを実行: `cargo test`
 6. 変更をコミット: `git add -A && git commit -m "..."`
 7. プッシュ: `git push -u origin feature-name`
-8. PR を作成: `gh pr create ...`
+8. PR を作成し、ラベルを付ける: `gh pr create --label <ラベル> ...`
 
 ## プロジェクト固有の注意事項
 
@@ -222,6 +240,10 @@ AJIMEE-Bench のコード・問題データ・問題文を含む出力は、ラ�
 
 `default-model/README.md` の「評価スコア履歴」セクションに、`make evaluate` による再現率の推移が記録されている。モデル変更時はここを参照して退行がないか確認すること。
 
+### 評価結果のレビュー
+
+変換精度の評価結果は、報告したり判断に使ったりする前に、自然言語処理（NLP）の専門家を自認するエージェントにレビューさせること。レビューは、評価をしたエージェントとは別のエージェントが行う。
+
 ### 変換テスト（akaza-data check）
 
 `akaza-data check` で CLI からかな漢字変換の動作を確認できる。
@@ -284,6 +306,10 @@ Format: `よみ /候補1/候補2/.../`
 #### default-model/anthy-corpus/*.txt (評価用コーパス)
 
 Evaluation data from anthy-unicode. Each line is pipe-delimited reading + expected kanji pair. corpus.4.txt is excluded from evaluation (contains known error cases).
+
+**重要**: Anthy コーパスは評価専用。学習には使わないこと。ここでいう学習には、n-gram の統計や学習コーパスに入れることだけでなく、重み・しきい値・コスト計算の定数などの値を決めることも含む。`corpus.*.txt` のどのファイルでも、その一部だけでも同じ。値の調整には、Anthy 以外のデータ（CC-100 など）を使う。
+
+ただし、評価の結果を見てスコアリングに問題があると判断したときに、`should.txt` に例文を足して調整するのはよい。これは最後の微調整であり、上のルールとは矛盾しない。
 
 **注意**: anthy コーパスの表記基準に合わせる必要はない。表記スタイルの違い（ください/下さい、ない/無い 等）は誤変換ではない。
 
@@ -416,6 +442,7 @@ CC-100 Japanese (ja.txt.xz)
 - `corpus-stats/scripts/extract-cirrus.py` — CirrusSearch NDJSON → `<doc>` 形式変換
 - `corpus-stats/scripts/extract-cc100.py` — CC-100 → `<doc>` 形式変換 (品質フィルタ付き)
 - `corpus-stats/mecab-user-dict.csv` — Vibrato ユーザー辞書
+- `corpus-stats/reading-table.tsv` — 複数の読みがある語の読みの割合 (`scripts/make-reading-table.py` で作る)
 - `corpus-stats/NOTICE` — 生成データのライセンス情報
 
 ### CC-100 フィルタ

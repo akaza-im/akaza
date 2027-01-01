@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use anyhow::Context;
+
 use crate::graph::candidate::Candidate;
 use crate::graph::graph_resolver::KBestPath;
 use crate::left_context::LeftContext;
@@ -46,4 +48,13 @@ pub trait HenkanEngine {
         k: usize,
         context: &LeftContext,
     ) -> anyhow::Result<Vec<KBestPath>>;
+
+    /// 一番安い変換結果の `rerank_cost`。読みがどのくらい自然かを比べるときに使う。
+    ///
+    /// 文字 n-gram で選び直した第 1 候補は、一番安いとは限らない。
+    fn lowest_cost(&self, yomi: &str, context: &LeftContext) -> anyhow::Result<f32> {
+        let paths = self.convert_k_best_with_context(yomi, None, 1, context)?;
+        let cost = paths.iter().map(|path| path.rerank_cost).reduce(f32::min);
+        cost.context("変換結果がありません")
+    }
 }

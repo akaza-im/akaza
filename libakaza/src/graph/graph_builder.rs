@@ -24,7 +24,8 @@ use log::trace;
 /// 言語モデルにない bigram のコスト。
 ///
 /// ノードコスト (unigram) と合わせて、P(今の語 | 前の語) の代わりに P(今の語) を 10^-3 倍して使う
-/// ことになる。値は Anthy コーパスの一部で決めた。
+/// ことになる。`length_weight` が 1.0 のままなら、長い文と短い入力の
+/// 両方で釣り合う値である (`docs/src/internals/notes/retune-without-anthy-2026-12.md`)。
 const UNKNOWN_BIGRAM_COST: f32 = 3.0;
 
 /// かな数詞の読み（"せんかい" 等）で `<NUM>` 正規化キーの LM スコアを使うときのペナルティ。
@@ -34,7 +35,8 @@ const UNKNOWN_BIGRAM_COST: f32 = 3.0;
 /// 確定しているので問題ないが、かな数詞の読みでは「旋回」「仙台」「選曲」等の
 /// 同音語と競合するため、P(数値 | <NUM>) に相当する分だけコストを上乗せする。
 /// LM にリテラルのエントリ（"七回/ななかい" 等）がある場合はそちらが使われる。
-/// 値は anthy コーパスの evaluate で決定（4〜8 で効果が飽和し、6 で最良）。
+/// Anthy コーパスを使わずに決め直すと、4 以上で同じ結果になった
+/// (`docs/src/internals/notes/retune-without-anthy-2026-12.md`)。
 const KANA_NUMERAL_GENERALIZATION_PENALTY: f32 = 6.0;
 
 pub struct GraphBuilder<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> {
@@ -91,7 +93,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
             bos.word_id_and_score = Some((word_id, 0.0));
         }
         let context_node = |word: &Candidate| {
-            let word_id_and_score = find_word(&*self.system_unigram_lm, &word.surface, &word.yomi);
+            let word_id_and_score = self.system_kana_kanji_dict.find_score(
+                &word.yomi,
+                &word.surface,
+                &*self.system_unigram_lm,
+            );
             WordNode::new(0, &word.surface, &word.yomi, word_id_and_score, false)
         };
         let mut bos_for_context = None;
@@ -149,8 +155,11 @@ impl<U: SystemUnigramLM, B: SystemBigramLM, KD: KanaKanjiDict> GraphBuilder<U, B
                         if seen.contains(surface) {
                             continue;
                         }
-                        let word_id_and_score =
-                            find_word(&*self.system_unigram_lm, surface, segmented_yomi);
+                        let word_id_and_score = self.system_kana_kanji_dict.find_score(
+                            segmented_yomi,
+                            surface,
+                            &*self.system_unigram_lm,
+                        );
                         let node = WordNode::new(
                             (end_pos - segmented_yomi.len()) as i32,
                             surface,

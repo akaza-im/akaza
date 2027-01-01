@@ -11,6 +11,13 @@ pub trait SystemUnigramLM {
 
     fn find(&self, word: &str) -> Option<(i32, f32)>;
     fn as_hash_map(&self) -> FxHashMap<String, (i32, f32)>;
+
+    /// `prefix` で始まるすべての語。順序は不定
+    fn find_by_prefix(&self, prefix: &str) -> Vec<(String, (i32, f32))> {
+        let mut words = Vec::from_iter(self.as_hash_map());
+        words.retain(|(word, _)| word.starts_with(prefix));
+        words
+    }
 }
 
 pub trait SystemSkipBigramLM {
@@ -20,4 +27,8 @@ pub trait SystemSkipBigramLM {
 
     /// ペアが見つからなかった場合のデフォルトコスト。
     fn get_default_skip_cost(&self) -> f32;
+    /// どのペアのコストもこれより小さくならない、という値。わからなければ `None`
+    fn min_skip_cost(&self) -> Option<f32> {
+        None
+    }
 }

@@ -22,6 +22,13 @@ pub(crate) struct PairWord {
     is_normalized: bool,
 }
 
+impl PairWord {
+    /// 学習データに現れるか
+    pub(crate) fn is_known(&self) -> bool {
+        self.id.is_some() || self.normalized_id.is_some()
+    }
+}
+
 impl PairIndex {
     /// `単語1\t単語2` をキーとする出現回数から作る。
     pub(crate) fn new(word_count: &FxHashMap<String, u32>) -> Self {
