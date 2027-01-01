@@ -5,6 +5,7 @@ pub mod config;
 pub mod corpus;
 pub mod cost;
 pub mod dict;
+pub mod emoji;
 pub mod engine;
 pub mod extend_clause;
 pub mod graph;

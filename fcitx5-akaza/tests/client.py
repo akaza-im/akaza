@@ -204,6 +204,19 @@ def check_convert(client):
     client.expect(preedit="", committed="汽車")
 
 
+def check_emoji(client):
+    client.press(*":eyes")
+    wait_until(
+        lambda: client.candidates[:1] == ["👀 :eyes:"],
+        RECEIVE_TIMEOUT,
+        lambda: f"絵文字が先頭に出ません: {client.candidates}",
+    )
+    client.press("space")
+    client.expect(preedit="👀", aux=":eyes")
+    client.press("Return")
+    client.expect(preedit="", candidates=[], aux="", committed="👀")
+
+
 def check_forget_candidate(client):
     # check_convert で「汽車」を学習している
     client.press(*"kisya", "space")

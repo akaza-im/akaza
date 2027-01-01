@@ -965,3 +965,122 @@ fn test_typo_correction_is_off() {
     t.type_text(TYPO);
     assert_eq!(t.screen.preedit, "わたshちの");
 }
+
+/// `:` で絵文字の一覧が出て、選んで確定できること
+#[test]
+fn test_emoji_list() {
+    let mut t = Harness::new();
+    t.type_text(":");
+    assert_eq!(t.screen.preedit, ":");
+    assert_eq!(t.screen.candidates[..3], [":", "👍 :+1:", "🙏 :pray:"]);
+    t.press("Tab");
+    assert_eq!(t.screen.preedit, "👍");
+    // 選んだあとの BackSpace は、選ぶのをやめるだけ
+    t.press("BackSpace");
+    assert_eq!(t.screen.preedit, ":");
+    t.press("Tab");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "👍");
+    assert!(t.learned().is_empty());
+
+    // 選ばなければ、これまでどおり「:」を入力できる
+    for key in ["Return", "space"] {
+        let mut t = Harness::new();
+        t.type_text(":");
+        t.press(key);
+        assert_eq!(t.screen.committed + &t.screen.preedit, ":");
+    }
+}
+
+/// キーワードで絞り込み、ショートコードを打ち終えたら Space で変換できること
+#[test]
+fn test_emoji_keyword() {
+    let mut t = Harness::new();
+    t.type_text(":tada");
+    assert_eq!(t.screen.candidates[0], "🎉 :tada:");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "🎉");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "🎉");
+
+    // 途中なら、先頭は読みの変換結果のまま
+    let mut t = Harness::new();
+    t.type_text(":tad");
+    assert_eq!(t.screen.candidates[1], "🎉 :tada:");
+    t.press("Tab");
+    // 選んだあとに続けて打つと、絵文字を確定する
+    t.type_text("ki");
+    assert_eq!(t.screen.committed, "🎉");
+    assert_eq!(t.screen.preedit, "き");
+}
+
+/// 絵文字を選ばずに Enter を押したら、打ったとおりの文字を確定すること
+#[test]
+fn test_emoji_not_selected() {
+    for (input, expected) in [
+        (":eyes", ":えyえs"),
+        ("10:30", "10:30"),
+        ("tokei:", "とけい:"),
+    ] {
+        let mut t = Harness::new();
+        t.type_text(input);
+        assert_eq!(t.screen.preedit, expected);
+        t.press("Return");
+        assert_eq!(t.screen.committed, expected);
+        assert_eq!(t.screen.preedit, "");
+        assert!(t.learned().is_empty());
+    }
+}
+
+/// 確定していない読みに続けて入力できること。読みの部分だけを学習する
+#[test]
+fn test_emoji_after_reading() {
+    let mut t = Harness::new();
+    t.type_text("watasino:eyes");
+    assert_eq!(t.screen.candidates[0], "私の👀 :eyes:");
+    t.press("space");
+    assert_eq!(t.screen.preedit, "私の👀");
+    assert_eq!(t.screen.candidates, ["私", "渡し", "わたし"]);
+    // 絵文字の読みは変換できないので、文節の伸縮は何もしない
+    t.press("S-Right");
+    t.press("S-Left");
+    assert_eq!(t.screen.preedit, "私の👀");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "私の👀");
+    assert_eq!(t.learned(), ["私/の"]);
+}
+
+/// `:eyes:` と閉じたら、その場で絵文字になること
+#[test]
+fn test_emoji_closed() {
+    let mut t = Harness::new();
+    t.type_text(":eyes:");
+    assert_eq!(t.screen.preedit, "👀");
+    t.press("BackSpace");
+    assert_ne!(t.screen.preedit, "👀");
+    assert_eq!(t.screen.candidates[0], "👀 :eyes:");
+    t.type_text(":ki");
+    assert_eq!(t.screen.committed, "👀");
+    assert_eq!(t.screen.preedit, "き");
+}
+
+/// ライブ変換でも、打ち終えたら絵文字になること
+#[test]
+fn test_emoji_in_live_conversion() {
+    let mut t = Harness::with_config(|config| config.live_conversion = true);
+    t.type_text(":eyes");
+    assert_eq!(t.screen.preedit, "👀");
+    t.press("Return");
+    assert_eq!(t.screen.committed, "👀");
+}
+
+/// `:` のキーにかなを割り当てた表では、絵文字を出さない
+#[test]
+fn test_emoji_is_off_when_colon_is_kana() {
+    let mut t = Harness::with_config(|config| {
+        config.romkan = config.romkan.replace("default.json", "kana.json");
+    });
+    t.type_text(":");
+    assert_eq!(t.screen.preedit, "ね");
+    assert!(t.screen.candidates.is_empty());
+}
