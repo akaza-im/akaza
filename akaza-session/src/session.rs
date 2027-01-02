@@ -254,7 +254,9 @@ impl Session {
                         // よって、現在の preedit 文字列は確定させる。
                         // （サジェスト中はまだ Composition なので確定しない）
                         self.commit_candidate(ui);
-                    } else if self.state.is_prediction_selected() || self.state.is_emoji_selected()
+                    } else if self.state.is_prediction_selected()
+                        || self.state.is_emoji_selected()
+                        || self.state.is_emoji_shown_by_live_conversion()
                     {
                         // 打っていない部分まで選んでいるので、続きの文字は予測や絵文字のあとに入力する
                         self.commit_candidate(ui);

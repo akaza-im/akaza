@@ -1196,6 +1196,30 @@ fn test_emoji_in_live_conversion() {
     assert_eq!(t.screen.committed, "👀");
 }
 
+/// ライブ変換で `:` で閉じた絵文字は、続きを打っても読みに戻らないこと
+#[test]
+fn test_closed_emoji_is_kept_in_live_conversion() {
+    for next in ["ki", "1", "-"] {
+        let mut t = Harness::with_config(|config| config.live_conversion = true);
+        t.type_text(":eyes:");
+        assert_eq!(t.screen.preedit, "👀");
+        t.type_text(next);
+        assert_eq!(t.screen.committed, "👀", "{next}");
+    }
+
+    // 閉じていないあいだは、続きを打って絞り込める
+    let mut t = Harness::with_config(|config| config.live_conversion = true);
+    t.type_text(":eye");
+    t.type_text("s");
+    assert_eq!(t.screen.committed, "");
+    assert_eq!(t.screen.preedit, "👀");
+
+    // 時刻などの「:」は、絵文字として確定しない
+    let mut t = Harness::with_config(|config| config.live_conversion = true);
+    t.type_text("10:30:15");
+    assert_eq!(t.screen.committed, "");
+}
+
 /// `:` のキーにかなを割り当てた表では、絵文字を出さない
 #[test]
 fn test_emoji_is_off_when_colon_is_kana() {
