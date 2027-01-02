@@ -751,8 +751,22 @@ impl InputState {
         self.update_preedit(ui);
     }
 
+    /// サジェストの先頭の絵文字をまだ選んでいなければ、それを選んで `true` を返す。
+    ///
+    /// 先頭は選ばれているように見えるので、次に進む操作では、まず先頭を選ぶ
+    fn choose_leading_emoji(&mut self, ui: &mut dyn Frontend) -> bool {
+        if !self.suggest_active || self.suggest_candidate_selected || !self.is_emoji_current() {
+            return false;
+        }
+        self.select_suggestion(ui, self.current_segmentation);
+        true
+    }
+
     /// サジェスト中に次の k-best パターンを選択する
     pub fn suggest_select_next(&mut self, ui: &mut dyn Frontend) -> bool {
+        if self.choose_leading_emoji(ui) {
+            return true;
+        }
         if self.segmentation_alternatives.len() <= 1 {
             // 選んでいるときは確定していない文字があるので、キーをアプリケーションに渡さない
             return self.suggest_candidate_selected;
@@ -778,6 +792,9 @@ impl InputState {
     /// Tab キーで分節パターンを切り替える
     /// 切り替え候補がない場合は false を返す
     pub fn cycle_segmentation(&mut self, ui: &mut dyn Frontend) -> bool {
+        if self.choose_leading_emoji(ui) {
+            return true;
+        }
         if self.segmentation_alternatives.len() <= 1 {
             return false;
         }
@@ -947,6 +964,13 @@ impl InputState {
         if self.raw_input.is_empty() {
             // 未入力状態。
             KeyState::PreComposition
+        } else if self.is_emoji_selected()
+            && self.is_emoji_closed()
+            && self.current_segmentation == 0
+        {
+            // `:eyes:` と閉じただけで、候補を選ぶ操作はしていない
+            // → Space キーで、次の候補に進まずに変換に移る
+            KeyState::Composition
         } else if self.suggest_active && self.suggest_candidate_selected {
             // サジェスト中に候補を選択した → Conversion として扱う
             // → Enter で commit_candidate が効く

@@ -724,6 +724,11 @@ impl Session {
     }
 
     pub(crate) fn commit_preedit(&mut self, ui: &mut dyn Frontend) {
+        if self.state.is_emoji_selected() {
+            // `:eyes:` と閉じたときは、絵文字を表示している
+            self.commit_candidate(ui);
+            return;
+        }
         self.commit_string(ui, &self.state.precomposition_text());
     }
 

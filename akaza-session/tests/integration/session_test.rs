@@ -1184,6 +1184,54 @@ fn test_emoji_closed() {
     t.type_text(":ki");
     assert_eq!(t.screen.committed, "👀");
     assert_eq!(t.screen.preedit, "き");
+
+    // Space を押しても、ほかの絵文字や読みに変わらない
+    for (input, emoji) in [(":eyes:", "👀"), (":tada:", "🎉")] {
+        for keys in [&["Return"][..], &["space", "Return"]] {
+            let mut t = Harness::new();
+            t.type_text(input);
+            for key in keys {
+                assert_eq!(t.screen.preedit, emoji);
+                t.press(key);
+            }
+            assert_eq!(t.screen.committed, emoji);
+            assert!(t.learned().is_empty());
+        }
+    }
+
+    // 選ぶ操作をすれば、ほかの絵文字に進む
+    for key in ["Tab", "Down"] {
+        let mut t = Harness::new();
+        t.type_text(":eyes:");
+        t.press(key);
+        assert_eq!(t.screen.preedit, "😍");
+        t.press("Return");
+        assert_eq!(t.screen.committed, "😍");
+    }
+
+    // 矢印は、確定していないうちはアプリケーションに渡さない
+    for key in ["Left", "Right"] {
+        let mut t = Harness::new();
+        t.type_text(":eyes:");
+        assert!(t.send_key(key), "{key}");
+        assert_eq!(t.screen.preedit, "👀");
+    }
+}
+
+/// 先頭の絵文字は、最初の Tab か ↓ で選ぶこと。もう一度押すと次に進む
+#[test]
+fn test_first_move_selects_leading_emoji() {
+    for key in ["Tab", "Down"] {
+        let mut t = Harness::new();
+        t.type_text(":eyes");
+        t.press(key);
+        assert_eq!(t.screen.preedit, "👀");
+        t.press("BackSpace");
+        assert_eq!(t.screen.preedit, ":えyえs");
+        t.press(key);
+        t.press(key);
+        assert_eq!(t.screen.preedit, "😍");
+    }
 }
 
 /// ライブ変換でも、打ち終えたら絵文字になること
