@@ -1,6 +1,6 @@
 [package]
 name = "akaza-user-data"
-version = "2027.101.1"
+version = "2027.102.0"
 edition = "2024"
 license = "MIT"
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [v2027.102.0](https://github.com/akaza-im/akaza/compare/v2027.101.1...v2027.102.0) - 2027-01-02
+
+### 不具合の修正
+- ライブ変換で :eyes: に続けて打つと、絵文字が読みに戻るのを直す by @tokuhirom in https://github.com/akaza-im/akaza/pull/773
+- 絵文字の候補で、Tab と Space を押したときに意図しない候補に進まないようにする by @tokuhirom in https://github.com/akaza-im/akaza/pull/772
+
 ## [v2027.101.1](https://github.com/akaza-im/akaza/compare/v2027.101.0...v2027.101.1) - 2027-01-01
 
 ### 不具合の修正
