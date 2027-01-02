@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "libakaza"
-version = "2027.101.1"
+version = "2027.102.0"
 dependencies = [
  "aes",
  "anyhow",
