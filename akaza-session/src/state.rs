@@ -207,6 +207,11 @@ impl InputState {
         self.suggest_active && self.suggest_candidate_selected && self.is_emoji_current()
     }
 
+    /// ライブ変換で、`:` で閉じたショートコードを絵文字にして表示しているかどうか
+    pub(crate) fn is_emoji_shown_by_live_conversion(&self) -> bool {
+        self.live_conversion && self.is_emoji_closed() && self.is_emoji_current()
+    }
+
     /// `:eyes:` のように、ショートコードを `:` で閉じているかどうか
     pub(crate) fn is_emoji_closed(&self) -> bool {
         self.emoji_query().is_some_and(|it| it.closed)
